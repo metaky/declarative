@@ -10,8 +10,8 @@ const BASE_KEYWORDS = "Declarative Language, Declarative Language tool, Declarat
 
 export const SEO_METADATA: SEOConfig = {
   translator: {
-    title: "Declarative Language Translator | PDA Tool & Support",
-    description: "Use this tool to help communicate with neurodivergent people who respond better to declarative language. Built by the neurodiverse community, for the community.",
+    title: "Declarative Language Translator | PDA Communication Tool",
+    description: "Turn everyday demands into calm, declarative language for PDA and neurodivergent communication. Built by the neurodiverse community, for the community.",
     keywords: `${BASE_KEYWORDS}, translate imperative to declarative`,
   },
   learn: {

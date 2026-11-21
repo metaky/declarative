@@ -558,7 +558,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     const shareData = {
       title: 'Declarative Language Tool',
       text: 'Check out this Declarative Language translator for PDA and neurodivergent communication!',
-      url: 'https://declarativeapp.org',
+      url: 'https://declarativeapp.org/',
     };
 
     if (navigator.share) {

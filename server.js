@@ -61,6 +61,16 @@ app.use((req, res, next) => {
     next();
 });
 
+// Redirect www.declarativeapp.org to the canonical apex domain at the HTTP layer
+// so social crawlers and SEO bots (which do not execute index.html's JS redirect)
+// consolidate onto https://declarativeapp.org/.
+app.use((req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.hostname === 'www.declarativeapp.org') {
+        return res.redirect(301, `https://declarativeapp.org${req.originalUrl}`);
+    }
+    next();
+});
+
 // Initialize Redis for challenge storage
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
 const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
@@ -785,6 +795,13 @@ app.get('/api/healthz', (req, res) => {
 // index.html is allowed to be cached by browsers. Ensure index.html ALWAYS gets 
 // `no-cache`, while the hashed bundles in `/assets/` get aggressively cached.
 // ============================================================================
+const PUBLIC_EMBEDDABLE_ASSETS = new Set([
+    'og-image.png',
+    'apple-touch-icon.png',
+    'icon-192.png',
+    'icon-512.png',
+]);
+
 app.use(express.static(path.join(__dirname, 'dist'), {
     setHeaders: (res, localPath) => {
         if (localPath.endsWith('index.html')) {
@@ -793,6 +810,10 @@ app.use(express.static(path.join(__dirname, 'dist'), {
         } else if (localPath.includes('/assets/') || localPath.includes('\\assets\\')) {
             // Aggressively cache hashed bundles for 1 year
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (PUBLIC_EMBEDDABLE_ASSETS.has(path.basename(localPath))) {
+            // Allow cross-origin preview tools and web clients to embed share/icon assets
+            res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+            res.setHeader('Cache-Control', 'public, max-age=86400');
         }
     }
 }));
