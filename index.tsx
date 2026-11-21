@@ -4,6 +4,7 @@ import './index.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isAnalyticsOptedOut } from './services/analytics';
+import { initServiceWorker } from './services/swRegistration';
 import posthog from 'posthog-js';
 
 // Initialize PostHog for analytics safely
@@ -36,3 +37,8 @@ root.render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+initServiceWorker({
+  isProd: import.meta.env.PROD,
+  isDev: import.meta.env.DEV,
+});

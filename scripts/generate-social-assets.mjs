@@ -367,7 +367,7 @@ function buildOgImageHtml() {
 </html>`;
 }
 
-function buildAppIconHtml(size) {
+function buildAppIconHtml(size, { svgScale = 0.72 } = {}) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -389,8 +389,8 @@ function buildAppIconHtml(size) {
       justify-content: center;
     }
     svg {
-      width: ${Math.round(size * 0.72)}px;
-      height: ${Math.round(size * 0.72)}px;
+      width: ${Math.round(size * svgScale)}px;
+      height: ${Math.round(size * svgScale)}px;
       display: block;
     }
   </style>
@@ -612,6 +612,20 @@ async function main() {
       width: 512,
       height: 512,
       html: buildAppIconHtml(512),
+    },
+    {
+      name: 'icon-maskable-192.png',
+      outPath: path.join(PUBLIC_DIR, 'icon-maskable-192.png'),
+      width: 192,
+      height: 192,
+      html: buildAppIconHtml(192, { svgScale: 0.6 }),
+    },
+    {
+      name: 'icon-maskable-512.png',
+      outPath: path.join(PUBLIC_DIR, 'icon-maskable-512.png'),
+      width: 512,
+      height: 512,
+      html: buildAppIconHtml(512, { svgScale: 0.6 }),
     },
   ];
 

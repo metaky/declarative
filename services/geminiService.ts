@@ -1,5 +1,6 @@
 import type { RequestMode, Translation, VariationKind } from '../types';
 import { ensureTranslations } from './translationUtils';
+import { OFFLINE_TRANSLATION_MESSAGE, formatTranslationErrorMessage } from './networkErrors';
 import posthog from 'posthog-js';
 
 interface TranslateRequestOptions {
@@ -175,6 +176,10 @@ const buildRequestBody = (options: TranslateRequestOptions) => {
 export const getDeclarativeTranslations = async (
   options: TranslateRequestOptions
 ): Promise<Translation[]> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error(OFFLINE_TRANSLATION_MESSAGE);
+  }
+
   checkRateLimit(options.mode, options.variationKind);
 
   try {
@@ -211,10 +216,8 @@ export const getDeclarativeTranslations = async (
 
     console.error('Translation Error:', error);
 
-    if (error instanceof TypeError && error.message.includes('Failed to fetch')) {
-      throw new Error('Could not reach the translation service. If you are developing locally, make sure both the web app and API server are running.');
-    }
-
-    throw new Error(error instanceof Error ? error.message : 'AI translation unavailable.');
+    throw new Error(
+      formatTranslationErrorMessage(error, { isDev: Boolean(import.meta.env?.DEV) })
+    );
   }
 };

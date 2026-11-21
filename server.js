@@ -800,17 +800,23 @@ const PUBLIC_EMBEDDABLE_ASSETS = new Set([
     'apple-touch-icon.png',
     'icon-192.png',
     'icon-512.png',
+    'icon-maskable-192.png',
+    'icon-maskable-512.png',
 ]);
 
 app.use(express.static(path.join(__dirname, 'dist'), {
     setHeaders: (res, localPath) => {
-        if (localPath.endsWith('index.html')) {
-            // Never cache index.html
+        const basename = path.basename(localPath);
+        if (basename === 'index.html' || basename === 'sw.js') {
+            // Never cache index.html or the service worker script
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (basename === 'manifest.json') {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
         } else if (localPath.includes('/assets/') || localPath.includes('\\assets\\')) {
             // Aggressively cache hashed bundles for 1 year
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        } else if (PUBLIC_EMBEDDABLE_ASSETS.has(path.basename(localPath))) {
+        } else if (PUBLIC_EMBEDDABLE_ASSETS.has(basename)) {
             // Allow cross-origin preview tools and web clients to embed share/icon assets
             res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
             res.setHeader('Cache-Control', 'public, max-age=86400');
