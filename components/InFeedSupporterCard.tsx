@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { CloseIcon } from './icons/Icons';
+import { AppLink } from './AppLink';
 import {
   FOURTEEN_DAYS_MS,
   SUPPORT_LINKS,
@@ -30,7 +31,6 @@ export const InFeedSupporterCard: React.FC = () => {
 
   const handleMoreWaysClick = () => {
     snoozeSupporterCard(THIRTY_DAYS_MS);
-    window.location.hash = '#/coffee/donate';
   };
 
   if (!isVisible) return null;
@@ -65,12 +65,13 @@ export const InFeedSupporterCard: React.FC = () => {
         >
           Give $5/mo
         </a>
-        <button
+        <AppLink
+          href="/support#donate-section"
           onClick={handleMoreWaysClick}
           className="px-3 py-1.5 bg-white hover:bg-amber-50 text-amber-900 border border-amber-200/80 text-xs font-medium rounded-xl transition-colors shadow-2xs"
         >
           More ways to support
-        </button>
+        </AppLink>
         <button
           onClick={handleSnooze}
           className="text-xs text-amber-800/60 hover:text-amber-950 underline px-1.5 py-1 ml-auto"

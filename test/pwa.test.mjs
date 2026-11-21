@@ -18,6 +18,7 @@ import {
   extractModernAssetsFromHtml,
   renderServiceWorkerSource,
 } from '../scripts/build-sw.mjs';
+import { ROUTES, ROUTE_PATHS } from '../constants/routeManifest.js';
 import {
   DEV_UNREACHABLE_TRANSLATION_MESSAGE,
   OFFLINE_TRANSLATION_MESSAGE,
@@ -468,22 +469,35 @@ test('buildServiceWorker creates valid, deterministically hashed sw.js and fails
     </head><body>
       <script nomodule data-src="/assets/index-legacy-CCC333.js"></script>
     </body></html>`;
-    await fs.writeFile(path.join(tempRoot, 'index.html'), htmlV1, 'utf8');
+    for (const route of ROUTES) {
+      const target = path.join(tempRoot, route.htmlOutputPath);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, `${htmlV1}<!-- ${route.path} -->`, 'utf8');
+    }
 
     const res1 = await buildServiceWorker(tempRoot);
     const swSource1 = await fs.readFile(res1.swPath, 'utf8');
     new vm.Script(swSource1);
 
     assert.match(res1.cacheName, /^declarative-shell-[a-f0-9]{12}$/);
-    assert.ok(res1.precacheUrls.includes('/'));
+    for (const routePath of ROUTE_PATHS) {
+      assert.ok(res1.precacheUrls.includes(routePath), `precacheUrls missing ${routePath}`);
+    }
     assert.ok(res1.precacheUrls.includes('/assets/index-AAA111.js'));
     assert.ok(res1.precacheUrls.includes('/assets/index-BBB222.css'));
     assert.equal(res1.precacheUrls.some((u) => u.includes('legacy')), false);
     assert.equal(res1.precacheUrls.includes('/og-image.png'), false);
 
-    // Identical build yields identical cache name; modified HTML yields a different cache name.
+    // Identical build yields identical cache name; modifying a subroute or index yields a different cache name.
     const res1Repeat = await buildServiceWorker(tempRoot);
     assert.equal(res1Repeat.cacheName, res1.cacheName);
+
+    const learnHtmlPath = path.join(tempRoot, 'learn', 'index.html');
+    const learnOriginal = await fs.readFile(learnHtmlPath, 'utf8');
+    await fs.writeFile(learnHtmlPath, `${learnOriginal}<!-- updated -->`, 'utf8');
+    const resSubrouteEdited = await buildServiceWorker(tempRoot);
+    assert.notEqual(resSubrouteEdited.cacheName, res1.cacheName);
+    await fs.writeFile(learnHtmlPath, learnOriginal, 'utf8');
 
     const cacheNameDifferentTemplate = computeCacheName({
       html: htmlV1,
@@ -513,15 +527,16 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
   const cacheName = `${CACHE_PREFIX}abc123def456`;
   const swSource = renderServiceWorkerSource({ cacheName, precacheUrls });
 
-  // 4a. Install precaches with cache:'reload' on '/' and '/manifest.json' + skipWaiting()
+  // 4a. Install precaches all routes and '/manifest.json' with cache:'reload' + skipWaiting()
   const harness = createServiceWorkerTestHarness(swSource, {
     [`${CACHE_PREFIX}old999999999`]: { '/': { body: 'old-shell', status: 200 } },
     'third-party-cache': { '/keep-me': { body: 'keep', status: 200 } },
   });
 
+  const routeSet = new Set(ROUTE_PATHS);
   harness.setFetchImpl(async (req) => {
     const pathname = new URL(req.url).pathname;
-    const headers = pathname === '/' ? { 'content-type': 'text/html; charset=utf-8' } : {};
+    const headers = routeSet.has(pathname) ? { 'content-type': 'text/html; charset=utf-8' } : {};
     return new harness.MockResponse(`body:${pathname}`, { status: 200, type: 'basic', headers });
   });
 
@@ -531,7 +546,8 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
 
   for (const call of harness.fetchCalls) {
     const pathname = new URL(call.url).pathname;
-    const expectedMode = pathname === '/' || pathname === '/manifest.json' ? 'reload' : 'default';
+    const expectedMode =
+      routeSet.has(pathname) || pathname === '/manifest.json' ? 'reload' : 'default';
     assert.equal(call.cache, expectedMode, `Unexpected cache mode for ${pathname}`);
   }
   const activeCacheMap = harness.cacheStores.get(cacheName);
@@ -560,18 +576,45 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
     assert.equal(result.responded, false, `Expected SW to skip ${bypassReq.method} ${bypassReq.url}`);
   }
 
-  // 4d. Navigate online updates '/' only when 200 basic non-redirected text/html
+  // 4d. Navigate online updates that route's cache key without overwriting '/'
   harness.setFetchImpl(async () =>
-    new harness.MockResponse('fresh-html-v2', {
+    new harness.MockResponse('fresh-learn-html-v2', {
       status: 200,
       type: 'basic',
       headers: { 'content-type': 'text/html; charset=utf-8' },
     })
   );
-  const navOnline = await harness.dispatchFetch(new harness.MockRequest('/#/learn', { mode: 'navigate' }));
-  assert.equal(navOnline.responded, true);
-  assert.equal(await navOnline.response.text(), 'fresh-html-v2');
-  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-html-v2');
+  const navLearnOnline = await harness.dispatchFetch(
+    new harness.MockRequest('/learn', { mode: 'navigate' })
+  );
+  assert.equal(navLearnOnline.responded, true);
+  assert.equal(await navLearnOnline.response.text(), 'fresh-learn-html-v2');
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/learn').text(), 'fresh-learn-html-v2');
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'body:/');
+
+  // Update '/' directly and verify it updates '/' only
+  harness.setFetchImpl(async () =>
+    new harness.MockResponse('fresh-root-html-v2', {
+      status: 200,
+      type: 'basic',
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    })
+  );
+  await harness.dispatchFetch(new harness.MockRequest('/', { mode: 'navigate' }));
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-root-html-v2');
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/learn').text(), 'fresh-learn-html-v2');
+
+  // 404 on unknown route must NOT be cached
+  harness.setFetchImpl(async () =>
+    new harness.MockResponse('not-found-page', {
+      status: 404,
+      type: 'basic',
+      headers: { 'content-type': 'text/html' },
+    })
+  );
+  const nav404 = await harness.dispatchFetch(new harness.MockRequest('/unknown-route', { mode: 'navigate' }));
+  assert.equal(nav404.response.status, 404);
+  assert.equal(activeCacheMap.has('https://declarativeapp.org/unknown-route'), false);
 
   // 503 or redirected navigation must NOT poison cached '/'
   harness.setFetchImpl(async () =>
@@ -583,7 +626,7 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
   );
   const nav503 = await harness.dispatchFetch(new harness.MockRequest('/', { mode: 'navigate' }));
   assert.equal(nav503.response.status, 503);
-  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-html-v2');
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-root-html-v2');
 
   harness.setFetchImpl(async () =>
     new harness.MockResponse('redirected-html', {
@@ -594,15 +637,23 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
     })
   );
   await harness.dispatchFetch(new harness.MockRequest('/', { mode: 'navigate' }));
-  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-html-v2');
+  assert.equal(await activeCacheMap.get('https://declarativeapp.org/').text(), 'fresh-root-html-v2');
 
-  // Offline navigation falls back to cached '/'
+  // Offline navigation returns route-specific cached HTML for '/learn' and '/', and falls back to '/' for unknown routes
   harness.setFetchImpl(async () => {
     throw new TypeError('Failed to fetch');
   });
-  const navOffline = await harness.dispatchFetch(new harness.MockRequest('/', { mode: 'navigate' }));
-  assert.equal(navOffline.response.status, 200);
-  assert.equal(await navOffline.response.text(), 'fresh-html-v2');
+  const navOfflineLearn = await harness.dispatchFetch(new harness.MockRequest('/learn', { mode: 'navigate' }));
+  assert.equal(navOfflineLearn.response.status, 200);
+  assert.equal(await navOfflineLearn.response.text(), 'fresh-learn-html-v2');
+
+  const navOfflineRoot = await harness.dispatchFetch(new harness.MockRequest('/', { mode: 'navigate' }));
+  assert.equal(navOfflineRoot.response.status, 200);
+  assert.equal(await navOfflineRoot.response.text(), 'fresh-root-html-v2');
+
+  const navOfflineUnknown = await harness.dispatchFetch(new harness.MockRequest('/unknown', { mode: 'navigate' }));
+  assert.equal(navOfflineUnknown.response.status, 200);
+  assert.equal(await navOfflineUnknown.response.text(), 'fresh-root-html-v2');
 
   // 4e. Hashed /assets/* is cache-first, and uncached 500 does not cache
   const callsBeforeAssetHit = harness.fetchCalls.length;
@@ -806,6 +857,9 @@ test('server.js serves sw.js, manifest.json, and maskable icons with expected he
     for (const asset of modernAssets) {
       assert.ok(swRes.body.includes(asset), `sw.js missing modern built asset ${asset}`);
     }
+    for (const routePath of ROUTE_PATHS) {
+      assert.ok(swRes.body.includes(JSON.stringify(routePath)), `sw.js missing route ${routePath}`);
+    }
     assert.equal(swRes.body.includes('-legacy-'), false, 'sw.js must not precache legacy bundles');
     assert.equal(swRes.body.includes('og-image.png'), false, 'sw.js must not precache og-image.png');
 
@@ -828,9 +882,11 @@ test('server.js serves sw.js, manifest.json, and maskable icons with expected he
       assert.equal(info.height, expectedDim);
     }
 
-    const rootRes = await requestHttp(port, '/');
-    assert.equal(rootRes.statusCode, 200);
-    assert.equal(rootRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+    for (const routePath of ROUTE_PATHS) {
+      const routeRes = await requestHttp(port, routePath);
+      assert.equal(routeRes.statusCode, 200, `Expected 200 for ${routePath}`);
+      assert.equal(routeRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+    }
   } finally {
     await stopServer(child);
   }

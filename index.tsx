@@ -29,14 +29,22 @@ if (!rootElement) {
   throw new Error("Could not find root element to mount to");
 }
 
-const root = ReactDOM.createRoot(rootElement);
-root.render(
+const appTree = (
   <React.StrictMode>
     <ErrorBoundary>
       <App />
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+const rootMarkup = rootElement.innerHTML.trim();
+const isPrerendered = Boolean(rootMarkup && rootMarkup !== '<!-- SSR_OUTLET -->');
+
+if (isPrerendered) {
+  ReactDOM.hydrateRoot(rootElement, appTree);
+} else {
+  ReactDOM.createRoot(rootElement).render(appTree);
+}
 
 initServiceWorker({
   isProd: import.meta.env.PROD,

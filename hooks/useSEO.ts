@@ -1,44 +1,81 @@
-import { useEffect } from 'react';
-import { SEO_METADATA } from '../constants/seo';
-import type { View } from '../App';
+import { useEffect, useRef } from 'react';
+import { getRouteById, type RouteId } from '../constants/routeManifest.js';
+import { trackPageview } from '../services/analytics';
 
 interface UseSEOProps {
-  currentView: View;
-  showPrivacy: boolean;
-  showTerms: boolean;
+  currentRoute: RouteId;
 }
 
-export function useSEO({ currentView, showPrivacy, showTerms }: UseSEOProps) {
+function upsertMetaTag(
+  selector: string,
+  attrName: 'name' | 'property',
+  attrValue: string,
+  content: string
+) {
+  let tag = document.querySelector(selector);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute(attrName, attrValue);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+}
+
+function syncCanonicalTag(canonicalUrl: string | null) {
+  const existing = document.querySelector('link[rel="canonical"]');
+  if (!canonicalUrl) {
+    existing?.remove();
+    return;
+  }
+
+  if (existing) {
+    existing.setAttribute('href', canonicalUrl);
+  } else {
+    const link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    link.setAttribute('href', canonicalUrl);
+    document.head.appendChild(link);
+  }
+}
+
+/**
+ * Synchronizes document head metadata on client-side SPA route transitions and
+ * reports subsequent pageviews to PostHog without double-counting initial load.
+ */
+export function useSEO({ currentRoute }: UseSEOProps) {
+  const hasTrackedInitialRef = useRef(false);
+
   useEffect(() => {
-    let seoKey: string = currentView;
-    
-    if (showPrivacy) seoKey = 'privacy';
-    else if (showTerms) seoKey = 'terms';
+    const route = getRouteById(currentRoute);
 
-    const metadata = SEO_METADATA[seoKey] || SEO_METADATA.translator;
+    document.title = route.title;
 
-    // Update title
-    document.title = metadata.title;
+    upsertMetaTag('meta[name="description"]', 'name', 'description', route.description);
+    upsertMetaTag('meta[name="robots"]', 'name', 'robots', route.robots);
+    upsertMetaTag('meta[property="og:type"]', 'property', 'og:type', route.ogType);
+    upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', route.title);
+    upsertMetaTag('meta[property="og:description"]', 'property', 'og:description', route.description);
 
-    // Update description
-    let descriptionTag = document.querySelector('meta[name="description"]');
-    if (!descriptionTag) {
-      descriptionTag = document.createElement('meta');
-      descriptionTag.setAttribute('name', 'description');
-      document.head.appendChild(descriptionTag);
+    if (route.canonicalUrl) {
+      upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', route.canonicalUrl);
+    } else {
+      document.querySelector('meta[property="og:url"]')?.remove();
     }
-    descriptionTag.setAttribute('content', metadata.description);
 
-    // Update keywords
-    let keywordsTag = document.querySelector('meta[name="keywords"]');
-    if (!keywordsTag) {
-      keywordsTag = document.createElement('meta');
-      keywordsTag.setAttribute('name', 'keywords');
-      document.head.appendChild(keywordsTag);
+    upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', route.title);
+    upsertMetaTag(
+      'meta[name="twitter:description"]',
+      'name',
+      'twitter:description',
+      route.description
+    );
+
+    syncCanonicalTag(route.canonicalUrl);
+
+    if (hasTrackedInitialRef.current) {
+      trackPageview(window.location.href);
+    } else {
+      hasTrackedInitialRef.current = true;
     }
-    keywordsTag.setAttribute('content', metadata.keywords);
-    
-    // Update canonical if needed (though hash routing usually stays on one base URL)
-    // For now, let's just stick to title, description, and keywords as requested.
-  }, [currentView, showPrivacy, showTerms]);
+  }, [currentRoute]);
 }

@@ -14,9 +14,9 @@ export const OtherTools: React.FC = () => {
   return (
     <div className="flex flex-col items-center w-full space-y-10 animate-fade-in pb-10">
       <div className="text-center space-y-4">
-        <h2 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight">
+        <h1 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight">
           Other Tools for the Community
-        </h2>
+        </h1>
         <p className="mt-3 text-lg text-gray-600 max-w-2xl mx-auto">
           More resources built by and for neurodivergent families to support advocacy and connection.
         </p>

@@ -51,9 +51,11 @@ export const setAnalyticsOptOut = (
  * @param properties - Optional custom properties to associate with the user.
  */
 export const identifyUser = (userId: string, properties?: Record<string, any>) => {
-  if (isAnalyticsOptedOut()) return;
+  if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
   try {
-    posthog.identify(userId, properties);
+    if (typeof posthog?.identify === 'function') {
+      posthog.identify(userId, properties);
+    }
   } catch {
     // Ignore analytics errors
   }
@@ -65,9 +67,26 @@ export const identifyUser = (userId: string, properties?: Record<string, any>) =
  * @param properties - Optional properties to send with the event.
  */
 export const trackEvent = (eventName: string, properties?: Record<string, any>) => {
-  if (isAnalyticsOptedOut()) return;
+  if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
   try {
-    posthog.capture(eventName, properties);
+    if (typeof posthog?.capture === 'function') {
+      posthog.capture(eventName, properties);
+    }
+  } catch {
+    // Ignore analytics errors
+  }
+};
+
+/**
+ * Tracks a pageview in PostHog during client-side route transitions.
+ * @param url - Optional full URL to record as $current_url.
+ */
+export const trackPageview = (url?: string) => {
+  if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
+  try {
+    if (typeof posthog?.capture === 'function') {
+      posthog.capture('$pageview', url ? { $current_url: url } : undefined);
+    }
   } catch {
     // Ignore analytics errors
   }

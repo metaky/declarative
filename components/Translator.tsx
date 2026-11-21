@@ -284,13 +284,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const radarSignalsRef = useRef(liveRadarResult.signals);
   radarSignalsRef.current = liveRadarResult.signals;
 
-  const [interest, setInterest] = useState(() => {
-    try {
-      return localStorage.getItem('savedInterest') || '';
-    } catch (e) {
-      return '';
-    }
-  });
+  const [interest, setInterest] = useState('');
+  const hasLoadedInterestRef = useRef(false);
 
   const [useFewerWords, setUseFewerWords] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
@@ -314,6 +309,20 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   });
 
   useEffect(() => {
+    try {
+      const savedInterest = localStorage.getItem('savedInterest') || '';
+      if (savedInterest) {
+        setInterest(savedInterest);
+      }
+    } catch (e) {
+      // Ignore errors
+    } finally {
+      hasLoadedInterestRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasLoadedInterestRef.current) return;
     try {
       localStorage.setItem('savedInterest', interest);
     } catch (e) {
@@ -777,9 +786,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   return (
     <div className="flex flex-col items-center w-full space-y-6 md:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl md:text-4xl font-extrabold text-gray-900 tracking-tight px-2">
+        <h1 className="text-2xl md:text-4xl font-extrabold text-gray-900 tracking-tight px-2">
           Turn Demands into Connections
-        </h2>
+        </h1>
         <p className="mt-3 text-base md:text-lg text-gray-600 max-w-2xl mx-auto px-4">
           Enter a statement you want to say, and get gentle, declarative alternatives.
         </p>

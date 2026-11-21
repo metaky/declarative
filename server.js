@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildThinkingConfig, resolveGeminiModelConfig } from './services/geminiConfig.js';
 import { createGeminiTranslationHandler } from './services/geminiTranslationHandler.js';
 import { createGeminiDemandRadarHandler } from './services/geminiDemandRadarHandler.js';
+import { LEGACY_PATH_REDIRECTS, NOT_FOUND_ROUTE, ROUTES, normalizePathname } from './constants/routeManifest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -787,14 +788,16 @@ app.get('/api/healthz', (req, res) => {
     res.status(200).json({ status: 'ok', configuration: 'ready' });
 });
 
-// --- Static File Serving ---
+// --- Static File Serving & Canonical Routing ---
 // ============================================================================
-// CRITICAL: SPA CACHING RULES - DO NOT REMOVE OR MODIFY THESE CACHE HEADERS
+// CRITICAL: HTML & SW CACHING RULES - DO NOT REMOVE OR MODIFY THESE CACHE HEADERS
 // ============================================================================
-// The live site experiences a "blank white screen" error after deployments if 
-// index.html is allowed to be cached by browsers. Ensure index.html ALWAYS gets 
-// `no-cache`, while the hashed bundles in `/assets/` get aggressively cached.
+// The live site experiences a "blank white screen" error after deployments if
+// HTML pages are allowed to be cached by browsers. Ensure ALL HTML routes and
+// sw.js ALWAYS get `no-cache, no-store, must-revalidate`, while hashed bundles
+// in `/assets/` get aggressively cached.
 // ============================================================================
+const DIST_DIR = path.join(__dirname, 'dist');
 const PUBLIC_EMBEDDABLE_ASSETS = new Set([
     'og-image.png',
     'apple-touch-icon.png',
@@ -803,12 +806,51 @@ const PUBLIC_EMBEDDABLE_ASSETS = new Set([
     'icon-maskable-192.png',
     'icon-maskable-512.png',
 ]);
+const DISCOVERY_TEXT_FILES = new Set([
+    'robots.txt',
+    'sitemap.xml',
+    'llms.txt',
+]);
 
-app.use(express.static(path.join(__dirname, 'dist'), {
+function resolveCanonicalRedirect(reqPath, originalUrl) {
+    if (reqPath.startsWith('/api/')) return null;
+
+    const qIdx = originalUrl.indexOf('?');
+    const query = qIdx === -1 ? '' : originalUrl.slice(qIdx);
+    const cleanPath = normalizePathname(reqPath);
+    const legacyTarget = LEGACY_PATH_REDIRECTS[cleanPath];
+
+    if (legacyTarget) {
+        const hashIdx = legacyTarget.indexOf('#');
+        const targetPath = hashIdx === -1 ? legacyTarget : legacyTarget.slice(0, hashIdx);
+        const targetHash = hashIdx === -1 ? '' : legacyTarget.slice(hashIdx);
+        return `${targetPath}${query}${targetHash}`;
+    }
+
+    if (reqPath.length > 1 && reqPath.endsWith('/')) {
+        return `${cleanPath}${query}`;
+    }
+
+    return null;
+}
+
+app.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+        const redirectTarget = resolveCanonicalRedirect(req.path, req.originalUrl);
+        if (redirectTarget) {
+            return res.redirect(301, redirectTarget);
+        }
+    }
+    next();
+});
+
+app.use(express.static(DIST_DIR, {
+    index: false,
+    redirect: false,
     setHeaders: (res, localPath) => {
         const basename = path.basename(localPath);
-        if (basename === 'index.html' || basename === 'sw.js') {
-            // Never cache index.html or the service worker script
+        if (basename.endsWith('.html') || basename === 'sw.js') {
+            // Never cache HTML pages or the service worker script
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         } else if (basename === 'manifest.json') {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
@@ -820,20 +862,36 @@ app.use(express.static(path.join(__dirname, 'dist'), {
             // Allow cross-origin preview tools and web clients to embed share/icon assets
             res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
             res.setHeader('Cache-Control', 'public, max-age=86400');
+        } else if (DISCOVERY_TEXT_FILES.has(basename)) {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
         }
     }
 }));
 
-// SPA fallback — serve index.html for any non-API, non-static route
+// Explicit prerendered HTML routes
+for (const route of ROUTES) {
+    app.get(route.path, (req, res) => {
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.sendFile(path.join(DIST_DIR, route.htmlOutputPath));
+    });
+}
+
+// 404 fallback — return real HTTP 404 for unknown routes and missing assets
 app.get('{*path}', (req, res) => {
-    // Prevent sending index.html for missing file assets (.js, .css, etc)
-    if (req.path.includes('.')) {
-        return res.status(404).send('Not Found');
+    if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Not Found' });
     }
-    
-    // Also explicitly set no-cache for the SPA fallback
+    if (req.path.includes('.')) {
+        return res.status(404).type('text/plain').send('Not Found');
+    }
+
+    const notFoundPath = path.join(DIST_DIR, NOT_FOUND_ROUTE.htmlOutputPath);
+    res.status(404);
     res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    if (fs.existsSync(notFoundPath)) {
+        return res.sendFile(notFoundPath);
+    }
+    return res.type('text/plain').send('Not Found');
 });
 
 // --- Start ---

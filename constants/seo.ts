@@ -1,42 +1,24 @@
+import { ROUTES, type RouteConfig } from './routeManifest.js';
+
 export interface PageSEO {
   title: string;
   description: string;
-  keywords: string;
+  canonicalUrl: string | null;
+  robots: string;
+  ogType: RouteConfig['ogType'];
 }
 
 export type SEOConfig = Record<string, PageSEO>;
 
-const BASE_KEYWORDS = "Declarative Language, Declarative Language tool, Declarative language app, PDA tool, PDA language, PDA help, PDA support, PDA autism tools";
-
-export const SEO_METADATA: SEOConfig = {
-  translator: {
-    title: "Declarative Language Translator | PDA Communication Tool",
-    description: "Turn everyday demands into calm, declarative language for PDA and neurodivergent communication. Built by the neurodiverse community, for the community.",
-    keywords: `${BASE_KEYWORDS}, translate imperative to declarative`,
-  },
-  learn: {
-    title: "Learn Declarative Language | PDA Support & Education",
-    description: "Understand Pathological Demand Avoidance (PDA) and how declarative language fosters connection and reduces anxiety for neurodivergent individuals.",
-    keywords: `${BASE_KEYWORDS}, what is PDA, learning declarative language`,
-  },
-  "other-tools": {
-    title: "Neurodiversity Tools | PDA Support Resources",
-    description: "Explore more tools and resources designed to support PDA individuals and the neurodiverse community.",
-    keywords: `${BASE_KEYWORDS}, autism tools, neurodiversity resources`,
-  },
-  coffee: {
-    title: "Support Our Mission | PDA Autism Tools & Resources",
-    description: "Support the ongoing development of declarative language tools and resources for the PDA and neurodiverse community.",
-    keywords: `${BASE_KEYWORDS}, donate to autism tools`,
-  },
-  privacy: {
-    title: "Privacy Policy | Declarative Language Tool",
-    description: "Privacy policy for the Declarative Language Tool.",
-    keywords: BASE_KEYWORDS,
-  },
-  terms: {
-    title: "Terms of Service | Declarative Language Tool",
-    description: "Terms of service for the Declarative Language Tool.",
-    keywords: BASE_KEYWORDS,
-  }
-};
+export const SEO_METADATA: SEOConfig = Object.fromEntries(
+  ROUTES.map((route) => [
+    route.id,
+    {
+      title: route.title,
+      description: route.description,
+      canonicalUrl: route.canonicalUrl,
+      robots: route.robots,
+      ogType: route.ogType,
+    },
+  ])
+);

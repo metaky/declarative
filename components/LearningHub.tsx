@@ -1,11 +1,7 @@
 import React from 'react';
-import type { View } from '../App';
 import { BrainIcon, ShieldIcon, CheckCircleIcon, CloseIcon, HeartIcon, SpeechBubbleIcon } from './icons/Icons';
 import { BeforeAfterFlipCards } from './BeforeAfterFlipCards';
-
-interface LearningHubProps {
-  onNavigate: (view: View) => void;
-}
+import { AppLink } from './AppLink';
 
 const InfoCard: React.FC<{ icon: React.ReactNode; title: string; children: React.ReactNode; colorClass: string }> = ({ icon, title, children, colorClass }) => (
   <div className={`p-6 rounded-2xl border ${colorClass} shadow-sm`}>
@@ -21,15 +17,15 @@ const InfoCard: React.FC<{ icon: React.ReactNode; title: string; children: React
   </div>
 );
 
-export const LearningHub: React.FC<LearningHubProps> = ({ onNavigate }) => {
+export const LearningHub: React.FC = () => {
   return (
     <div className="flex flex-col items-center w-full space-y-12 animate-fade-in pb-10">
       
       {/* Hero Section */}
       <div className="text-center space-y-4">
-        <h2 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight">
+        <h1 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight">
           Why Language Matters
-        </h2>
+        </h1>
         <p className="text-lg text-gray-600 max-w-2xl mx-auto">
           For neurodivergent nervous systems—especially those with a PDA profile—how we ask is just as important as what we ask.
         </p>
@@ -135,12 +131,12 @@ export const LearningHub: React.FC<LearningHubProps> = ({ onNavigate }) => {
                     </p>
                 </div>
                 <div className="pt-6 flex flex-col items-start space-y-3">
-                     <button 
-                        onClick={() => onNavigate('coffee')}
+                     <AppLink
+                        href="/support"
                         className="inline-flex items-center font-semibold text-amber-300 hover:text-amber-200 transition-colors underline underline-offset-4"
                      >
                         Click here to support this project and others like it →
-                     </button>
+                     </AppLink>
                      <a 
                         href="mailto:declarativeapp@gmail.com"
                         className="inline-flex items-center text-sm font-medium text-slate-400 hover:text-white transition-colors"

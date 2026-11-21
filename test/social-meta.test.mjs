@@ -7,6 +7,8 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ROUTES } from '../constants/routeManifest.js';
+import { SEO_METADATA } from '../constants/seo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -143,6 +145,7 @@ test('public/robots.txt and public/manifest.json cleanups are in place', async (
   const robotsTxt = await fs.readFile(path.join(ROOT_DIR, 'public', 'robots.txt'), 'utf8');
   assert.match(robotsTxt, /User-agent:\s*\*/i);
   assert.match(robotsTxt, /Allow:\s*\//i);
+  assert.match(robotsTxt, /Sitemap:\s*https:\/\/declarativeapp\.org\/sitemap\.xml/i);
 
   const manifest = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'public', 'manifest.json'), 'utf8'));
   const iconSources = new Set((manifest.icons || []).map((icon) => icon.src));
@@ -150,7 +153,7 @@ test('public/robots.txt and public/manifest.json cleanups are in place', async (
   assert.ok(iconSources.has('/icon-512.png'), 'manifest.json missing /icon-512.png');
 });
 
-test('index.html Open Graph, Twitter Card, icons, canonical redirect, and SEO sync align', async () => {
+test('index.html Open Graph, Twitter Card, icons, canonical redirect, and SEO manifest align', async () => {
   const indexHtml = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
 
   assert.match(indexHtml, new RegExp(`<title>${EXPECTED_TITLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</title>`));
@@ -182,9 +185,12 @@ test('index.html Open Graph, Twitter Card, icons, canonical redirect, and SEO sy
     assert.ok(indexHtml.includes(snippet), `index.html missing expected snippet: ${snippet}`);
   }
 
-  const seoTs = await fs.readFile(path.join(ROOT_DIR, 'constants', 'seo.ts'), 'utf8');
-  assert.ok(seoTs.includes(`title: "${EXPECTED_TITLE}"`), 'constants/seo.ts translator title out of sync');
-  assert.ok(seoTs.includes(`description: "${EXPECTED_DESCRIPTION}"`), 'constants/seo.ts translator description out of sync');
+  for (const route of ROUTES) {
+    assert.ok(SEO_METADATA[route.id], `constants/seo.ts missing route ${route.id}`);
+    assert.equal(SEO_METADATA[route.id].title, route.title);
+    assert.equal(SEO_METADATA[route.id].description, route.description);
+    assert.equal(SEO_METADATA[route.id].canonicalUrl, route.canonicalUrl);
+  }
 
   const translatorTsx = await fs.readFile(path.join(ROOT_DIR, 'components', 'Translator.tsx'), 'utf8');
   assert.ok(translatorTsx.includes("url: 'https://declarativeapp.org/',"), 'Translator share URL missing trailing slash');
@@ -229,11 +235,46 @@ test('server.js handles www redirects, CORP overrides on share/icon PNGs, and bu
       assert.equal(robotsRes.statusCode, 200);
       assert.match(robotsRes.body, /Allow:\s*\//i);
 
-      const rootHtml = await requestHttp(port, '/');
-      assert.equal(rootHtml.statusCode, 200);
-      assert.equal(rootHtml.headers['cross-origin-resource-policy'], 'same-origin');
-      assert.equal(rootHtml.headers['cache-control'], 'no-cache, no-store, must-revalidate');
-      assert.ok(rootHtml.body.includes('https://declarativeapp.org/og-image.png'));
+      const escapeHtml = (v) =>
+        String(v)
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+
+      for (const route of ROUTES) {
+        const routeRes = await requestHttp(port, route.path);
+        const expectedHtmlTitle = escapeHtml(route.title);
+        const expectedHtmlDescription = escapeHtml(route.description);
+        assert.equal(routeRes.statusCode, 200, `Expected 200 for ${route.path}`);
+        assert.equal(routeRes.headers['cross-origin-resource-policy'], 'same-origin');
+        assert.equal(routeRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+        assert.ok(routeRes.body.includes(`<title>${expectedHtmlTitle}</title>`), `Missing title for ${route.path}`);
+        assert.ok(
+          routeRes.body.includes(`<meta name="description" content="${expectedHtmlDescription}" />`),
+          `Missing description for ${route.path}`
+        );
+        assert.ok(
+          routeRes.body.includes(`<link rel="canonical" href="${route.canonicalUrl}" />`),
+          `Missing canonical for ${route.path}`
+        );
+        assert.ok(
+          routeRes.body.includes(`<meta property="og:url" content="${route.canonicalUrl}" />`),
+          `Missing og:url for ${route.path}`
+        );
+        assert.ok(
+          routeRes.body.includes(`<meta property="og:title" content="${expectedHtmlTitle}" />`),
+          `Missing og:title for ${route.path}`
+        );
+        assert.ok(
+          routeRes.body.includes('https://declarativeapp.org/og-image.png'),
+          `Missing og:image for ${route.path}`
+        );
+        assert.ok(
+          routeRes.body.includes('<script type="application/ld+json">'),
+          `Missing JSON-LD for ${route.path}`
+        );
+      }
     }
   } finally {
     await stopServer(child);

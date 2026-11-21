@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ROUTES, ROUTE_PATHS } from '../constants/routeManifest.js';
 
 export const CACHE_PREFIX = 'declarative-shell-';
 
 export const CORE_SHELL_URLS = [
-  '/',
+  ...ROUTE_PATHS,
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -99,12 +100,22 @@ export function computeCacheName({ html, precacheUrls, templateFingerprint }) {
 }
 
 export function renderServiceWorkerSource({ cacheName, precacheUrls }) {
-  return `// Auto-generated during Vite build by scripts/build-sw.mjs. Do not edit by hand.
+  return `// Auto-generated during build by scripts/build-sw.mjs. Do not edit by hand.
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const CACHE_NAME = ${JSON.stringify(cacheName)};
 const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
+const KNOWN_ROUTE_PATHS = new Set(${JSON.stringify(ROUTE_PATHS, null, 2)});
 const SWR_PATHS = new Set(${JSON.stringify(STALE_WHILE_REVALIDATE_PATHS, null, 2)});
-const RELOAD_ON_INSTALL = new Set(['/', '/manifest.json']);
+const RELOAD_ON_INSTALL = new Set(${JSON.stringify([...ROUTE_PATHS, '/manifest.json'], null, 2)});
+
+function normalizePathname(rawPathname) {
+  if (!rawPathname) return '/';
+  let p = rawPathname.replace(/\\/{2,}/g, '/');
+  if (p.length > 1 && p.endsWith('/')) {
+    p = p.slice(0, -1);
+  }
+  return p || '/';
+}
 
 function isCacheableResponse(response) {
   return Boolean(response && response.ok && response.type === 'basic' && !response.redirected);
@@ -157,24 +168,32 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
 
   if (event.request.mode === 'navigate') {
+    const normalizedPath = normalizePathname(url.pathname);
     event.respondWith(
       (async () => {
         try {
           const response = await fetch(event.request);
           const contentType = response.headers.get('content-type') || '';
-          if (isCacheableResponse(response) && contentType.includes('text/html')) {
+          if (
+            KNOWN_ROUTE_PATHS.has(normalizedPath) &&
+            isCacheableResponse(response) &&
+            contentType.includes('text/html')
+          ) {
             const copy = response.clone();
             event.waitUntil(
               caches
                 .open(CACHE_NAME)
-                .then((cache) => cache.put('/', copy))
+                .then((cache) => cache.put(normalizedPath, copy))
                 .catch(() => {})
             );
           }
           return response;
         } catch {
           const cache = await caches.open(CACHE_NAME);
-          const cached = (await cache.match('/')) || (await caches.match('/'));
+          const cached =
+            (await cache.match(normalizedPath)) ||
+            (await cache.match('/')) ||
+            (await caches.match('/'));
           return (
             cached ||
             new Response('Offline', {
@@ -237,12 +256,24 @@ self.addEventListener('fetch', (event) => {
 
 export async function buildServiceWorker(distDir) {
   const indexPath = path.join(distDir, 'index.html');
-  const html = await fs.readFile(indexPath, 'utf8');
-  const modernAssets = extractModernAssetsFromHtml(html);
+  const indexHtml = await fs.readFile(indexPath, 'utf8');
+  const modernAssets = extractModernAssetsFromHtml(indexHtml);
   const precacheUrls = [...CORE_SHELL_URLS, ...modernAssets];
 
+  const routeHtmlContents = [];
+  for (const route of ROUTES) {
+    const htmlPath = path.join(distDir, route.htmlOutputPath);
+    try {
+      const content = await fs.readFile(htmlPath, 'utf8');
+      routeHtmlContents.push(`${route.path}\0${content}`);
+    } catch {
+      throw new Error(`Precache route HTML missing from build output: ${htmlPath}`);
+    }
+  }
+
+  const routePathSet = new Set(ROUTE_PATHS);
   for (const urlPath of precacheUrls) {
-    if (urlPath === '/') continue;
+    if (routePathSet.has(urlPath)) continue;
     const filePath = path.join(distDir, urlPath.replace(/^\//, ''));
     try {
       await fs.access(filePath);
@@ -257,7 +288,7 @@ export async function buildServiceWorker(distDir) {
   });
 
   const cacheName = computeCacheName({
-    html,
+    html: routeHtmlContents.join('\0\0'),
     precacheUrls,
     templateFingerprint,
   });

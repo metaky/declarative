@@ -1,15 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { GiftIcon, HeartIcon, ShieldIcon } from './icons/Icons';
 import { SUPPORT_LINKS, THIRTY_DAYS_MS, snoozeDonationBanner } from '../services/supporterCardStorage';
-
-interface CoffeePageProps {
-  onShowPrivacy: () => void;
-  onShowTerms: () => void;
-}
+import { AppLink } from './AppLink';
 
 type OneTimeOption = keyof typeof SUPPORT_LINKS.oneTime;
 
-export const CoffeePage: React.FC<CoffeePageProps> = ({ onShowPrivacy, onShowTerms }) => {
+export const CoffeePage: React.FC = () => {
   const [selectedOption, setSelectedOption] = useState<OneTimeOption | null>(null);
   const [showAmountPrompt, setShowAmountPrompt] = useState(false);
   const isLoading = false;
@@ -21,7 +17,7 @@ export const CoffeePage: React.FC<CoffeePageProps> = ({ onShowPrivacy, onShowTer
   };
 
   useEffect(() => {
-    if (window.location.hash !== '#/coffee/donate') return;
+    if (window.location.hash !== '#donate-section') return;
 
     const scrollToDonateSection = () => {
       document.getElementById('donate-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -72,9 +68,9 @@ export const CoffeePage: React.FC<CoffeePageProps> = ({ onShowPrivacy, onShowTer
     <div className="flex flex-col items-center w-full space-y-10 animate-fade-in pb-10">
       {/* Hero Section */}
       <div className="text-center space-y-4">
-        <h2 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight flex justify-center items-center gap-3">
+        <h1 className="text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight flex justify-center items-center gap-3">
           Support the Mission
-        </h2>
+        </h1>
         <p className="text-lg text-gray-600 max-w-2xl mx-auto">
           Help keep these tools free for the families who need them most.
         </p>
@@ -208,7 +204,7 @@ export const CoffeePage: React.FC<CoffeePageProps> = ({ onShowPrivacy, onShowTer
                     </div>
 
                      <p className="text-center text-xs text-amber-800/70 font-medium px-4 leading-relaxed">
-                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <button onClick={handleManageMonthlyClick} className="underline hover:text-amber-900">manage or cancel monthly support</button> through Stripe. By donating, you agree to our <button onClick={onShowTerms} className="underline hover:text-amber-900">Terms of Service</button> and <button onClick={onShowPrivacy} className="underline hover:text-amber-900">Privacy Policy</button>. Secure payment processing via Stripe.
+                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <button onClick={handleManageMonthlyClick} className="underline hover:text-amber-900">manage or cancel monthly support</button> through Stripe. By donating, you agree to our <AppLink href="/terms" className="underline hover:text-amber-900">Terms of Service</AppLink> and <AppLink href="/privacy" className="underline hover:text-amber-900">Privacy Policy</AppLink>. Secure payment processing via Stripe.
                      </p>
                 </div>
              </div>

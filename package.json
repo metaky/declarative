@@ -10,7 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:client": "vite",
     "dev:api": "PORT=3002 node server.js",
-    "build": "vite build",
+    "build": "node scripts/build.mjs",
     "preview": "vite preview",
     "lint": "tsc",
     "test": "node --test",

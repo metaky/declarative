@@ -26,13 +26,9 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
   className = '',
 }) => {
   const [deckState, setDeckState] = useState<FlipDeckState>(() => createFlipDeckState(cards));
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() => {
-    if (typeof forceReducedMotion === 'boolean') return forceReducedMotion;
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    }
-    return false;
-  });
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
+    () => (typeof forceReducedMotion === 'boolean' ? forceReducedMotion : false)
+  );
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeHandledRef = useRef<boolean>(false);
