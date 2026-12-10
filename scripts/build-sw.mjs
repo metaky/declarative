@@ -50,7 +50,7 @@ export function extractModernAssetsFromHtml(html) {
     if (type !== 'module') continue;
 
     const src = normalizeAssetPath(extractAttr(attrs, 'src'));
-    if (src.startsWith('/assets/') && !/legacy/i.test(src)) {
+    if (src.startsWith('/assets/') && !/legacy/i.test(src) && !/posthog/i.test(src)) {
       assets.add(src);
     }
   }
@@ -67,7 +67,7 @@ export function extractModernAssetsFromHtml(html) {
     }
 
     const href = normalizeAssetPath(extractAttr(attrs, 'href'));
-    if (href.startsWith('/assets/') && !/legacy/i.test(href)) {
+    if (href.startsWith('/assets/') && !/legacy/i.test(href) && !/posthog/i.test(href)) {
       assets.add(href);
     }
   }
@@ -107,6 +107,7 @@ const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
 const KNOWN_ROUTE_PATHS = new Set(${JSON.stringify(ROUTE_PATHS, null, 2)});
 const SWR_PATHS = new Set(${JSON.stringify(STALE_WHILE_REVALIDATE_PATHS, null, 2)});
 const RELOAD_ON_INSTALL = new Set(${JSON.stringify([...ROUTE_PATHS, '/manifest.json'], null, 2)});
+const MAX_RETAINED_PRIOR_ASSETS = 24;
 
 function normalizePathname(rawPathname) {
   if (!rawPathname) return '/';
@@ -139,8 +140,8 @@ self.addEventListener('install', (event) => {
           await cache.put(url, response);
         })
       );
-      // Safe while the app ships a single modern bundle without lazy route chunks;
-      // remove skipWaiting() or retain prior /assets/* if code-splitting is introduced.
+      // Prior /assets/* entries are carried forward in the activate handler so active tabs
+      // can still load hashed lazy chunks across a Service Worker update.
       await self.skipWaiting();
     })()
   );
@@ -150,11 +151,34 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
-      );
+      const oldShellKeys = keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME);
+      if (oldShellKeys.length > 0) {
+        const currentCache = await caches.open(CACHE_NAME);
+        let retainedCount = 0;
+        for (const oldKey of oldShellKeys) {
+          try {
+            const oldCache = await caches.open(oldKey);
+            if (typeof oldCache.keys === 'function' && retainedCount < MAX_RETAINED_PRIOR_ASSETS) {
+              const requests = await oldCache.keys();
+              for (const req of requests) {
+                if (retainedCount >= MAX_RETAINED_PRIOR_ASSETS) break;
+                const reqUrl = new URL(typeof req === 'string' ? req : req.url, self.location.origin);
+                if (!reqUrl.pathname.startsWith('/assets/')) continue;
+                const existing = await currentCache.match(req);
+                if (existing) continue;
+                const cachedResp = await oldCache.match(req);
+                if (cachedResp) {
+                  await currentCache.put(req, cachedResp);
+                  retainedCount += 1;
+                }
+              }
+            }
+          } catch {
+            // Never block activation if reading a prior cache fails
+          }
+          await caches.delete(oldKey);
+        }
+      }
       await self.clients.claim();
     })()
   );

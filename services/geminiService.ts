@@ -1,7 +1,7 @@
 import type { RequestMode, Translation, VariationKind } from '../types';
 import { ensureTranslations } from './translationUtils';
 import { OFFLINE_TRANSLATION_MESSAGE, formatTranslationErrorMessage } from './networkErrors';
-import posthog from 'posthog-js';
+import { trackEvent } from './analytics';
 
 interface TranslateRequestOptions {
   imperativeText: string;
@@ -44,7 +44,7 @@ const captureRateLimitEvent = (
   variationKind?: VariationKind
 ) => {
   try {
-    posthog.capture('rate_limit_hit', {
+    trackEvent('rate_limit_hit', {
       source,
       mode,
       variation_kind: variationKind,

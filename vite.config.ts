@@ -25,6 +25,21 @@ export default defineConfig(({ isSsrBuild }) => {
           ]
         : []),
     ],
+    ...(!isSsrBuild
+      ? {
+          build: {
+            rollupOptions: {
+              output: {
+                manualChunks(id) {
+                  if (id.includes('node_modules/posthog-js') || id.includes('node_modules/@posthog/')) {
+                    return 'posthog';
+                  }
+                },
+              },
+            },
+          },
+        }
+      : {}),
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
