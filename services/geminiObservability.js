@@ -8,6 +8,12 @@ const COMPLETION_EVENT_FIELDS = [
   'thinking_budget',
   'mode',
   'variation_kind',
+  'tone',
+  'use_fewer_words',
+  'has_interest',
+  'demand_signals',
+  'input_word_count_bucket',
+  'avg_output_word_count',
   'duration_ms',
   'prompt_token_count',
   'candidates_token_count',
@@ -18,6 +24,31 @@ const COMPLETION_EVENT_FIELDS = [
   'finish_reason',
   'timestamp',
 ];
+
+const ALLOWED_TONES = new Set([
+  'Default',
+  'Straightforward',
+  'Humorous',
+  'Equalizing',
+  'Interest Based',
+]);
+
+const ALLOWED_DEMAND_SIGNALS = new Set([
+  'imperative',
+  'urgency',
+  'absolute',
+  'threat',
+  'negative',
+  'rhetorical',
+]);
+
+const ALLOWED_WORD_COUNT_BUCKETS = new Set([
+  '0',
+  '1_5',
+  '6_15',
+  '16_30',
+  '31_plus',
+]);
 
 const SDK_FINISH_REASONS = new Set([
   'FINISH_REASON_UNSPECIFIED',
@@ -47,9 +78,64 @@ function nonNegativeInteger(value) {
   return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
+function safeNonNegativeNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value * 10) / 10
+    : null;
+}
+
+function safeBoolean(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
+function safeTone(value) {
+  return typeof value === 'string' && ALLOWED_TONES.has(value) ? value : null;
+}
+
+function safeDemandSignals(value) {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  return [...new Set(value.filter((item) => typeof item === 'string' && ALLOWED_DEMAND_SIGNALS.has(item)))].slice(0, 6);
+}
+
+function safeWordCountBucket(value) {
+  return typeof value === 'string' && ALLOWED_WORD_COUNT_BUCKETS.has(value) ? value : null;
+}
+
 function safeFinishReason(value) {
   const normalized = typeof value === 'string' ? value.trim().toUpperCase() : '';
   return SDK_FINISH_REASONS.has(normalized) ? normalized : null;
+}
+
+export function getInputWordCountBucket(text) {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return '0';
+  const count = trimmed.split(/\s+/).length;
+  if (count <= 5) return '1_5';
+  if (count <= 15) return '6_15';
+  if (count <= 30) return '16_30';
+  return '31_plus';
+}
+
+export function calculateAvgOutputWordCount(suggestions) {
+  if (!Array.isArray(suggestions) || suggestions.length === 0) {
+    return null;
+  }
+  let totalWords = 0;
+  let validCount = 0;
+  for (const item of suggestions) {
+    if (typeof item?.translation === 'string') {
+      const trimmed = item.translation.trim();
+      if (trimmed) {
+        totalWords += trimmed.split(/\s+/).length;
+        validCount += 1;
+      }
+    }
+  }
+  if (validCount === 0) return null;
+  return Math.round((totalWords / validCount) * 10) / 10;
 }
 
 export function getGeminiFinishReason(response) {
@@ -63,6 +149,12 @@ export function buildGeminiCompletionEvent({
   config,
   mode,
   variationKind,
+  tone,
+  useFewerWords,
+  hasInterest,
+  demandSignals,
+  inputWordCountBucket,
+  avgOutputWordCount,
   durationMs,
   usageMetadata,
   suggestionCount,
@@ -79,6 +171,12 @@ export function buildGeminiCompletionEvent({
     thinking_budget: config?.thinkingBudget ?? null,
     mode: mode ?? null,
     variation_kind: variationKind ?? null,
+    tone: safeTone(tone),
+    use_fewer_words: safeBoolean(useFewerWords),
+    has_interest: safeBoolean(hasInterest),
+    demand_signals: safeDemandSignals(demandSignals),
+    input_word_count_bucket: safeWordCountBucket(inputWordCountBucket),
+    avg_output_word_count: safeNonNegativeNumber(avgOutputWordCount),
     duration_ms: nonNegativeInteger(durationMs),
     prompt_token_count: tokenCount(usageMetadata?.promptTokenCount),
     candidates_token_count: tokenCount(usageMetadata?.candidatesTokenCount),

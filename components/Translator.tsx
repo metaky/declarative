@@ -1,6 +1,8 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { trackEvent } from '../services/analytics';
+import { evaluateRephraseTelemetry, getWordCountBucket } from '../services/rephraseTelemetry';
+import type { PreviousSubmission } from '../services/rephraseTelemetry';
 import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
 import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationHistoryMap } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
@@ -28,14 +30,16 @@ interface CopyButtonProps {
   text: string;
   label?: string;
   className?: string;
+  onCopy?: () => void;
 }
 
-const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboard', className = '' }) => {
+const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboard', className = '', onCopy }) => {
   const [hasCopied, setHasCopied] = useState(false);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(text);
     setHasCopied(true);
+    onCopy?.();
     setTimeout(() => setHasCopied(false), 2000);
   };
 
@@ -145,6 +149,7 @@ interface TranslationItemProps {
   variationCache: VariationCache;
   variationState?: VariationPanelState;
   onVariationSelect: (item: Translation, kind: VariationKind) => void;
+  onCopyTranslation: (source: 'primary' | 'variation', variationKind?: VariationKind) => void;
   disableVariationControls?: boolean;
   variationDisabledMessage?: string;
 }
@@ -155,6 +160,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
   variationCache,
   variationState,
   onVariationSelect,
+  onCopyTranslation,
   disableVariationControls = false,
   variationDisabledMessage,
 }) => {
@@ -176,7 +182,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
       <div className="flex justify-between items-start space-x-4">
         <p className="flex-grow text-lg text-gray-700 leading-relaxed">{item.translation}</p>
         <div className="flex-shrink-0 flex items-center space-x-2">
-          <CopyButton text={item.translation} className="w-10 h-10" />
+          <CopyButton text={item.translation} className="w-10 h-10" onCopy={() => onCopyTranslation('primary')} />
         </div>
       </div>
 
@@ -248,6 +254,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                     text={variation.translation}
                     label="Copy variation"
                     className="w-9 h-9"
+                    onCopy={() => onCopyTranslation('variation', variationState?.displayKind)}
                   />
                 </div>
               </div>
@@ -289,6 +296,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const hasLoadedInterestRef = useRef(false);
 
   const [useFewerWords, setUseFewerWords] = useState(false);
+  const [previousSubmission, setPreviousSubmission] = useState<PreviousSubmission | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -465,11 +473,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const isInterestBasedMissingInterest = tone === 'Interest Based' && !interest.trim();
 
+  const getCommonTelemetry = useCallback((nextTone = tone, nextFewerWords = useFewerWords) => ({
+    tone: nextTone,
+    use_fewer_words: nextFewerWords,
+    has_interest: nextTone === 'Interest Based' ? Boolean(interest.trim()) : false,
+  }), [interest, tone, useFewerWords]);
+
   const handleToneSelect = useCallback((toneName: string) => {
     setTone(toneName);
     setOpenToneHelp(null);
     resetVariationUi(false);
-  }, [resetVariationUi]);
+    trackEvent('tone_selected', { ...getCommonTelemetry(toneName), previous_tone: tone });
+  }, [getCommonTelemetry, resetVariationUi, tone]);
+
+  const handleCopyTranslation = useCallback((source: 'primary' | 'variation', variationKind?: VariationKind) => {
+    trackEvent('translation_copied', {
+      ...getCommonTelemetry(),
+      source,
+      ...(variationKind ? { variation_kind: variationKind } : {}),
+    });
+  }, [getCommonTelemetry]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -494,12 +517,38 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     });
   }, [getCurrentInterest, getCurrentRequestText, onHistorySave, tone, useFewerWords]);
 
-  const handleTranslate = useCallback(async () => {
+  const buildBaseTelemetry = useCallback((requestText: string) => {
+    const demandSignalCategories: string[] = Array.from(new Set(radarSignalsRef.current.map((s) => s.category)));
+    return {
+      demandSignalCategories,
+      props: {
+        ...getCommonTelemetry(),
+        input_word_count_bucket: getWordCountBucket(requestText),
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: examplePrompts.some((p) => p.inputText === requestText),
+      },
+    };
+  }, [getCommonTelemetry]);
+
+  const handleTranslate = useCallback(async (trigger: 'button' | 'enter_key' | 'sticky_button' = 'button') => {
     if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
+    const startedAt = Date.now();
+    const { demandSignalCategories, props: baseProps } = buildBaseTelemetry(requestText);
+    const currentSubmission: PreviousSubmission = {
+      text: requestText,
+      tone,
+      useFewerWords,
+      submittedAt: startedAt,
+    };
+    const rephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
+    setPreviousSubmission(currentSubmission);
+
+    trackEvent('translation_submitted', { trigger, ...baseProps, ...rephraseTelemetry });
+
     setSubmittedRadarText(requestText);
     void analyzeSubmittedText(requestText);
     const nextRunId = createEntityId('history');
@@ -510,6 +559,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     resetVariationUi(true);
     shouldScrollToResults.current = true;
 
+    let outcome: 'success' | 'error' = 'error';
+    let suggestionCount = 0;
     try {
       const results = await getDeclarativeTranslations({
         imperativeText: requestText,
@@ -518,27 +569,36 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         tone,
         interest: getCurrentInterest(),
         useFewerWords,
-        demandSignals: radarSignalsRef.current.map((s) => s.category),
+        demandSignals: demandSignalCategories,
       });
       setTranslations(results);
       incrementLifetimeTranslationCount();
       setCurrentRunId(nextRunId);
       saveRunState(nextRunId, results);
+      outcome = 'success';
+      suggestionCount = results.length;
     } catch (e: unknown) {
-      if (e instanceof Error) {
-        setError(e.message);
-      } else {
-        setError('An unexpected error occurred.');
-      }
+      setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
+      trackEvent('translation_completed', {
+        outcome,
+        trigger,
+        ...baseProps,
+        suggestion_count: suggestionCount,
+        duration_ms: Math.max(0, Date.now() - startedAt),
+        is_rephrase: rephraseTelemetry.is_rephrase,
+        rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
+      });
       setIsLoading(false);
     }
-  }, [getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, resetVariationUi, saveRunState, tone, useFewerWords]);
+  }, [analyzeSubmittedText, buildBaseTelemetry, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, tone, useFewerWords]);
 
   const handleGenerateMore = useCallback(async () => {
     if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
 
     const requestText = getCurrentRequestText();
+    const { demandSignalCategories, props: baseProps } = buildBaseTelemetry(requestText);
+    trackEvent('more_ideas_requested', { ...baseProps, existing_count: translations.length });
     setIsGeneratingMore(true);
     setError(null);
 
@@ -550,7 +610,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         tone,
         interest: getCurrentInterest(),
         useFewerWords,
-        demandSignals: radarSignalsRef.current.map((s) => s.category),
+        demandSignals: demandSignalCategories,
       });
       const combinedTranslations = [...translations, ...results];
       setTranslations(combinedTranslations);
@@ -564,7 +624,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } finally {
       setIsGeneratingMore(false);
     }
-  }, [currentRunId, getCurrentInterest, getCurrentRequestText, isGeneratingMore, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords]);
+  }, [buildBaseTelemetry, currentRunId, getCurrentInterest, getCurrentRequestText, isGeneratingMore, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -707,9 +767,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       return next;
     });
 
+    const requestText = getCurrentRequestText();
+    trackEvent('variation_requested', {
+      variation_kind: variationKind,
+      ...buildBaseTelemetry(requestText).props,
+    });
+
     try {
       const results = await getDeclarativeTranslations({
-        imperativeText: getCurrentRequestText(),
+        imperativeText: requestText,
         mode: 'variation',
         tone,
         interest: getCurrentInterest(),
@@ -778,7 +844,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind: null,
       };
     }
-  }, [cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
+  }, [buildBaseTelemetry, cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(useFewerWords);
   const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
@@ -815,7 +881,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  handleTranslate();
+                  handleTranslate('enter_key');
                 }
               }}
               placeholder="e.g., 'Brush your teeth'"
@@ -980,12 +1046,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               <button
                 type="button"
                 role="switch"
+                aria-label="Fewer Words"
                 aria-checked={useFewerWords}
                 aria-labelledby={fewerWordsLabelId}
                 aria-describedby={fewerWordsDescriptionId}
                 onClick={() => {
-                  setUseFewerWords(!useFewerWords);
+                  const nextUseFewerWords = !useFewerWords;
+                  setUseFewerWords(nextUseFewerWords);
                   resetVariationUi(false);
+                  trackEvent('fewer_words_toggled', getCommonTelemetry(tone, nextUseFewerWords));
                 }}
                 className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-sky-600' : 'bg-gray-300'}`}
               >
@@ -998,7 +1067,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           <div className="pt-2 md:pt-3 flex justify-end">
             <button
               ref={submitButtonRef}
-              onClick={handleTranslate}
+              onClick={() => handleTranslate('button')}
               disabled={!canSubmitInitialTranslation}
               tabIndex={shouldShowStickySubmit ? -1 : undefined}
               aria-hidden={shouldShowStickySubmit}
@@ -1144,6 +1213,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   variationCache={variationCache[item.id] || {}}
                   variationState={variationStates[item.id]}
                   onVariationSelect={handleVariationSelect}
+                  onCopyTranslation={handleCopyTranslation}
                   disableVariationControls={isInterestBasedMissingInterest}
                   variationDisabledMessage={isInterestBasedMissingInterest ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
                 />
@@ -1189,7 +1259,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         >
           <button
             type="button"
-            onClick={handleTranslate}
+            onClick={() => handleTranslate('sticky_button')}
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
             className="pointer-events-auto w-full px-8 py-3 bg-sky-600 text-white font-bold rounded-full shadow-lg shadow-sky-900/15 transition-all duration-300 hover:bg-sky-700 hover:shadow-xl disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 md:w-auto"

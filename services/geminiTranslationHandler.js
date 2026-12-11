@@ -5,7 +5,12 @@ import {
   raceGeminiRequestWithTimeout,
   validateGeminiResponse,
 } from './geminiResponse.js';
-import { getGeminiFinishReason, logGeminiCompletionEvent } from './geminiObservability.js';
+import {
+  calculateAvgOutputWordCount,
+  getGeminiFinishReason,
+  getInputWordCountBucket,
+  logGeminiCompletionEvent,
+} from './geminiObservability.js';
 import { buildTranslationPrompt, buildVariationPrompt, systemInstruction } from './translationPrompt.js';
 
 const TRANSLATE_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -250,6 +255,14 @@ export function createGeminiTranslationHandler({
         demandSignals: sanitizedDemandSignals,
       });
 
+    const completionMetadata = {
+      tone: tone ?? 'Default',
+      useFewerWords: Boolean(useFewerWords),
+      hasInterest: Boolean(normalizedInterest),
+      demandSignals: sanitizedDemandSignals,
+      inputWordCountBucket: getInputWordCountBucket(text),
+    };
+
     let requestStartedAt = null;
     try {
       const ai = createGeminiClient(geminiApiKey);
@@ -289,6 +302,8 @@ export function createGeminiTranslationHandler({
           config: geminiModelConfig,
           mode,
           variationKind,
+          ...completionMetadata,
+          avgOutputWordCount: null,
           durationMs,
           usageMetadata: response.usageMetadata,
           suggestionCount: 0,
@@ -303,6 +318,8 @@ export function createGeminiTranslationHandler({
         config: geminiModelConfig,
         mode,
         variationKind,
+        ...completionMetadata,
+        avgOutputWordCount: calculateAvgOutputWordCount(validation.suggestions),
         durationMs,
         usageMetadata: response.usageMetadata,
         suggestionCount: validation.suggestions.length,
@@ -317,6 +334,8 @@ export function createGeminiTranslationHandler({
           config: geminiModelConfig,
           mode,
           variationKind,
+          ...completionMetadata,
+          avgOutputWordCount: null,
           durationMs: now() - requestStartedAt,
           suggestionCount: 0,
         });
