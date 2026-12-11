@@ -7,6 +7,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildThinkingConfig, resolveGeminiModelConfig } from './services/geminiConfig.js';
 import { createGeminiTranslationHandler } from './services/geminiTranslationHandler.js';
 import { createGeminiDemandRadarHandler } from './services/geminiDemandRadarHandler.js';
+import {
+    createDynamicCompressionMiddleware,
+    createPrecompressedStaticMiddleware,
+} from './services/httpCompression.js';
 import { LEGACY_PATH_REDIRECTS, NOT_FOUND_ROUTE, ROUTES, normalizePathname } from './constants/routeManifest.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -71,6 +75,9 @@ app.use((req, res, next) => {
     }
     next();
 });
+
+// Dynamic Brotli/Gzip compression for non-precompressed text/JSON responses > 1,024 B
+app.use(createDynamicCompressionMiddleware({ threshold: 1024 }));
 
 // Initialize Redis for challenge storage
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
@@ -843,6 +850,8 @@ app.use((req, res, next) => {
     }
     next();
 });
+
+app.use(createPrecompressedStaticMiddleware(DIST_DIR));
 
 app.use(express.static(DIST_DIR, {
     index: false,
