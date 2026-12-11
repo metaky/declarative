@@ -13,6 +13,7 @@ export interface RouterContextValue {
   currentRoute: RouteId;
   pathname: string;
   hash: string;
+  navigationCount: number;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
@@ -20,6 +21,7 @@ export const RouterContext = createContext<RouterContextValue>({
   currentRoute: 'translator',
   pathname: '/',
   hash: '',
+  navigationCount: 0,
   navigate: () => {},
 });
 
@@ -66,25 +68,9 @@ function resolveNavigationTarget(to: string): {
   };
 }
 
-function scrollToHashElement(hash: string): number | null {
-  if (typeof window === 'undefined' || typeof document === 'undefined' || !hash) {
-    return null;
-  }
-
-  const targetId = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (!targetId) return null;
-
-  return window.setTimeout(() => {
-    const element = document.getElementById(targetId);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, 50);
-}
-
 /**
  * Lightweight History API router supporting SSR initial paths, legacy hash
- * redirects, anchor hash scrolling, and instant same-origin navigation.
+ * redirects, and instant same-origin navigation.
  */
 export function useRouter(options: UseRouterOptions = {}): RouterContextValue {
   const { initialPath } = options;
@@ -107,6 +93,8 @@ export function useRouter(options: UseRouterOptions = {}): RouterContextValue {
     return { pathname: '/', hash: '' };
   });
 
+  const [navigationCount, setNavigationCount] = useState(0);
+
   const navigate = useCallback((to: string, navOptions?: { replace?: boolean }) => {
     if (typeof window === 'undefined') return;
 
@@ -125,10 +113,9 @@ export function useRouter(options: UseRouterOptions = {}): RouterContextValue {
       pathname: target.pathname,
       hash: target.hash,
     });
+    setNavigationCount((count) => count + 1);
 
-    if (target.hash) {
-      scrollToHashElement(target.hash);
-    } else {
+    if (!target.hash) {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, []);
@@ -141,10 +128,7 @@ export function useRouter(options: UseRouterOptions = {}): RouterContextValue {
       const nextPathname = normalizePathname(window.location.pathname);
       const nextHash = window.location.hash || '';
       setLocationState({ pathname: nextPathname, hash: nextHash });
-
-      if (nextHash) {
-        scrollToHashElement(nextHash);
-      }
+      setNavigationCount((count) => count + 1);
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -175,25 +159,13 @@ export function useRouter(options: UseRouterOptions = {}): RouterContextValue {
     return () => window.removeEventListener('hashchange', handleLegacyHash);
   }, [navigate]);
 
-  // Scroll to initial hash anchor on direct mount (e.g. /support#donate-section)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const hash = window.location.hash;
-    if (!hash || hash.startsWith('#/')) return;
-    const timerId = scrollToHashElement(hash);
-    return () => {
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, []);
-
   const currentRoute = resolveRouteFromPath(locationState.pathname);
 
   return {
     currentRoute,
     pathname: locationState.pathname,
     hash: locationState.hash,
+    navigationCount,
     navigate,
   };
 }
