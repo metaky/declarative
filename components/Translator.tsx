@@ -6,6 +6,7 @@ import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, Varia
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
+import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
 import { DemandRadarPanel } from './DemandRadarPanel';
 import { useDemandRadar } from '../hooks/useDemandRadar';
 
@@ -286,7 +287,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   radarSignalsRef.current = liveRadarResult.signals;
 
   const [interest, setInterest] = useState('');
-  const hasLoadedInterestRef = useRef(false);
+  const [recentInterests, setRecentInterests] = useState<string[]>([]);
 
   const [useFewerWords, setUseFewerWords] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
@@ -294,6 +295,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const resultsRef = useRef<HTMLDivElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
+  const interestInputRef = useRef<HTMLInputElement>(null);
+  const shouldFocusInterestInputRef = useRef(false);
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
   const toneHelpPointerIntentRef = useRef(false);
@@ -310,26 +313,17 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   });
 
   useEffect(() => {
-    try {
-      const savedInterest = localStorage.getItem('savedInterest') || '';
-      if (savedInterest) {
-        setInterest(savedInterest);
-      }
-    } catch (e) {
-      // Ignore errors
-    } finally {
-      hasLoadedInterestRef.current = true;
-    }
+    setRecentInterests(readRecentInterests());
   }, []);
 
   useEffect(() => {
-    if (!hasLoadedInterestRef.current) return;
-    try {
-      localStorage.setItem('savedInterest', interest);
-    } catch (e) {
-      // Ignore errors
+    if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
+      if (supportsFinePointer()) {
+        interestInputRef.current?.focus();
+      }
+      shouldFocusInterestInputRef.current = false;
     }
-  }, [interest]);
+  }, [tone]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -458,6 +452,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, [cancelActiveVariationRequest]);
 
+  const supportsFinePointer = useCallback(() => (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: fine)').matches)
+  ), []);
+
   const getCurrentRequestText = useCallback(() => inputValue.trim(), [inputValue]);
   const getCurrentInterest = useCallback(() => (
     tone === 'Interest Based' ? interest.trim() : undefined
@@ -466,10 +464,37 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const isInterestBasedMissingInterest = tone === 'Interest Based' && !interest.trim();
 
   const handleToneSelect = useCallback((toneName: string) => {
+    if (toneName === 'Interest Based') {
+      if (tone === 'Interest Based') {
+        if (supportsFinePointer()) {
+          interestInputRef.current?.focus();
+        }
+      } else {
+        shouldFocusInterestInputRef.current = supportsFinePointer();
+      }
+    } else {
+      shouldFocusInterestInputRef.current = false;
+    }
     setTone(toneName);
     setOpenToneHelp(null);
     resetVariationUi(false);
-  }, [resetVariationUi]);
+  }, [resetVariationUi, supportsFinePointer, tone]);
+
+  const handleInterestChipSelect = useCallback((chipValue: string) => {
+    setInterest(chipValue);
+    resetVariationUi(false);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
+
+  const handleClearInterest = useCallback(() => {
+    setInterest('');
+    resetVariationUi(false);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -500,6 +525,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
+    const currentInterest = getCurrentInterest();
+    if (tone === 'Interest Based' && currentInterest) {
+      setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
+    }
     setSubmittedRadarText(requestText);
     void analyzeSubmittedText(requestText);
     const nextRunId = createEntityId('history');
@@ -516,7 +545,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         mode: 'translate',
         existingTranslations: [],
         tone,
-        interest: getCurrentInterest(),
+        interest: currentInterest,
         useFewerWords,
         demandSignals: radarSignalsRef.current.map((s) => s.category),
       });
@@ -539,6 +568,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
 
     const requestText = getCurrentRequestText();
+    const currentInterest = getCurrentInterest();
+    if (tone === 'Interest Based' && currentInterest) {
+      setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
+    }
     setIsGeneratingMore(true);
     setError(null);
 
@@ -548,7 +581,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         mode: 'moreIdeas',
         existingTranslations: translations,
         tone,
-        interest: getCurrentInterest(),
+        interest: currentInterest,
         useFewerWords,
         demandSignals: radarSignalsRef.current.map((s) => s.category),
       });
@@ -949,25 +982,93 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             </div>
 
             {tone === 'Interest Based' && (
-              <div className="w-full mt-4 animate-fade-in">
-                <input
-                  type="text"
-                  value={interest}
-                  onChange={(e) => {
-                    setInterest(e.target.value);
-                    resetVariationUi(false);
-                  }}
-                  disabled={isLoading}
-                  placeholder="e.g. Minecraft"
-                  aria-describedby={interestGuidanceId}
-                  maxLength={120}
-                  data-ph-mask="true"
-                  className="ph-no-capture w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow bg-gray-50 placeholder-gray-400"
-                />
-                <p id={interestGuidanceId} className="text-xs text-gray-500 mt-2 ml-1">
+              <div className="w-full mt-3 space-y-2.5 animate-fade-in">
+                <div className="relative">
+                  <input
+                    ref={interestInputRef}
+                    id="interest-based-input"
+                    type="text"
+                    value={interest}
+                    onChange={(e) => {
+                      setInterest(e.target.value);
+                      resetVariationUi(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        handleTranslate();
+                      }
+                    }}
+                    disabled={isLoading}
+                    placeholder="e.g. Minecraft"
+                    aria-label="Child's interest"
+                    aria-describedby={interestGuidanceId}
+                    maxLength={120}
+                    data-ph-mask="true"
+                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                  />
+                  {interest.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearInterest}
+                      disabled={isLoading}
+                      aria-label="Clear interest"
+                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                {recentInterests.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent interests">
+                    <span className="text-xs font-medium text-gray-500 mr-0.5">Recent:</span>
+                    {recentInterests.map((recentItem) => {
+                      const isActive = interest.trim().toLowerCase() === recentItem.toLowerCase();
+                      return (
+                        <button
+                          key={recentItem}
+                          type="button"
+                          onClick={() => handleInterestChipSelect(recentItem)}
+                          disabled={isLoading}
+                          data-ph-mask="true"
+                          className={`ph-no-capture rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                            ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                            : 'bg-sky-50 text-sky-700 border border-sky-100 hover:bg-sky-100'
+                            }`}
+                        >
+                          {recentItem}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5" aria-label="Starter interests">
+                  <span className="text-xs font-medium text-gray-500 mr-0.5">Try:</span>
+                  {STARTER_INTEREST_CHIPS.map((starterChip) => {
+                    const isActive = interest.trim().toLowerCase() === starterChip.toLowerCase();
+                    return (
+                      <button
+                        key={starterChip}
+                        type="button"
+                        onClick={() => handleInterestChipSelect(starterChip)}
+                        disabled={isLoading}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                          ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200/80'
+                          }`}
+                      >
+                        {starterChip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p id={interestGuidanceId} className="text-xs text-gray-500">
                   {isInterestBasedMissingInterest
-                    ? 'Add an interest to get Interest Based ideas.'
-                    : 'Choose a single interest. Example: Pokemon'}
+                    ? 'Pick or type an interest to get Interest Based ideas.'
+                    : 'Choose a single interest. Example: Minecraft'}
                 </p>
               </div>
             )}
