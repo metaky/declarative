@@ -318,7 +318,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   useEffect(() => {
     if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
-      interestInputRef.current?.focus();
+      if (supportsFinePointer()) {
+        interestInputRef.current?.focus();
+      }
       shouldFocusInterestInputRef.current = false;
     }
   }, [tone]);
@@ -450,17 +452,25 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, [cancelActiveVariationRequest]);
 
+  const supportsFinePointer = useCallback(() => (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: fine)').matches)
+  ), []);
+
   const getCurrentRequestText = useCallback(() => inputValue.trim(), [inputValue]);
   const getCurrentInterest = useCallback(() => (
-    tone === 'Interest Based' ? interest.trim() || undefined : undefined
+    tone === 'Interest Based' ? interest.trim() : undefined
   ), [interest, tone]);
+
+  const isInterestBasedMissingInterest = tone === 'Interest Based' && !interest.trim();
 
   const handleToneSelect = useCallback((toneName: string) => {
     if (toneName === 'Interest Based') {
       if (tone === 'Interest Based') {
-        interestInputRef.current?.focus();
+        if (supportsFinePointer()) {
+          interestInputRef.current?.focus();
+        }
       } else {
-        shouldFocusInterestInputRef.current = true;
+        shouldFocusInterestInputRef.current = supportsFinePointer();
       }
     } else {
       shouldFocusInterestInputRef.current = false;
@@ -468,19 +478,23 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTone(toneName);
     setOpenToneHelp(null);
     resetVariationUi(false);
-  }, [resetVariationUi, tone]);
+  }, [resetVariationUi, supportsFinePointer, tone]);
 
   const handleInterestChipSelect = useCallback((chipValue: string) => {
     setInterest(chipValue);
     resetVariationUi(false);
-    interestInputRef.current?.focus();
-  }, [resetVariationUi]);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
 
   const handleClearInterest = useCallback(() => {
     setInterest('');
     resetVariationUi(false);
-    interestInputRef.current?.focus();
-  }, [resetVariationUi]);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -506,7 +520,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [getCurrentInterest, getCurrentRequestText, onHistorySave, tone, useFewerWords]);
 
   const handleTranslate = useCallback(async () => {
-    if (!getCurrentRequestText() || isLoading) return;
+    if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
     onTranslationSubmit?.();
 
@@ -548,10 +562,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } finally {
       setIsLoading(false);
     }
-  }, [getCurrentInterest, getCurrentRequestText, isLoading, onTranslationSubmit, resetVariationUi, saveRunState, tone, useFewerWords]);
+  }, [getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, resetVariationUi, saveRunState, tone, useFewerWords]);
 
   const handleGenerateMore = useCallback(async () => {
-    if (!getCurrentRequestText() || isGeneratingMore || !currentRunId) return;
+    if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
 
     const requestText = getCurrentRequestText();
     const currentInterest = getCurrentInterest();
@@ -583,7 +597,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } finally {
       setIsGeneratingMore(false);
     }
-  }, [currentRunId, getCurrentInterest, getCurrentRequestText, isGeneratingMore, saveRunState, tone, translations, useFewerWords]);
+  }, [currentRunId, getCurrentInterest, getCurrentRequestText, isGeneratingMore, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -634,7 +648,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   };
 
   const handleVariationSelect = useCallback(async (item: Translation, variationKind: VariationKind) => {
-    if (!currentRunId || !getCurrentRequestText()) return;
+    if (!currentRunId || !getCurrentRequestText() || isInterestBasedMissingInterest) return;
 
     const previousState = variationStates[item.id];
     if (previousState?.selectedKind === variationKind) {
@@ -797,10 +811,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind: null,
       };
     }
-  }, [cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
+  }, [cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(useFewerWords);
-  const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading;
+  const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
   const shouldMountStickySubmit = Boolean(inputValue.trim()) && translations.length === 0;
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
   const interestGuidanceId = 'interest-based-guidance';
@@ -987,21 +1001,23 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     }}
                     disabled={isLoading}
                     placeholder="e.g. Minecraft"
-                    aria-label="Child's interest (optional)"
+                    aria-label="Child's interest"
                     aria-describedby={interestGuidanceId}
                     maxLength={120}
                     data-ph-mask="true"
-                    className="ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 pr-10 py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50"
+                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
                   />
-                  <button
-                    type="button"
-                    onClick={handleClearInterest}
-                    disabled={isLoading}
-                    aria-label="Clear interest"
-                    className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    ×
-                  </button>
+                  {interest.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearInterest}
+                      disabled={isLoading}
+                      aria-label="Clear interest"
+                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
 
                 {recentInterests.length > 0 && (
@@ -1050,7 +1066,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 </div>
 
                 <p id={interestGuidanceId} className="text-xs text-gray-500">
-                  Optional: pick or type an interest, or leave it blank for general declarative ideas.
+                  {isInterestBasedMissingInterest
+                    ? 'Pick or type an interest to get Interest Based ideas.'
+                    : 'Choose a single interest. Example: Minecraft'}
                 </p>
               </div>
             )}
@@ -1227,6 +1245,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   variationCache={variationCache[item.id] || {}}
                   variationState={variationStates[item.id]}
                   onVariationSelect={handleVariationSelect}
+                  disableVariationControls={isInterestBasedMissingInterest}
+                  variationDisabledMessage={isInterestBasedMissingInterest ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
                 />
                 {((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
                   <InFeedSupporterCard />
@@ -1238,7 +1258,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">
               <button
                 onClick={handleGenerateMore}
-                disabled={isGeneratingMore || !currentRunId}
+                disabled={isGeneratingMore || !currentRunId || isInterestBasedMissingInterest}
                 className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
               >
                 {isGeneratingMore ? 'Generating...' : 'Get more ideas'}

@@ -115,6 +115,10 @@ export function createGeminiTranslationHandler({
       return res.status(400).json({ error: 'Interest exceeds the maximum limit of 120 characters.' });
     }
 
+    if (tone === 'Interest Based' && !normalizedInterest) {
+      return res.status(400).json({ error: 'Interest Based ideas need an entered interest.' });
+    }
+
     if (
       !Array.isArray(existingTranslations) ||
       existingTranslations.length > MAX_EXISTING_TRANSLATIONS ||

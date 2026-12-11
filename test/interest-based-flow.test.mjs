@@ -24,18 +24,6 @@ const MODEL_CONFIG = {
   thinkingLevel: 'minimal',
 };
 
-const FOUR_SUGGESTIONS_TEXT = JSON.stringify([
-  { translation: 'Dinner is ready downstairs whenever you want to wash hands.' },
-  { translation: 'The sink is open before we head to the table.' },
-  { translation: 'Downstairs has dinner warming up, with hands first.' },
-  { translation: 'I am heading down to the table once hands are washed.' },
-]);
-
-const TWO_VARIATIONS_TEXT = JSON.stringify([
-  { translation: 'Dinner is warming up downstairs whenever hands are ready.' },
-  { translation: 'Hands first at the sink, then dinner downstairs.' },
-]);
-
 function createMemoryStorage(initial = {}) {
   const store = new Map(Object.entries(initial));
   return {
@@ -133,7 +121,7 @@ test('recentInterestsStorage surfaces legacy savedInterest as a recent chip when
   assert.deepEqual(readRecentInterests(storage), ['Pokemon']);
 });
 
-test('non-Pokemon Interest Based prompts contain zero Pokemon vocabulary and request 4 distinct suggestions', () => {
+test('non-Pokemon Interest Based prompts contain zero Pokemon vocabulary and prefer 3 strong suggestions without conflicting with variations', () => {
   const scenarios = [
     { text: 'Stop running in the house', interest: 'Minecraft' },
     { text: "Please come down and wash your hands. It's dinner time.", interest: 'Lego' },
@@ -163,13 +151,27 @@ test('non-Pokemon Interest Based prompts contain zero Pokemon vocabulary and req
 
       assert.match(
         prompt,
-        /Return 4 strong, distinct suggestions\./,
-        `Expected Interest Based prompt for "${interest}" to request 4 strong, distinct suggestions`
+        /prefer returning exactly 3 strong suggestions over adding a fourth weak filler suggestion/i,
+        `Expected Interest Based prompt for "${interest}" to prefer 3 strong suggestions`
       );
       assert.doesNotMatch(
         prompt,
-        /Prefer returning exactly 3 strong suggestions/,
-        'Prompt should no longer ask for exactly 3 suggestions'
+        /Return 4 strong, distinct suggestions\./,
+        'Prompt should not force 4 suggestions'
+      );
+
+      const variationPrompt = buildVariationPrompt({
+        text,
+        sourceTranslation: 'Placeholder source translation.',
+        variationKind: 'warmer',
+        tone: 'Interest Based',
+        interest,
+        useFewerWords,
+      });
+      assert.doesNotMatch(
+        variationPrompt,
+        /Return 4|exactly 3/,
+        'Variation prompt should not contain conflicting translation count instructions'
       );
     }
   }
@@ -185,7 +187,7 @@ test('Pokemon Interest Based prompts retain Pokemon-specific guidance behind isP
 
   assert.match(prompt, /Squirtle/);
   assert.match(prompt, /Poke-stop/);
-  assert.match(prompt, /Return 4 strong, distinct suggestions\./);
+  assert.match(prompt, /prefer returning exactly 3 strong suggestions over adding a fourth weak filler suggestion/i);
 });
 
 test('empty Interest Based prompt uses Default-style fallback without Pokemon terms', () => {
@@ -215,7 +217,7 @@ test('empty Interest Based prompt uses Default-style fallback without Pokemon te
   assert.match(variationPrompt, /Fall back to natural, warm, low-pressure Default wording/i);
 });
 
-test('POST /api/translate accepts empty interest for Interest Based tone and returns HTTP 200 with 3-4 suggestions', async () => {
+test('POST /api/translate enforces zero-token guard for empty Interest Based requests', async () => {
   const capturedPrompts = [];
   const app = express();
   app.use(express.json());
@@ -230,11 +232,10 @@ test('POST /api/translate accepts empty interest for Interest Based tone and ret
       models: {
         generateContent: async (params) => {
           capturedPrompts.push(params.contents);
-          const isVariation = typeof params.contents === 'string' && params.contents.includes('Refine one existing declarative suggestion');
           return {
-            text: isVariation ? TWO_VARIATIONS_TEXT : FOUR_SUGGESTIONS_TEXT,
+            text: '[]',
             candidates: [{ finishReason: 'STOP' }],
-            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 20, totalTokenCount: 40 },
+            usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
           };
         },
       },
@@ -252,10 +253,10 @@ test('POST /api/translate accepts empty interest for Interest Based tone and ret
       tone: 'Interest Based',
       interest: '',
     }, '203.0.113.80');
-    assert.equal(translateRes.statusCode, 200);
-    const translateBody = JSON.parse(translateRes.body);
-    assert.ok(translateBody.length >= 3 && translateBody.length <= 4);
-    assert.match(capturedPrompts[0], /Fall back to natural, warm, low-pressure Default wording/i);
+    assert.equal(translateRes.statusCode, 400);
+    assert.deepEqual(JSON.parse(translateRes.body), {
+      error: 'Interest Based ideas need an entered interest.',
+    });
 
     const variationRes = await postJson(port, {
       mode: 'variation',
@@ -265,22 +266,27 @@ test('POST /api/translate accepts empty interest for Interest Based tone and ret
       sourceTranslation: { translation: 'Dinner is ready downstairs whenever you want to wash hands.' },
       variationKind: 'warmer',
     }, '203.0.113.81');
-    assert.equal(variationRes.statusCode, 200);
-    assert.equal(JSON.parse(variationRes.body).length, 2);
+    assert.equal(variationRes.statusCode, 400);
+    assert.deepEqual(JSON.parse(variationRes.body), {
+      error: 'Interest Based ideas need an entered interest.',
+    });
+
+    assert.equal(capturedPrompts.length, 0, 'Zero-token guard must reject before calling Gemini');
   } finally {
     await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
 
-test('Translator removes empty-interest lock and preserves PostHog masking on interest input and recent chips', async () => {
+test('Translator keeps zero-token guard, gates autofocus to fine pointers, conditionally renders clear button, and preserves PostHog masking', async () => {
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
 
-  assert.doesNotMatch(source, /isInterestBasedMissingInterest/);
+  assert.match(source, /isInterestBasedMissingInterest/);
   assert.doesNotMatch(source, /localStorage\.setItem\(['"]savedInterest['"]/);
   assert.match(source, /readRecentInterests/);
   assert.match(source, /recordRecentInterest/);
-  assert.match(source, /aria-label="Clear interest"/);
-  assert.match(source, /Optional: pick or type an interest, or leave it blank for general declarative ideas\./);
+  assert.match(source, /\(pointer:\s*fine\)/);
+  assert.match(source, /\{interest\.length > 0 && \(\s*<button[\s\S]*?aria-label="Clear interest"/);
+  assert.match(source, /Pick or type an interest to get Interest Based ideas\./);
 
   // Verify PostHog privacy attributes exist on both interest input and recent interest chips
   const interestInputBlock = source.match(/id="interest-based-input"[\s\S]*?\/>/);
