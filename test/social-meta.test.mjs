@@ -184,6 +184,12 @@ test('index.html Open Graph, Twitter Card, icons, canonical redirect, and SEO ma
     assert.ok(indexHtml.includes(snippet), `index.html missing expected snippet: ${snippet}`);
   }
 
+  const translatorRoute = ROUTES.find((route) => route.id === 'translator');
+  assert.ok(translatorRoute, 'constants/routeManifest.js missing translator route');
+  assert.equal(translatorRoute.title, EXPECTED_TITLE);
+  assert.equal(translatorRoute.description, EXPECTED_DESCRIPTION);
+  assert.equal(translatorRoute.canonicalUrl, 'https://declarativeapp.org/');
+
   const translatorTsx = await fs.readFile(path.join(ROOT_DIR, 'components', 'Translator.tsx'), 'utf8');
   assert.ok(translatorTsx.includes("url: 'https://declarativeapp.org/',"), 'Translator share URL missing trailing slash');
 });
