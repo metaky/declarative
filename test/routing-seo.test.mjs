@@ -170,8 +170,10 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
         assert.ok(res.body.includes(expectedHref), `Missing semantic link ${expectedHref} on ${route.path}`);
       }
 
-      // Onboarding modal must never appear in prerendered HTML (especially on subpages)
+      // Onboarding modal and inline welcome hint must never appear in prerendered HTML (especially on subpages)
       assert.equal(res.body.includes('Welcome to Declarative!'), false, `Onboarding modal must not prerender on ${route.path}`);
+      assert.equal(res.body.includes('New to Declarative?'), false, `Inline welcome hint must not prerender on ${route.path}`);
+      assert.equal(res.body.includes('Dismiss welcome hint'), false, `Inline welcome hint dismiss button must not prerender on ${route.path}`);
     }
 
     // Trailing slash normalization 301s

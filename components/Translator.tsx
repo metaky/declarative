@@ -13,6 +13,7 @@ interface TranslatorProps {
   history: HistoryItem[];
   onHistorySave: (entry: HistoryEntryInput) => void;
   onClearHistory: () => void;
+  onTranslationSubmit?: () => void;
 }
 
 interface VariationPanelState {
@@ -258,7 +259,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
   );
 };
 
-export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, onClearHistory }) => {
+export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, onClearHistory, onTranslationSubmit }) => {
   const [inputValue, setInputValue] = useState('');
   const [translations, setTranslations] = useState<Translation[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -496,6 +497,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleTranslate = useCallback(async () => {
     if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
+    onTranslationSubmit?.();
+
     const requestText = getCurrentRequestText();
     setSubmittedRadarText(requestText);
     void analyzeSubmittedText(requestText);
@@ -530,7 +533,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } finally {
       setIsLoading(false);
     }
-  }, [getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, resetVariationUi, saveRunState, tone, useFewerWords]);
+  }, [getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, resetVariationUi, saveRunState, tone, useFewerWords]);
 
   const handleGenerateMore = useCallback(async () => {
     if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;

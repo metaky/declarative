@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
 import { Header } from './components/Header';
@@ -26,7 +26,7 @@ export interface AppProps {
 
 const App: React.FC<AppProps> = ({ initialPath }) => {
   const router = useRouter({ initialPath });
-  const { currentRoute, navigate } = router;
+  const { currentRoute } = router;
 
   // Deterministic SSR defaults; load browser-only state after mount to prevent hydration mismatches.
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -65,24 +65,14 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
     }
   }, [currentRoute]);
 
-  const handleOnboardingComplete = () => {
+  const handleOnboardingComplete = useCallback(() => {
     try {
       localStorage.setItem('onboardingComplete', 'true');
     } catch {
       // Ignore storage errors
     }
     setShowOnboarding(false);
-  };
-
-  const handleShowPrivacyFromOnboarding = () => {
-    try {
-      localStorage.setItem('onboardingComplete', 'true');
-    } catch {
-      // Ignore storage errors
-    }
-    setShowOnboarding(false);
-    navigate('/privacy');
-  };
+  }, []);
 
   const handleHistorySave = (entry: HistoryEntryInput) => {
     setHistory((prevHistory) => upsertHistoryEntry(prevHistory, entry));
@@ -100,11 +90,15 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
         <main className="flex-grow container mx-auto p-4 md:p-8 lg:p-10 w-full max-w-4xl">
           {currentRoute === 'translator' && (
             <div className="space-y-5 md:space-y-7">
+              {hasCheckedOnboarding && showOnboarding && (
+                <Onboarding onComplete={handleOnboardingComplete} />
+              )}
               {hasCheckedOnboarding && !showOnboarding && <DonationBanner />}
               <Translator
                 history={history}
                 onHistorySave={handleHistorySave}
                 onClearHistory={handleClearHistory}
+                onTranslationSubmit={handleOnboardingComplete}
               />
             </div>
           )}
@@ -116,14 +110,6 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
           {currentRoute === 'not-found' && <NotFound />}
         </main>
         <Footer />
-
-        {/* Onboarding Overlay - Renders only on the translator home route */}
-        {currentRoute === 'translator' && showOnboarding && (
-          <Onboarding
-            onComplete={handleOnboardingComplete}
-            onShowPrivacy={handleShowPrivacyFromOnboarding}
-          />
-        )}
       </div>
     </RouterContext.Provider>
   );
