@@ -785,6 +785,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const shouldMountStickySubmit = Boolean(inputValue.trim()) && translations.length === 0;
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
   const interestGuidanceId = 'interest-based-guidance';
+  const demandInputId = 'demand-statement-input';
+  const demandCharCountId = 'demand-statement-char-count';
+  const fewerWordsLabelId = 'fewer-words-label';
+  const fewerWordsDescriptionId = 'fewer-words-description';
+  const showDemandCharCount = inputValue.length >= 800;
 
   return (
     <div className="flex flex-col items-center w-full space-y-6 md:space-y-10">
@@ -799,27 +804,34 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
       <div className="relative w-full bg-white p-6 md:p-8 rounded-3xl border border-gray-200 shadow-xl shadow-sky-100/50">
         <div className="flex flex-col space-y-6">
-          <textarea
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                handleTranslate();
-              }
-            }}
-            placeholder="e.g., 'Brush your teeth'"
-            data-ph-mask="true"
-            maxLength={1000}
-            className="ph-no-capture w-full p-4 text-lg bg-gray-50 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-400"
-            rows={3}
-            disabled={isLoading}
-          />
-          {inputValue.length >= 800 && (
-            <p className="text-right text-xs text-gray-500 -mt-1">
-              {inputValue.length} / 1,000 characters
-            </p>
-          )}
+          <div className="space-y-2">
+            <label htmlFor={demandInputId} className="block font-semibold text-gray-800">
+              Statement to translate
+            </label>
+            <textarea
+              id={demandInputId}
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  handleTranslate();
+                }
+              }}
+              placeholder="e.g., 'Brush your teeth'"
+              aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
+              data-ph-mask="true"
+              maxLength={1000}
+              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-400"
+              rows={3}
+              disabled={isLoading}
+            />
+            {showDemandCharCount && (
+              <p id={demandCharCountId} className="text-right text-xs text-gray-500">
+                {inputValue.length} / 1,000 characters
+              </p>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2 animate-fade-in overflow-hidden">
             <span className="text-sm text-gray-500 font-medium mr-1">Try:</span>
             {examplePrompts.map((prompt) => (
@@ -962,17 +974,22 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
             <div className="flex items-center justify-between p-4 bg-gray-50 rounded-2xl border border-gray-200 mt-4 animate-fade-in">
               <div className="flex flex-col">
-                <span className="text-gray-900 font-semibold text-sm">Fewer Words</span>
-                <span className="text-xs text-gray-500">Shorter responses can reduce demand-based anxiety.</span>
+                <span id={fewerWordsLabelId} className="text-gray-900 font-semibold text-sm">Fewer Words</span>
+                <span id={fewerWordsDescriptionId} className="text-xs text-gray-500">Shorter responses can reduce demand-based anxiety.</span>
               </div>
               <button
+                type="button"
+                role="switch"
+                aria-checked={useFewerWords}
+                aria-labelledby={fewerWordsLabelId}
+                aria-describedby={fewerWordsDescriptionId}
                 onClick={() => {
                   setUseFewerWords(!useFewerWords);
                   resetVariationUi(false);
                 }}
                 className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-sky-600' : 'bg-gray-300'}`}
               >
-                <span className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
+                <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </div>
 
