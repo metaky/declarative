@@ -778,6 +778,7 @@ app.post('/api/demand-radar', createGeminiDemandRadarHandler({
     geminiApiKey,
     geminiModelConfig,
     geminiThinkingConfig,
+    redis,
     isMockTranslationMode,
     translateRequestLog,
     checkRateLimitFn: checkRateLimit,

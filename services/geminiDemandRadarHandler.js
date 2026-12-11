@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { raceGeminiRequestWithTimeout } from './geminiResponse.js';
 
@@ -11,6 +12,10 @@ const VALID_CATEGORIES = new Set([
 ]);
 
 const MAX_DEMAND_RADAR_OUTPUT_TOKENS = 800;
+const DEMAND_RADAR_CACHE_SCHEMA_VERSION = 'v1';
+const DEFAULT_CACHE_TTL_SECONDS = 86_400;
+const DEFAULT_MAX_MEMORY_CACHE_ENTRIES = 500;
+const DEMAND_RADAR_CACHE_BYPASS_HEADER = 'X-Demand-Radar-Cache';
 const POSITIVE_DECLARATIVE_REGEX =
   /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
 const NON_LATIN_REGEX =
@@ -34,17 +39,147 @@ Rules:
 
 function noOpRateLimitLog() {}
 
+export function buildDemandRadarCacheKey(trimmedText, geminiModelConfig) {
+  const normalizedText = trimmedText.trim().toLowerCase();
+  const textHash = createHash('sha256').update(normalizedText).digest('hex');
+  const modelId = geminiModelConfig?.id || geminiModelConfig?.model || 'unknown';
+  return `declarative:demand-radar:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${modelId}:${textHash}`;
+}
+
+function extractValidatedPhraseItems(parsed, text) {
+  const items = [];
+  const lowerInput = text.toLowerCase();
+
+  for (const item of parsed) {
+    if (!item || typeof item.phrase !== 'string' || !item.phrase.trim()) continue;
+    const phrase = item.phrase.trim();
+    const idx = lowerInput.indexOf(phrase.toLowerCase());
+    if (idx === -1) continue;
+
+    const category = VALID_CATEGORIES.has(item.category) ? item.category : 'imperative';
+    const severity = item.severity === 'mild' ? 'mild' : 'strong';
+    const note = typeof item.note === 'string' && item.note.trim() ? item.note.trim() : '';
+
+    items.push({ phrase, category, severity, note });
+  }
+
+  return items;
+}
+
+function mapPhraseItemsToSignals(items, text) {
+  const signals = [];
+  const lowerInput = text.toLowerCase();
+
+  for (const item of items) {
+    if (!item || typeof item.phrase !== 'string' || !item.phrase.trim()) continue;
+    const phrase = item.phrase.trim();
+    const idx = lowerInput.indexOf(phrase.toLowerCase());
+    if (idx === -1) continue;
+
+    const category = VALID_CATEGORIES.has(item.category) ? item.category : 'imperative';
+    const severity = item.severity === 'mild' ? 'mild' : 'strong';
+    const exactPhrase = text.slice(idx, idx + phrase.length);
+
+    signals.push({
+      id: `ai:${category}:${exactPhrase.toLowerCase()}:${idx}`,
+      start: idx,
+      end: idx + exactPhrase.length,
+      phrase: exactPhrase,
+      category,
+      severity,
+      note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : '',
+    });
+  }
+
+  return signals;
+}
+
+function parseCachedPhraseItems(cachedValue) {
+  if (cachedValue == null) return null;
+  if (Array.isArray(cachedValue)) return cachedValue;
+  if (typeof cachedValue === 'string') {
+    try {
+      const parsed = JSON.parse(cachedValue);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function markBypassCacheHeader(res) {
+  if (typeof res?.setHeader === 'function') {
+    res.setHeader(DEMAND_RADAR_CACHE_BYPASS_HEADER, 'bypass');
+  }
+}
+
 export function createGeminiDemandRadarHandler({
   geminiApiKey,
   geminiModelConfig,
   geminiThinkingConfig,
+  redis = null,
   isMockTranslationMode = false,
   translateRequestLog = new Map(),
   checkRateLimitFn = null,
   logRateLimitHit = noOpRateLimitLog,
   createGeminiClient = (apiKey) => new GoogleGenAI({ apiKey }),
   timeoutMs = 12_000,
+  cacheTtlSeconds = DEFAULT_CACHE_TTL_SECONDS,
+  maxMemoryCacheEntries = DEFAULT_MAX_MEMORY_CACHE_ENTRIES,
 } = {}) {
+  const memoryCache = new Map();
+
+  async function readCache(cacheKey) {
+    if (redis && typeof redis.get === 'function') {
+      try {
+        const cached = await redis.get(cacheKey);
+        return parseCachedPhraseItems(cached);
+      } catch {
+        return null;
+      }
+    }
+
+    const entry = memoryCache.get(cacheKey);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      memoryCache.delete(cacheKey);
+      return null;
+    }
+
+    // Refresh insertion order for LRU eviction
+    memoryCache.delete(cacheKey);
+    memoryCache.set(cacheKey, entry);
+    return entry.items;
+  }
+
+  async function writeCache(cacheKey, items) {
+    if (redis && typeof redis.set === 'function') {
+      try {
+        await redis.set(cacheKey, items, { ex: cacheTtlSeconds });
+      } catch {
+        // Fail open when Redis write fails
+      }
+      return;
+    }
+
+    if (maxMemoryCacheEntries <= 0) return;
+
+    if (memoryCache.has(cacheKey)) {
+      memoryCache.delete(cacheKey);
+    } else if (memoryCache.size >= maxMemoryCacheEntries) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        memoryCache.delete(oldestKey);
+      }
+    }
+
+    memoryCache.set(cacheKey, {
+      items,
+      expiresAt: Date.now() + cacheTtlSeconds * 1000,
+    });
+  }
+
   return async (req, res) => {
     const { text } = req.body || {};
     if (!text || typeof text !== 'string' || text.length > 1000) {
@@ -83,6 +218,12 @@ export function createGeminiDemandRadarHandler({
       return res.json({ signals: [] });
     }
 
+    const cacheKey = buildDemandRadarCacheKey(trimmed, geminiModelConfig);
+    const cachedItems = await readCache(cacheKey);
+    if (cachedItems !== null) {
+      return res.json({ signals: mapPhraseItemsToSignals(cachedItems, text) });
+    }
+
     try {
       const ai = createGeminiClient(geminiApiKey);
       const response = await raceGeminiRequestWithTimeout(
@@ -112,39 +253,24 @@ export function createGeminiDemandRadarHandler({
         { timeoutMs }
       );
 
-      const rawText = typeof response?.text === 'string' ? response.text.trim() : '[]';
-      const parsed = JSON.parse(rawText);
-      if (!Array.isArray(parsed)) {
+      if (typeof response?.text !== 'string' || !response.text.trim()) {
+        markBypassCacheHeader(res);
         return res.json({ signals: [] });
       }
 
-      const signals = [];
-      const lowerInput = text.toLowerCase();
-
-      for (const item of parsed) {
-        if (!item || typeof item.phrase !== 'string' || !item.phrase.trim()) continue;
-        const phrase = item.phrase.trim();
-        const idx = lowerInput.indexOf(phrase.toLowerCase());
-        if (idx === -1) continue;
-
-        const category = VALID_CATEGORIES.has(item.category) ? item.category : 'imperative';
-        const severity = item.severity === 'mild' ? 'mild' : 'strong';
-        const exactPhrase = text.slice(idx, idx + phrase.length);
-
-        signals.push({
-          id: `ai:${category}:${exactPhrase.toLowerCase()}:${idx}`,
-          start: idx,
-          end: idx + exactPhrase.length,
-          phrase: exactPhrase,
-          category,
-          severity,
-          note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : '',
-        });
+      const parsed = JSON.parse(response.text.trim());
+      if (!Array.isArray(parsed)) {
+        markBypassCacheHeader(res);
+        return res.json({ signals: [] });
       }
 
-      return res.json({ signals });
+      const validatedItems = extractValidatedPhraseItems(parsed, text);
+      await writeCache(cacheKey, validatedItems);
+
+      return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
     } catch {
       // Fail gracefully so client-side syntactic signals still display without interruption
+      markBypassCacheHeader(res);
       return res.json({ signals: [] });
     }
   };
