@@ -14,7 +14,6 @@ export const POSTHOG_INIT_OPTIONS: Partial<PostHogConfig> = {
   disable_surveys: true,
   capture_dead_clicks: false,
   capture_exceptions: false,
-  disable_session_recording: true,
   session_recording: {
     maskAllInputs: true,
     maskTextSelector: '[data-ph-mask]',

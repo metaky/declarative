@@ -221,7 +221,11 @@ test('queues early capture/pageview/identify calls with a 50-event cap and flush
     assert.equal(mockPh.calls.init[0].config.disable_surveys, true);
     assert.equal(mockPh.calls.init[0].config.capture_dead_clicks, false);
     assert.equal(mockPh.calls.init[0].config.capture_exceptions, false);
-    assert.equal(mockPh.calls.init[0].config.disable_session_recording, true);
+    assert.notEqual(mockPh.calls.init[0].config.disable_session_recording, true);
+    assert.deepEqual(mockPh.calls.init[0].config.session_recording, {
+      maskAllInputs: true,
+      maskTextSelector: '[data-ph-mask]',
+    });
     assert.equal(mockPh.calls.init[0].config.respect_dnt, true);
     assert.equal(mockPh.calls.init[0].config.autocapture, true);
 
@@ -396,7 +400,11 @@ test('source files contain no static posthog-js imports and POSTHOG_INIT_OPTIONS
   assert.equal(POSTHOG_INIT_OPTIONS.disable_surveys, true);
   assert.equal(POSTHOG_INIT_OPTIONS.capture_dead_clicks, false);
   assert.equal(POSTHOG_INIT_OPTIONS.capture_exceptions, false);
-  assert.equal(POSTHOG_INIT_OPTIONS.disable_session_recording, true);
+  assert.notEqual(POSTHOG_INIT_OPTIONS.disable_session_recording, true);
+  assert.deepEqual(POSTHOG_INIT_OPTIONS.session_recording, {
+    maskAllInputs: true,
+    maskTextSelector: '[data-ph-mask]',
+  });
 });
 
 test('Service Worker excludes posthog chunks from precache and retains prior /assets/* entries across activations', async () => {
