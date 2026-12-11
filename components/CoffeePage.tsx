@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { GiftIcon, HeartIcon, ShieldIcon } from './icons/Icons';
 import { SUPPORT_LINKS, THIRTY_DAYS_MS, snoozeDonationBanner } from '../services/supporterCardStorage';
 import { AppLink } from './AppLink';
@@ -15,17 +15,6 @@ export const CoffeePage: React.FC = () => {
     large: '$8',
     custom: 'Custom',
   };
-
-  useEffect(() => {
-    if (window.location.hash !== '#donate-section') return;
-
-    const scrollToDonateSection = () => {
-      document.getElementById('donate-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
-
-    const timeoutId = window.setTimeout(scrollToDonateSection, 50);
-    return () => window.clearTimeout(timeoutId);
-  }, []);
 
   const openExternalLink = (link: string) => {
     window.open(link, '_blank', 'noopener,noreferrer');
@@ -120,7 +109,7 @@ export const CoffeePage: React.FC = () => {
         </div>
 
         {/* Donation Widget */}
-        <div id="donate-section" className="flex flex-col scroll-mt-24">
+        <div id="donate-section" tabIndex={-1} className="flex flex-col scroll-mt-24 focus:outline-none">
              <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-8 rounded-3xl border border-amber-100 shadow-lg flex-grow flex flex-col justify-center">
                 <div className="text-center mb-8">
                      <div className="inline-block p-4 bg-white rounded-full shadow-sm mb-4">
