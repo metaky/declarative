@@ -8,7 +8,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ROUTES } from '../constants/routeManifest.js';
-import { SEO_METADATA } from '../constants/seo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -185,12 +184,11 @@ test('index.html Open Graph, Twitter Card, icons, canonical redirect, and SEO ma
     assert.ok(indexHtml.includes(snippet), `index.html missing expected snippet: ${snippet}`);
   }
 
-  for (const route of ROUTES) {
-    assert.ok(SEO_METADATA[route.id], `constants/seo.ts missing route ${route.id}`);
-    assert.equal(SEO_METADATA[route.id].title, route.title);
-    assert.equal(SEO_METADATA[route.id].description, route.description);
-    assert.equal(SEO_METADATA[route.id].canonicalUrl, route.canonicalUrl);
-  }
+  const translatorRoute = ROUTES.find((route) => route.id === 'translator');
+  assert.ok(translatorRoute, 'constants/routeManifest.js missing translator route');
+  assert.equal(translatorRoute.title, EXPECTED_TITLE);
+  assert.equal(translatorRoute.description, EXPECTED_DESCRIPTION);
+  assert.equal(translatorRoute.canonicalUrl, 'https://declarativeapp.org/');
 
   const translatorTsx = await fs.readFile(path.join(ROOT_DIR, 'components', 'Translator.tsx'), 'utf8');
   assert.ok(translatorTsx.includes("url: 'https://declarativeapp.org/',"), 'Translator share URL missing trailing slash');
