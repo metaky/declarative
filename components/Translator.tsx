@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useId, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { trackEvent } from '../services/analytics';
 import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
@@ -8,6 +8,7 @@ import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { DemandRadarPanel } from './DemandRadarPanel';
 import { useDemandRadar } from '../hooks/useDemandRadar';
+import { ModalDialog } from './ModalDialog';
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -292,8 +293,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
+  const historyTitleId = useId();
+  const historyDescriptionId = useId();
+  const clearConfirmTitleId = useId();
+  const clearConfirmDescriptionId = useId();
+
   const resultsRef = useRef<HTMLDivElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
+  const recentButtonRef = useRef<HTMLButtonElement>(null);
+  const clearHistoryButtonRef = useRef<HTMLButtonElement>(null);
+  const clearConfirmCancelRef = useRef<HTMLButtonElement>(null);
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
   const toneHelpPointerIntentRef = useRef(false);
@@ -850,11 +859,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <div className="flex justify-between items-center mb-2">
               <label className="block font-semibold text-gray-800">Choose a Tone</label>
               <button
+                ref={recentButtonRef}
+                type="button"
                 onClick={() => setIsHistoryModalOpen(true)}
                 className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
                 aria-label="View History"
               >
-                <HistoryIcon className="w-4 h-4" />
+                <HistoryIcon className="w-4 h-4" aria-hidden="true" />
                 <span>Recent</span>
               </button>
             </div>
@@ -1010,100 +1021,123 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         </div>
       </div>
 
-      {isHistoryModalOpen && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh]">
-            <div className="p-6 border-b border-gray-200 flex justify-between items-center">
-              <div>
-                <h3 className="text-xl font-bold text-gray-800">Recent Translations</h3>
-                <p className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
-              </div>
-              <button onClick={() => setIsHistoryModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors p-1">
-                <CloseIcon className="w-6 h-6" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto">
-              {history.length > 0 ? (
-                <ul className="space-y-3">
-                  {history.map(item => {
-                    const refinementCount = countSavedVariationSets(item.variations);
-
-                    return (
-                      <li key={item.id}>
-                        <button
-                          onClick={() => handleSelectHistory(item)}
-                          className="ph-no-capture w-full text-left p-4 bg-gray-50 rounded-2xl border border-gray-200 hover:bg-sky-50 hover:border-sky-300 transition-all"
-                        >
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                            <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-sky-700 border border-sky-100">
-                              {item.tone || 'Default'}
-                            </span>
-                            {item.interest && (
-                              <span data-ph-mask="true" className="ph-no-capture rounded-full bg-white px-2.5 py-1 font-medium text-indigo-700 border border-indigo-100">
-                                {item.interest}
-                              </span>
-                            )}
-                            {item.useFewerWords && (
-                              <span className="rounded-full bg-white px-2.5 py-1 font-medium text-slate-600 border border-slate-200">
-                                Fewer words
-                              </span>
-                            )}
-                            {refinementCount > 0 && (
-                              <span className="rounded-full bg-white px-2.5 py-1 font-medium text-sky-700 border border-sky-100">
-                                {refinementCount} refinement{refinementCount === 1 ? '' : 's'} saved
-                              </span>
-                            )}
-                            <span>{formatHistoryTimestamp(item.updatedAt || item.createdAt)}</span>
-                          </div>
-                          <p data-ph-mask="true" className="ph-no-capture mt-3 font-semibold text-gray-800">{item.imperativeText}</p>
-                          <p className="text-sm text-gray-600 mt-2 leading-relaxed">{item.translations[0]?.translation || 'No suggestions saved.'}</p>
-                          <p className="text-sm text-gray-500 mt-3">{item.translations.length} suggestion{item.translations.length === 1 ? '' : 's'} saved in this run</p>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="text-center text-gray-500 py-8">Your recent translation runs will appear here, including saved refinement versions for each run.</p>
-              )}
-            </div>
-            {history.length > 0 && (
-              <div className="p-6 border-t border-gray-200 mt-auto">
-                <button
-                  onClick={() => setShowClearConfirm(true)}
-                  className="w-full flex items-center justify-center px-4 py-2 bg-red-50 text-red-700 font-semibold rounded-lg hover:bg-red-100 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-                >
-                  <TrashIcon className="w-5 h-5 mr-2" />
-                  Clear History
-                </button>
-              </div>
-            )}
+      <ModalDialog
+        isOpen={isHistoryModalOpen}
+        onClose={() => setIsHistoryModalOpen(false)}
+        labelledBy={historyTitleId}
+        describedBy={historyDescriptionId}
+        returnFocusRef={recentButtonRef}
+        backdropClassName="backdrop:bg-gray-900/60 backdrop:backdrop-blur-sm"
+        dialogClassName="w-[calc(100%-2rem)] max-w-lg"
+        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh]"
+      >
+        <div className="p-6 border-b border-gray-200 flex justify-between items-center gap-4">
+          <div>
+            <h3 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h3>
+            <p id={historyDescriptionId} className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
           </div>
+          <button
+            type="button"
+            onClick={() => setIsHistoryModalOpen(false)}
+            aria-label="Close Recent Translations"
+            className="text-gray-400 hover:text-gray-600 transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+          >
+            <CloseIcon className="w-6 h-6" aria-hidden="true" />
+          </button>
         </div>
-      )}
+        <div className="p-6 overflow-y-auto">
+          {history.length > 0 ? (
+            <ul className="space-y-3">
+              {history.map(item => {
+                const refinementCount = countSavedVariationSets(item.variations);
 
-      {showClearConfirm && (
-        <div className="fixed inset-0 bg-gray-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-fade-in">
-          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl p-8 text-center">
-            <h4 className="text-xl font-bold text-gray-900">Are you sure?</h4>
-            <p className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
-            <div className="mt-6 flex justify-center space-x-3">
-              <button
-                onClick={() => setShowClearConfirm(false)}
-                className="px-6 py-2 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmClearHistory}
-                className="px-6 py-2 bg-red-600 text-white font-semibold rounded-full hover:bg-red-700 transition-colors"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHistory(item)}
+                      className="ph-no-capture w-full text-left p-4 bg-gray-50 rounded-2xl border border-gray-200 hover:bg-sky-50 hover:border-sky-300 transition-all focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                        <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-sky-700 border border-sky-100">
+                          {item.tone || 'Default'}
+                        </span>
+                        {item.interest && (
+                          <span data-ph-mask="true" className="ph-no-capture rounded-full bg-white px-2.5 py-1 font-medium text-indigo-700 border border-indigo-100">
+                            {item.interest}
+                          </span>
+                        )}
+                        {item.useFewerWords && (
+                          <span className="rounded-full bg-white px-2.5 py-1 font-medium text-slate-600 border border-slate-200">
+                            Fewer words
+                          </span>
+                        )}
+                        {refinementCount > 0 && (
+                          <span className="rounded-full bg-white px-2.5 py-1 font-medium text-sky-700 border border-sky-100">
+                            {refinementCount} refinement{refinementCount === 1 ? '' : 's'} saved
+                          </span>
+                        )}
+                        <span>{formatHistoryTimestamp(item.updatedAt || item.createdAt)}</span>
+                      </div>
+                      <p data-ph-mask="true" className="ph-no-capture mt-3 font-semibold text-gray-800">{item.imperativeText}</p>
+                      <p className="text-sm text-gray-600 mt-2 leading-relaxed">{item.translations[0]?.translation || 'No suggestions saved.'}</p>
+                      <p className="text-sm text-gray-500 mt-3">{item.translations.length} suggestion{item.translations.length === 1 ? '' : 's'} saved in this run</p>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-center text-gray-500 py-8">Your recent translation runs will appear here, including saved refinement versions for each run.</p>
+          )}
         </div>
-      )}
+        {history.length > 0 && (
+          <div className="p-6 border-t border-gray-200 mt-auto">
+            <button
+              ref={clearHistoryButtonRef}
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              className="w-full flex items-center justify-center px-4 py-2 bg-red-50 text-red-700 font-semibold rounded-lg hover:bg-red-100 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+            >
+              <TrashIcon className="w-5 h-5 mr-2" aria-hidden="true" />
+              Clear History
+            </button>
+          </div>
+        )}
+      </ModalDialog>
+
+      <ModalDialog
+        isOpen={showClearConfirm}
+        onClose={() => setShowClearConfirm(false)}
+        role="alertdialog"
+        labelledBy={clearConfirmTitleId}
+        describedBy={clearConfirmDescriptionId}
+        initialFocusRef={clearConfirmCancelRef}
+        returnFocusRef={clearHistoryButtonRef}
+        backdropClassName="backdrop:bg-gray-900/70 backdrop:backdrop-blur-sm"
+        dialogClassName="w-[calc(100%-2rem)] max-w-sm"
+        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl p-8 text-center"
+      >
+        <h4 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h4>
+        <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
+        <div className="mt-6 flex justify-center space-x-3">
+          <button
+            ref={clearConfirmCancelRef}
+            type="button"
+            onClick={() => setShowClearConfirm(false)}
+            className="px-6 py-2 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmClearHistory}
+            className="px-6 py-2 bg-red-600 text-white font-semibold rounded-full hover:bg-red-700 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+          >
+            Clear
+          </button>
+        </div>
+      </ModalDialog>
 
       {(isLoading || translations.length > 0 || error) && (
         <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
