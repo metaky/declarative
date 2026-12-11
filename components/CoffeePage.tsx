@@ -109,13 +109,18 @@ export const CoffeePage: React.FC = () => {
         </div>
 
         {/* Donation Widget */}
-        <div id="donate-section" tabIndex={-1} className="flex flex-col scroll-mt-24 focus:outline-none">
+        <section
+          id="donate-section"
+          aria-labelledby="donate-section-heading"
+          tabIndex={-1}
+          className="flex flex-col scroll-mt-24 rounded-3xl focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+        >
              <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-8 rounded-3xl border border-amber-100 shadow-lg flex-grow flex flex-col justify-center">
                 <div className="text-center mb-8">
                      <div className="inline-block p-4 bg-white rounded-full shadow-sm mb-4">
                         <GiftIcon className="w-10 h-10 text-amber-600" />
                      </div>
-                     <h3 className="text-2xl font-bold text-gray-900">Make a donation</h3>
+                     <h3 id="donate-section-heading" className="text-2xl font-bold text-gray-900">Make a donation</h3>
                      <p className="text-amber-800 mt-2">A one-time gift helps keep this project free.</p>
                 </div>
 
@@ -197,7 +202,7 @@ export const CoffeePage: React.FC = () => {
                      </p>
                 </div>
              </div>
-        </div>
+        </section>
 
       </div>
     </div>

@@ -51,26 +51,37 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
   // Sync document head metadata and subsequent SPA pageviews
   useSEO({ currentRoute });
 
-  // Coordinate keyboard focus on route and hash transitions
+  // Coordinate keyboard focus and hash-anchor scrolling on route and hash transitions
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (currentRoute === 'translator' && showOnboarding) return;
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (hash && !hash.startsWith('#/')) {
       const targetId = hash.slice(1);
       const hashTarget = targetId ? document.getElementById(targetId) : null;
       if (hashTarget) {
-        const timerId = window.setTimeout(() => {
+        const frameId = window.requestAnimationFrame(() => {
+          hashTarget.scrollIntoView?.({
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+            block: 'start',
+          });
           hashTarget.focus({ preventScroll: true });
-        }, 50);
-        return () => window.clearTimeout(timerId);
+
+          if (navigationCount > 0 && document.activeElement !== hashTarget) {
+            mainRef.current?.focus({ preventScroll: true });
+          }
+        });
+        return () => window.cancelAnimationFrame(frameId);
       }
     }
 
     if (navigationCount > 0) {
       mainRef.current?.focus({ preventScroll: true });
     }
-  }, [currentRoute, hash, navigationCount, showOnboarding]);
+  }, [currentRoute, hash, navigationCount]);
 
   useEffect(() => {
     setHistory(loadHistoryEntries());

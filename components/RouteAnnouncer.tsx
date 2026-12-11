@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getRouteById, type RouteId } from '../constants/routeManifest.js';
 
 export interface RouteAnnouncerProps {
@@ -15,21 +15,28 @@ export const RouteAnnouncer: React.FC<RouteAnnouncerProps> = ({
   navigationCount,
 }) => {
   const [announcement, setAnnouncement] = useState('');
+  const previousRouteRef = useRef<RouteId>(currentRoute);
 
   useEffect(() => {
-    if (navigationCount === 0 || typeof window === 'undefined') {
+    if (typeof window === 'undefined' || navigationCount === 0) {
+      previousRouteRef.current = currentRoute;
       return;
     }
 
+    if (previousRouteRef.current === currentRoute) {
+      return;
+    }
+
+    previousRouteRef.current = currentRoute;
     const routeTitle = getRouteById(currentRoute).title;
     setAnnouncement('');
 
-    const frameId = window.requestAnimationFrame(() => {
+    const timerId = window.setTimeout(() => {
       setAnnouncement(routeTitle);
-    });
+    }, 60);
 
     return () => {
-      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(timerId);
     };
   }, [currentRoute, navigationCount]);
 
