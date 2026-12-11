@@ -34,6 +34,17 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
 
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = useState(false);
+  const [isOnboardingDismissing, setIsOnboardingDismissing] = useState(false);
+  const [isDonationReady, setIsDonationReady] = useState(false);
+  const [isDonationExpanded, setIsDonationExpanded] = useState(false);
+  const onboardingTimersRef = useRef<number[]>([]);
+
+  const clearOnboardingTimers = useCallback(() => {
+    onboardingTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    onboardingTimersRef.current = [];
+  }, []);
+
+  useEffect(() => clearOnboardingTimers, [clearOnboardingTimers]);
 
   // Sync document head metadata and subsequent SPA pageviews
   useSEO({ currentRoute });
@@ -49,30 +60,71 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
   }, [history]);
 
   useEffect(() => {
+    clearOnboardingTimers();
+    setIsOnboardingDismissing(false);
+
     if (currentRoute !== 'translator') {
       setShowOnboarding(false);
+      setIsDonationReady(false);
+      setIsDonationExpanded(false);
       setHasCheckedOnboarding(true);
       return;
     }
 
     try {
-      setShowOnboarding(localStorage.getItem('onboardingComplete') !== 'true');
+      const needsOnboarding = localStorage.getItem('onboardingComplete') !== 'true';
+      setShowOnboarding(needsOnboarding);
+      setIsDonationReady(!needsOnboarding);
+      setIsDonationExpanded(!needsOnboarding);
     } catch {
       console.warn('Could not access localStorage. Onboarding will be skipped.');
       setShowOnboarding(false);
+      setIsDonationReady(true);
+      setIsDonationExpanded(true);
     } finally {
       setHasCheckedOnboarding(true);
     }
-  }, [currentRoute]);
+  }, [clearOnboardingTimers, currentRoute]);
 
-  const handleOnboardingComplete = useCallback(() => {
-    try {
-      localStorage.setItem('onboardingComplete', 'true');
-    } catch {
-      // Ignore storage errors
-    }
-    setShowOnboarding(false);
-  }, []);
+  const completeOnboardingWithHandoff = useCallback(
+    (donationDelayMs: number) => {
+      if (!showOnboarding || isOnboardingDismissing) return;
+
+      try {
+        localStorage.setItem('onboardingComplete', 'true');
+      } catch {
+        // Ignore storage errors
+      }
+
+      clearOnboardingTimers();
+      setIsOnboardingDismissing(true);
+
+      const collapseTimer = window.setTimeout(() => {
+        setShowOnboarding(false);
+        setIsOnboardingDismissing(false);
+      }, 250);
+
+      const revealTimer = window.setTimeout(() => {
+        setIsDonationReady(true);
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            setIsDonationExpanded(true);
+          });
+        });
+      }, donationDelayMs);
+
+      onboardingTimersRef.current.push(collapseTimer, revealTimer);
+    },
+    [clearOnboardingTimers, isOnboardingDismissing, showOnboarding]
+  );
+
+  const handleOnboardingDismiss = useCallback(() => {
+    completeOnboardingWithHandoff(300);
+  }, [completeOnboardingWithHandoff]);
+
+  const handleTranslationSubmit = useCallback(() => {
+    completeOnboardingWithHandoff(1400);
+  }, [completeOnboardingWithHandoff]);
 
   const handleHistorySave = (entry: HistoryEntryInput) => {
     setHistory((prevHistory) => upsertHistoryEntry(prevHistory, entry));
@@ -91,14 +143,36 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
           {currentRoute === 'translator' && (
             <div className="space-y-5 md:space-y-7">
               {hasCheckedOnboarding && showOnboarding && (
-                <Onboarding onComplete={handleOnboardingComplete} />
+                <div
+                  className={`grid transition-[grid-template-rows,opacity] duration-250 ease-out motion-reduce:transition-none ${
+                    isOnboardingDismissing
+                      ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                      : 'grid-rows-[1fr] opacity-100'
+                  }`}
+                >
+                  <div className="overflow-hidden min-h-0">
+                    <Onboarding onComplete={handleOnboardingDismiss} />
+                  </div>
+                </div>
               )}
-              {hasCheckedOnboarding && !showOnboarding && <DonationBanner />}
+              {hasCheckedOnboarding && !showOnboarding && isDonationReady && (
+                <div
+                  className={`grid transition-[grid-template-rows,opacity] duration-350 ease-out motion-reduce:transition-none ${
+                    isDonationExpanded
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden min-h-0">
+                    <DonationBanner />
+                  </div>
+                </div>
+              )}
               <Translator
                 history={history}
                 onHistorySave={handleHistorySave}
                 onClearHistory={handleClearHistory}
-                onTranslationSubmit={handleOnboardingComplete}
+                onTranslationSubmit={handleTranslationSubmit}
               />
             </div>
           )}
