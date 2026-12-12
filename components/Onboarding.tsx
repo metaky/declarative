@@ -8,12 +8,38 @@ interface OnboardingProps {
 }
 
 export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const hasTrackedViewRef = useRef(false);
 
   useEffect(() => {
     if (hasTrackedViewRef.current) return;
-    hasTrackedViewRef.current = true;
-    trackEvent('welcome_hint_viewed');
+
+    const recordHintView = () => {
+      if (hasTrackedViewRef.current) return;
+      hasTrackedViewRef.current = true;
+      trackEvent('welcome_hint_viewed');
+    };
+
+    const sectionElement = sectionRef.current;
+    if (!sectionElement) return;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      recordHintView();
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+          recordHintView();
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.5 }
+    );
+
+    observer.observe(sectionElement);
+    return () => observer.disconnect();
   }, []);
 
   const handleDismiss = () => {
@@ -28,6 +54,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Welcome"
       className="w-full bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 flex items-start sm:items-center justify-between gap-3 animate-fade-in"
     >
@@ -39,7 +66,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           <InfoCircleIcon className="w-4 h-4" />
         </span>
         <p className="text-sm text-slate-700 leading-snug">
-          New to Declarative? Type a demand below for gentle alternatives, pick a tone, or explore the Learning Hub.{' '}
+          New to Declarative? Type a demand above for gentle alternatives, pick a tone, or explore the Learning Hub.{' '}
           <TextLink
             href="/learn"
             onClick={handleLearnMore}
