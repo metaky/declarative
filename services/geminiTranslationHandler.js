@@ -5,7 +5,14 @@ import {
   raceGeminiRequestWithTimeout,
   validateGeminiResponse,
 } from './geminiResponse.js';
-import { getGeminiFinishReason, logGeminiCompletionEvent } from './geminiObservability.js';
+import {
+  ALLOWED_DEMAND_SIGNALS,
+  ALLOWED_TONES,
+  calculateAvgOutputWordCount,
+  getGeminiFinishReason,
+  getInputWordCountBucket,
+  logGeminiCompletionEvent,
+} from './geminiObservability.js';
 import { buildTranslationPrompt, buildVariationPrompt, systemInstruction } from './translationPrompt.js';
 
 const TRANSLATE_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -20,23 +27,6 @@ const MAX_INTEREST_LENGTH = 120;
 const MAX_EXISTING_TRANSLATIONS = 60;
 const MAX_PROMPT_EXISTING_TRANSLATIONS = 24;
 const MAX_TRANSLATION_OUTPUT_TOKENS = 1200;
-
-const ALLOWED_TONES = new Set([
-  'Default',
-  'Straightforward',
-  'Humorous',
-  'Equalizing',
-  'Interest Based',
-]);
-
-const ALLOWED_DEMAND_SIGNALS = new Set([
-  'imperative',
-  'urgency',
-  'absolute',
-  'threat',
-  'negative',
-  'rhetorical',
-]);
 
 function checkRateLimit(log, key, maxRequests, windowMs) {
   const now = Date.now();
@@ -250,6 +240,15 @@ export function createGeminiTranslationHandler({
         demandSignals: sanitizedDemandSignals,
       });
 
+    const effectiveTone = tone ?? 'Default';
+    const completionMetadata = {
+      tone: effectiveTone,
+      useFewerWords: Boolean(useFewerWords),
+      hasInterest: effectiveTone === 'Interest Based' && Boolean(normalizedInterest),
+      demandSignals: mode === 'variation' ? null : sanitizedDemandSignals,
+      inputWordCountBucket: getInputWordCountBucket(text),
+    };
+
     let requestStartedAt = null;
     try {
       const ai = createGeminiClient(geminiApiKey);
@@ -289,6 +288,8 @@ export function createGeminiTranslationHandler({
           config: geminiModelConfig,
           mode,
           variationKind,
+          ...completionMetadata,
+          avgOutputWordCount: null,
           durationMs,
           usageMetadata: response.usageMetadata,
           suggestionCount: 0,
@@ -303,6 +304,8 @@ export function createGeminiTranslationHandler({
         config: geminiModelConfig,
         mode,
         variationKind,
+        ...completionMetadata,
+        avgOutputWordCount: calculateAvgOutputWordCount(validation.suggestions),
         durationMs,
         usageMetadata: response.usageMetadata,
         suggestionCount: validation.suggestions.length,
@@ -317,6 +320,8 @@ export function createGeminiTranslationHandler({
           config: geminiModelConfig,
           mode,
           variationKind,
+          ...completionMetadata,
+          avgOutputWordCount: null,
           durationMs: now() - requestStartedAt,
           suggestionCount: 0,
         });

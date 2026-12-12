@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildGeminiCompletionEvent,
+  calculateAvgOutputWordCount,
   getGeminiFinishReason,
+  getInputWordCountBucket,
   logGeminiCompletionEvent,
 } from '../services/geminiObservability.js';
 
@@ -16,6 +18,12 @@ const REQUIRED_EVENT_KEYS = [
   'thinking_budget',
   'mode',
   'variation_kind',
+  'tone',
+  'use_fewer_words',
+  'has_interest',
+  'demand_signals',
+  'input_word_count_bucket',
+  'avg_output_word_count',
   'duration_ms',
   'prompt_token_count',
   'candidates_token_count',
@@ -38,6 +46,12 @@ test('builds one exact, privacy-safe completion event for a successful real mode
     },
     mode: 'variation',
     variationKind: 'warmer',
+    tone: 'Interest Based',
+    useFewerWords: true,
+    hasInterest: true,
+    demandSignals: ['imperative', 'urgency'],
+    inputWordCountBucket: '6_15',
+    avgOutputWordCount: 7.5,
     durationMs: 842,
     usageMetadata: {
       promptTokenCount: 121,
@@ -70,6 +84,12 @@ test('builds one exact, privacy-safe completion event for a successful real mode
     thinking_budget: null,
     mode: 'variation',
     variation_kind: 'warmer',
+    tone: 'Interest Based',
+    use_fewer_words: true,
+    has_interest: true,
+    demand_signals: ['imperative', 'urgency'],
+    input_word_count_bucket: '6_15',
+    avg_output_word_count: 7.5,
     duration_ms: 842,
     prompt_token_count: 121,
     candidates_token_count: 89,
@@ -116,6 +136,12 @@ test('logs one exact classified completion event for a failed real model attempt
     thinking_budget: 0,
     mode: 'translate',
     variation_kind: null,
+    tone: null,
+    use_fewer_words: null,
+    has_interest: null,
+    demand_signals: null,
+    input_word_count_bucket: null,
+    avg_output_word_count: null,
     duration_ms: 30_000,
     prompt_token_count: null,
     candidates_token_count: null,
@@ -177,4 +203,52 @@ test('does not throw or retry when the telemetry sink rejects a completion event
 
   assert.equal(attempts, 1, 'a failed telemetry write must not trigger a second completion event attempt');
   assert.equal(event.outcome, 'api_error');
+});
+
+test('drops unrecognized metadata values to null and filters unknown demand signals', () => {
+  const event = buildGeminiCompletionEvent({
+    outcome: 'success',
+    mode: 'translate',
+    tone: 'Secret Custom Tone Prompt',
+    useFewerWords: 'yes',
+    hasInterest: 'Minecraft',
+    demandSignals: ['imperative', 'raw caregiver text', 'urgency', 'imperative'],
+    inputWordCountBucket: 'secret_bucket',
+    avgOutputWordCount: -4,
+    durationMs: 120,
+    suggestionCount: 3,
+    timestamp: '2026-08-13T12:03:00.000Z',
+  });
+
+  assert.equal(event.tone, null);
+  assert.equal(event.use_fewer_words, null);
+  assert.equal(event.has_interest, null);
+  assert.deepEqual(event.demand_signals, ['imperative', 'urgency']);
+  assert.equal(event.input_word_count_bucket, null);
+  assert.equal(event.avg_output_word_count, null);
+  assert.doesNotMatch(JSON.stringify(event), /Secret Custom|Minecraft|raw caregiver|secret_bucket/i);
+
+  const nonArraySignalsEvent = buildGeminiCompletionEvent({
+    outcome: 'success',
+    mode: 'translate',
+    demandSignals: 'imperative',
+    timestamp: '2026-08-13T12:03:01.000Z',
+  });
+  assert.equal(nonArraySignalsEvent.demand_signals, null);
+});
+
+test('computes input word count buckets and average output word count accurately', () => {
+  assert.equal(getInputWordCountBucket('Brush your teeth'), '1_5');
+  assert.equal(getInputWordCountBucket('Please come downstairs and wash your hands before dinner'), '6_15');
+  assert.equal(getInputWordCountBucket(''), '0');
+  assert.equal(getInputWordCountBucket(null), null);
+
+  assert.equal(
+    calculateAvgOutputWordCount([
+      { translation: 'The blocks have a spot on the shelf.' },
+      { translation: 'The shelf is ready.' },
+    ]),
+    6
+  );
+  assert.equal(calculateAvgOutputWordCount([]), null);
 });

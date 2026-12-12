@@ -5,6 +5,7 @@ import net from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { createGeminiTranslationHandler } from '../services/geminiTranslationHandler.js';
+import { buildGeminiCompletionEvent } from '../services/geminiObservability.js';
 
 const MODEL_CONFIG = {
   id: 'gemini-3.5-flash-lite-minimal',
@@ -361,5 +362,109 @@ test('enforces rate limits before consuming Redis challenge tokens', async () =>
     }, '203.0.113.42');
     assert.equal(response.statusCode, 429);
     assert.equal(redisDelCalls, 0);
+  });
+});
+
+test('passes allowlisted tone, brevity, interest, demand signals, and word count metadata to completion telemetry without leaking raw text', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse()) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Please put the LEGO blocks away right now before bedtime.',
+      tone: 'Interest Based',
+      interest: 'Minecraft Redstone',
+      useFewerWords: true,
+      demandSignals: ['imperative', 'urgency', 'injected_secret_signal'],
+    }, '203.0.113.43');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.tone, 'Interest Based');
+    assert.equal(built.use_fewer_words, true);
+    assert.equal(built.has_interest, true);
+    assert.deepEqual(built.demand_signals, ['imperative', 'urgency']);
+    assert.equal(built.input_word_count_bucket, '6_15');
+    assert.equal(built.avg_output_word_count, 7.3);
+    assert.doesNotMatch(JSON.stringify(built), /LEGO|bedtime|Minecraft|Redstone|injected_secret|shelf/i);
+  });
+});
+
+test('includes allowlisted request metadata with null avg_output_word_count on failed model attempts', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.reject(new Error('provider unavailable')) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Brush your teeth',
+      tone: 'Humorous',
+      useFewerWords: false,
+      demandSignals: ['imperative'],
+    }, '203.0.113.44');
+
+    assert.equal(response.statusCode, 500);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'api_error');
+    assert.equal(built.tone, 'Humorous');
+    assert.equal(built.use_fewer_words, false);
+    assert.equal(built.has_interest, false);
+    assert.deepEqual(built.demand_signals, ['imperative']);
+    assert.equal(built.input_word_count_bucket, '1_5');
+    assert.equal(built.avg_output_word_count, null);
+    assert.doesNotMatch(JSON.stringify(built), /Brush|teeth/i);
+  });
+});
+
+test('logs null demand_signals for variation requests while preserving tone, brevity, interest, and output word counts', async () => {
+  const variationText = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is waiting."}]';
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse({ text: variationText })) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'variation',
+      text: 'Please put the blocks away right now.',
+      tone: 'Equalizing',
+      useFewerWords: true,
+      sourceTranslation: { translation: 'The blocks can head to the shelf.' },
+      variationKind: 'shorter',
+    }, '203.0.113.45');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.mode, 'variation');
+    assert.equal(built.variation_kind, 'shorter');
+    assert.equal(built.tone, 'Equalizing');
+    assert.equal(built.use_fewer_words, true);
+    assert.equal(built.has_interest, false);
+    assert.equal(built.demand_signals, null);
+    assert.equal(built.input_word_count_bucket, '6_15');
+    assert.equal(built.avg_output_word_count, 6);
+    assert.doesNotMatch(JSON.stringify(built), /blocks|shelf|waiting/i);
+  });
+});
+
+test('sets has_interest to false when tone is not Interest Based even if interest is present', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse()) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Brush your teeth',
+      tone: 'Default',
+      interest: 'Minecraft',
+      useFewerWords: false,
+      demandSignals: ['imperative'],
+    }, '203.0.113.46');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.tone, 'Default');
+    assert.equal(built.has_interest, false);
+    assert.deepEqual(built.demand_signals, ['imperative']);
+    assert.doesNotMatch(JSON.stringify(built), /Minecraft|Brush|teeth/i);
   });
 });
