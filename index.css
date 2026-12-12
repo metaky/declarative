@@ -1,5 +1,82 @@
 @import "tailwindcss";
 
+@theme {
+  --color-control-border: oklch(55.1% 0.027 264.364);
+  --color-control-border-selected: oklch(58.8% 0.158 241.966);
+  --color-control-icon-sky: oklch(58.8% 0.158 241.966);
+  --color-switch-track-off: oklch(55.1% 0.027 264.364);
+  --color-icon-muted: oklch(55.1% 0.027 264.364);
+  --color-icon-slate: oklch(55.4% 0.046 257.417);
+  --color-icon-amber: oklch(55.5% 0.163 48.998);
+}
+
+@layer components {
+  .control-input-border {
+    border-color: var(--color-control-border);
+  }
+
+  .control-tone-selected {
+    border-color: var(--color-control-border-selected);
+  }
+
+  .control-switch-off {
+    background-color: var(--color-switch-track-off);
+  }
+
+  .control-icon-btn-neutral {
+    color: var(--color-icon-muted);
+  }
+
+  .control-icon-btn-neutral:hover {
+    color: var(--color-gray-700);
+  }
+
+  .control-icon-btn-slate {
+    color: var(--color-icon-slate);
+  }
+
+  .control-icon-btn-slate:hover {
+    color: var(--color-slate-700);
+  }
+
+  .control-icon-btn-sky {
+    color: var(--color-control-icon-sky);
+  }
+
+  .control-icon-btn-sky:hover {
+    color: var(--color-sky-700);
+  }
+
+  .control-icon-btn-amber {
+    color: var(--color-icon-amber);
+  }
+
+  .control-icon-btn-amber:hover {
+    color: var(--color-amber-900);
+  }
+
+  @media (forced-colors: active) {
+    .control-input-border {
+      border-color: CanvasText;
+    }
+
+    .control-tone-selected {
+      border-color: ButtonText;
+    }
+
+    .control-switch-off {
+      border: 1px solid ButtonText;
+    }
+
+    .control-icon-btn-neutral,
+    .control-icon-btn-slate,
+    .control-icon-btn-sky,
+    .control-icon-btn-amber {
+      color: ButtonText;
+    }
+  }
+}
+
 :root {
   interpolate-size: allow-keywords;
 }
