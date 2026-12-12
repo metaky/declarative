@@ -33,7 +33,7 @@ export function createDemandRadarSessionAnalyzer({
     if (!trimmed) return;
 
     // Only invoke the AI fallback when the deterministic syntactic engine found no flags
-    // and the sentence does not already have positive declarative markers.
+    // and not every clause already has positive declarative markers.
     const baseline = scanDemand(trimmed);
     if (baseline.signals.length > 0 || baseline.hasPositiveDeclarativeMarkers || baseline.isNonEnglish) {
       return;
@@ -221,7 +221,7 @@ export function useDemandRadar(
   }, []);
 
   const clearIgnored = useCallback(() => {
-    setIgnoredKeys(new Set());
+    setIgnoredKeys((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
   return {
@@ -232,6 +232,7 @@ export function useDemandRadar(
     ignoreSignal,
     clearIgnored,
     ignoredKeys,
+    aiSignalsByText,
     analyzeSubmittedText,
     isLoadingAI,
   };

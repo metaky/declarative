@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 import { GoogleGenAI, Type } from '@google/genai';
 import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
 import { verifyChallengeToken } from './challengeVerification.js';
+import { hasAllPositiveDeclarativeClauses } from './demandRadarDeclarativeGuard.js';
 
 const VALID_CATEGORIES = new Set([
   'imperative',
@@ -19,8 +20,6 @@ const DEFAULT_MAX_MEMORY_CACHE_ENTRIES = 500;
 const DEFAULT_CACHE_TIMEOUT_MS = 1_500;
 const DEMAND_RADAR_CACHE_BYPASS_HEADER = 'X-Demand-Radar-Cache';
 const ENCRYPTED_CACHE_ENVELOPE_PREFIX = 'enc:v1:';
-const POSITIVE_DECLARATIVE_REGEX =
-  /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
 const NON_LATIN_REGEX =
   /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F]/;
 
@@ -344,11 +343,11 @@ export function createGeminiDemandRadarHandler({
       return res.status(challengeResult.status).json({ error: challengeResult.error });
     }
 
-    // Server-side guard: skip AI call for non-English or clearly declarative inputs
+    // Server-side guard: skip AI call for non-English or inputs where every clause is clearly declarative
     if (
       isMockTranslationMode ||
       NON_LATIN_REGEX.test(trimmed) ||
-      POSITIVE_DECLARATIVE_REGEX.test(trimmed.replace(/[\u2018\u2019\u02BC`]/g, "'"))
+      hasAllPositiveDeclarativeClauses(trimmed)
     ) {
       return res.json({ signals: [] });
     }
