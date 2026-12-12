@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
 import { scanDemand, isNonEnglishText } from '../services/demandRadar.ts';
+import {
+  buildDemandRadarCacheKey,
+  createGeminiDemandRadarHandler,
+} from '../services/geminiDemandRadarHandler.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
 
 test('Demand Radar - Test Case 1: "Put your shoes on now"', () => {
   const input = 'Put your shoes on now';
@@ -193,4 +205,842 @@ test('Demand Radar - Non-English input detection', () => {
   const result = scanDemand(spanishInput);
   assert.equal(result.isNonEnglish, true);
   assert.equal(result.signals.length, 0);
+});
+
+// --- Server-side Redis & In-Memory Caching Tests ---
+
+function createMockRes() {
+  const headers = new Map();
+  return {
+    statusCode: 200,
+    body: null,
+    headers,
+    setHeader(name, value) {
+      headers.set(String(name).toLowerCase(), value);
+      return this;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  };
+}
+
+function createFakeRedis() {
+  const store = new Map();
+  const calls = { get: [], set: [] };
+  return {
+    store,
+    calls,
+    async get(key) {
+      calls.get.push(key);
+      return store.has(key) ? store.get(key) : null;
+    },
+    async set(key, value, options) {
+      calls.set.push({ key, value, options });
+      store.set(key, value);
+      return 'OK';
+    },
+  };
+}
+
+const DEFAULT_MODEL_CONFIG = {
+  id: 'gemini-3.5-flash-lite-minimal',
+  model: 'gemini-3.5-flash-lite',
+  thinkingLevel: 'minimal',
+};
+
+test('Demand Radar handler - Redis cache encrypts values, uses HMAC keys, aligns offsets, and fails open on tamper or key rotation', async () => {
+  const redis = createFakeRedis();
+  let geminiCalls = 0;
+
+  const makeHandler = (apiKey = 'test-key') =>
+    createGeminiDemandRadarHandler({
+      geminiApiKey: apiKey,
+      geminiModelConfig: DEFAULT_MODEL_CONFIG,
+      redis,
+      createGeminiClient: () => ({
+        models: {
+          generateContent: async () => {
+            geminiCalls += 1;
+            return {
+              text: JSON.stringify([
+                {
+                  phrase: 'the dishes were done',
+                  category: 'imperative',
+                  severity: 'mild',
+                  note: 'Indirect expectation can still feel like a hidden demand.',
+                },
+              ]),
+            };
+          },
+        },
+      }),
+    });
+
+  const handler = makeHandler('test-key');
+  const phrase1 = 'It would be nice if the dishes were done before dinner';
+  const res1 = createMockRes();
+  await handler({ body: { text: phrase1 }, ip: '127.0.0.1' }, res1);
+
+  assert.equal(res1.statusCode, 200);
+  assert.equal(geminiCalls, 1);
+  assert.equal(res1.body.signals.length, 1);
+  const sig1 = res1.body.signals[0];
+  assert.equal(sig1.phrase, 'the dishes were done');
+  assert.equal(sig1.start, phrase1.indexOf('the dishes were done'));
+  assert.equal(sig1.end, sig1.start + 'the dishes were done'.length);
+  assert.equal(sig1.id, `ai:imperative:the dishes were done:${sig1.start}`);
+
+  // Verify privacy-safe HMAC-SHA256 Redis key, encrypted Redis value, and 24-hour TTL
+  assert.equal(redis.calls.set.length, 1);
+  const storedKey = redis.calls.set[0].key;
+  const expectedKey = buildDemandRadarCacheKey(phrase1, DEFAULT_MODEL_CONFIG, 'test-key');
+  const plainShaKey = buildDemandRadarCacheKey(phrase1, DEFAULT_MODEL_CONFIG, '');
+  const otherSecretKey = buildDemandRadarCacheKey(phrase1, DEFAULT_MODEL_CONFIG, 'other-key');
+  const expectedHmac = createHmac('sha256', 'test-key')
+    .update(`demand-radar-key:v1:${phrase1.trim().toLowerCase()}`)
+    .digest('hex');
+
+  assert.equal(storedKey, expectedKey);
+  assert.ok(storedKey.endsWith(`:${expectedHmac}`));
+  assert.notEqual(storedKey, plainShaKey, 'Keyed HMAC must differ from unkeyed SHA-256');
+  assert.notEqual(storedKey, otherSecretKey, 'Keyed HMAC must vary by secret');
+  assert.equal(storedKey.includes('dishes'), false, 'Redis key must never contain raw caregiver text');
+  assert.deepEqual(redis.calls.set[0].options, { ex: 86400 });
+
+  const storedValue = redis.calls.set[0].value;
+  assert.equal(typeof storedValue, 'string');
+  assert.ok(storedValue.startsWith('enc:v1:'), 'Redis value must use encrypted envelope');
+  assert.equal(storedValue.includes('dishes'), false, 'Redis value must never contain caregiver phrase');
+  assert.equal(
+    storedValue.includes('Indirect expectation'),
+    false,
+    'Redis value must never contain plaintext AI coaching note'
+  );
+
+  // Second request with leading/trailing spaces and uppercase letters hits Redis and decrypts
+  const phrase2 = '   IT WOULD BE NICE IF THE DISHES WERE DONE BEFORE DINNER  ';
+  const res2 = createMockRes();
+  await handler({ body: { text: phrase2 }, ip: '127.0.0.1' }, res2);
+
+  assert.equal(res2.statusCode, 200);
+  assert.equal(geminiCalls, 1, 'Expected Redis cache hit to avoid a second Gemini call');
+  assert.equal(res2.body.signals.length, 1);
+  const sig2 = res2.body.signals[0];
+  assert.equal(sig2.phrase, 'THE DISHES WERE DONE');
+  assert.equal(sig2.start, phrase2.indexOf('THE DISHES WERE DONE'));
+  assert.equal(sig2.end, sig2.start + 'THE DISHES WERE DONE'.length);
+  assert.equal(phrase2.slice(sig2.start, sig2.end), sig2.phrase);
+  assert.equal(sig2.id, `ai:imperative:the dishes were done:${sig2.start}`);
+  assert.equal(sig2.category, sig1.category);
+  assert.equal(sig2.severity, sig1.severity);
+  assert.equal(sig2.note, sig1.note);
+
+  // Tampered Redis entry must fail open cleanly, call Gemini, and overwrite with valid ciphertext
+  const parts = storedValue.slice('enc:v1:'.length).split(':');
+  const tamperedTag = Buffer.from(parts[1], 'base64');
+  tamperedTag[0] ^= 0xff;
+  redis.store.set(storedKey, `enc:v1:${parts[0]}:${tamperedTag.toString('base64')}:${parts[2]}`);
+
+  const resTampered = createMockRes();
+  await handler({ body: { text: phrase1 }, ip: '127.0.0.1' }, resTampered);
+  assert.equal(resTampered.statusCode, 200);
+  assert.equal(geminiCalls, 2, 'Expected tampered cache value to fail open and invoke Gemini');
+  assert.equal(resTampered.body.signals.length, 1);
+  assert.ok(redis.store.get(storedKey).startsWith('enc:v1:'));
+
+  // Rotated API key misses old cache key / cannot decrypt old entries and populates its own entry
+  const rotatedHandler = makeHandler('rotated-test-key');
+  const resRotated = createMockRes();
+  await rotatedHandler({ body: { text: phrase1 }, ip: '127.0.0.1' }, resRotated);
+  assert.equal(resRotated.statusCode, 200);
+  assert.equal(geminiCalls, 3, 'Expected rotated secret to miss previous cache and call Gemini');
+  assert.equal(resRotated.body.signals.length, 1);
+  assert.equal(redis.store.size, 2);
+});
+
+test('Demand Radar handler - Different geminiModelConfig.id misses old cache key and calls Gemini', async () => {
+  const redis = createFakeRedis();
+  let geminiCalls = 0;
+
+  const makeClient = () => ({
+    models: {
+      generateContent: async () => {
+        geminiCalls += 1;
+        return {
+          text: JSON.stringify([
+            {
+              phrase: 'coat on the hook',
+              category: 'imperative',
+              severity: 'mild',
+              note: 'Subtle expectation.',
+            },
+          ]),
+        };
+      },
+    },
+  });
+
+  const handlerA = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: { id: 'gemini-3.5-flash-lite-minimal', model: 'gemini-3.5-flash-lite' },
+    redis,
+    createGeminiClient: makeClient,
+  });
+
+  const handlerB = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: { id: 'gemini-3.6-flash-minimal', model: 'gemini-3.6-flash' },
+    redis,
+    createGeminiClient: makeClient,
+  });
+
+  const phrase = 'Your coat on the hook would be helpful';
+  await handlerA({ body: { text: phrase }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 1);
+
+  await handlerB({ body: { text: phrase }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 2, 'Expected different model config ID to miss cache and invoke Gemini');
+  assert.equal(redis.store.size, 2);
+});
+
+test('Demand Radar handler - Caches valid empty signal arrays from Gemini as encrypted entries', async () => {
+  const redis = createFakeRedis();
+  let geminiCalls = 0;
+
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCalls += 1;
+          return { text: '[]' };
+        },
+      },
+    }),
+  });
+
+  const phrase = 'The hallway feels pretty quiet this evening';
+  const res1 = createMockRes();
+  await handler({ body: { text: phrase }, ip: '127.0.0.1' }, res1);
+  assert.deepEqual(res1.body, { signals: [] });
+  assert.equal(geminiCalls, 1);
+  assert.equal(redis.calls.set.length, 1);
+  assert.equal(typeof redis.calls.set[0].value, 'string');
+  assert.ok(redis.calls.set[0].value.startsWith('enc:v1:'));
+
+  const res2 = createMockRes();
+  await handler({ body: { text: phrase }, ip: '127.0.0.1' }, res2);
+  assert.deepEqual(res2.body, { signals: [] });
+  assert.equal(geminiCalls, 1, 'Expected cached empty result to avoid calling Gemini again');
+});
+
+test('Demand Radar handler - Fails open to Gemini when Redis get or set throws', async () => {
+  let geminiCalls = 0;
+  const loggedErrors = [];
+  const failingRedis = {
+    async get() {
+      throw new Error('Redis read failed');
+    },
+    async set() {
+      throw new Error('Redis write failed');
+    },
+  };
+
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis: failingRedis,
+    logCacheError: (op, err) => loggedErrors.push({ op, err }),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCalls += 1;
+          return {
+            text: JSON.stringify([
+              {
+                phrase: 'before we leave',
+                category: 'urgency',
+                severity: 'mild',
+                note: 'Implies time pressure.',
+              },
+            ]),
+          };
+        },
+      },
+    }),
+  });
+
+  const res = createMockRes();
+  await handler({ body: { text: 'Socks before we leave' }, ip: '127.0.0.1' }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(geminiCalls, 1);
+  assert.equal(res.body.signals.length, 1);
+  assert.equal(res.body.signals[0].phrase, 'before we leave');
+  assert.deepEqual(
+    loggedErrors.map((entry) => entry.op),
+    ['get', 'set']
+  );
+});
+
+test('Demand Radar handler - Bounds Redis get/set latency with cacheTimeoutMs and emits sanitized cache error logs', async () => {
+  let geminiCalls = 0;
+  const logged = [];
+  const hangingRedis = {
+    get() {
+      return new Promise(() => {});
+    },
+    set() {
+      return new Promise(() => {});
+    },
+  };
+
+  // Spy on default console.warn logger to ensure no caregiver text or secrets leak
+  const originalWarn = console.warn;
+  console.warn = (line) => logged.push(line);
+
+  try {
+    const handler = createGeminiDemandRadarHandler({
+      geminiApiKey: 'super-secret-gemini-key',
+      geminiModelConfig: DEFAULT_MODEL_CONFIG,
+      redis: hangingRedis,
+      cacheTimeoutMs: 20,
+      createGeminiClient: () => ({
+        models: {
+          generateContent: async () => {
+            geminiCalls += 1;
+            return {
+              text: JSON.stringify([
+                {
+                  phrase: 'before dinner',
+                  category: 'urgency',
+                  severity: 'mild',
+                  note: 'Implies time pressure.',
+                },
+              ]),
+            };
+          },
+        },
+      }),
+    });
+
+    const phrase = 'Shoes in the closet before dinner';
+    const res = createMockRes();
+    const startedAt = Date.now();
+    await handler({ body: { text: phrase }, ip: '127.0.0.1' }, res);
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(geminiCalls, 1);
+    assert.equal(res.body.signals.length, 1);
+    assert.equal(res.body.signals[0].phrase, 'before dinner');
+    assert.ok(elapsedMs < 500, `Expected bounded Redis timeout, took ${elapsedMs}ms`);
+
+    assert.equal(logged.length, 2);
+    const parsedGet = JSON.parse(logged[0]);
+    const parsedSet = JSON.parse(logged[1]);
+    assert.equal(parsedGet.event, 'demand_radar_cache_error');
+    assert.equal(parsedGet.op, 'get');
+    assert.equal(parsedGet.reason, 'timeout');
+    assert.equal(parsedSet.event, 'demand_radar_cache_error');
+    assert.equal(parsedSet.op, 'set');
+    assert.equal(parsedSet.reason, 'timeout');
+
+    const serializedLogs = logged.join('\n');
+    assert.equal(serializedLogs.includes('super-secret-gemini-key'), false);
+    assert.equal(serializedLogs.includes('closet'), false);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocked/hallucinated outputs, missing API key, or 429', async () => {
+  const redis = createFakeRedis();
+
+  // 1. Timeout
+  const timeoutHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    timeoutMs: 15,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: () => new Promise(() => {}),
+      },
+    }),
+  });
+  const timeoutRes = createMockRes();
+  await timeoutHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, timeoutRes);
+  assert.equal(timeoutRes.statusCode, 200);
+  assert.deepEqual(timeoutRes.body, { signals: [] });
+  assert.equal(timeoutRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 2. Thrown error
+  const errorHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          throw new Error('Gemini unavailable');
+        },
+      },
+    }),
+  });
+  const errorRes = createMockRes();
+  await errorHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, errorRes);
+  assert.equal(errorRes.statusCode, 200);
+  assert.deepEqual(errorRes.body, { signals: [] });
+  assert.equal(errorRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 3. Invalid JSON
+  const invalidJsonHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => ({ text: 'not valid json {' }),
+      },
+    }),
+  });
+  const invalidJsonRes = createMockRes();
+  await invalidJsonHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, invalidJsonRes);
+  assert.equal(invalidJsonRes.statusCode, 200);
+  assert.deepEqual(invalidJsonRes.body, { signals: [] });
+  assert.equal(invalidJsonRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 4. Safety-blocked candidate response
+  const blockedCandidateHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => ({
+          text: '[]',
+          candidates: [{ finishReason: 'SAFETY' }],
+        }),
+      },
+    }),
+  });
+  const blockedCandidateRes = createMockRes();
+  await blockedCandidateHandler(
+    { body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' },
+    blockedCandidateRes
+  );
+  assert.equal(blockedCandidateRes.statusCode, 200);
+  assert.deepEqual(blockedCandidateRes.body, { signals: [] });
+  assert.equal(blockedCandidateRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 5. Safety-blocked promptFeedback response
+  const blockedPromptHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => ({
+          text: '[]',
+          promptFeedback: { blockReason: 'SAFETY' },
+        }),
+      },
+    }),
+  });
+  const blockedPromptRes = createMockRes();
+  await blockedPromptHandler(
+    { body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' },
+    blockedPromptRes
+  );
+  assert.equal(blockedPromptRes.statusCode, 200);
+  assert.deepEqual(blockedPromptRes.body, { signals: [] });
+  assert.equal(blockedPromptRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 6. Hallucinated / non-verbatim items (parsed non-empty, validatedItems empty)
+  const hallucinatedHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => ({
+          text: JSON.stringify([
+            {
+              phrase: 'paraphrased phrase not in input',
+              category: 'imperative',
+              severity: 'mild',
+              note: 'Hallucinated substring.',
+            },
+          ]),
+        }),
+      },
+    }),
+  });
+  const hallucinatedRes = createMockRes();
+  await hallucinatedHandler(
+    { body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' },
+    hallucinatedRes
+  );
+  assert.equal(hallucinatedRes.statusCode, 200);
+  assert.deepEqual(hallucinatedRes.body, { signals: [] });
+  assert.equal(hallucinatedRes.headers.get('x-demand-radar-cache'), 'bypass');
+  assert.equal(redis.calls.set.length, 0);
+
+  // 7. Missing / placeholder Gemini API key marks bypass
+  for (const apiKey of ['', 'PLACEHOLDER_API_KEY']) {
+    const noKeyHandler = createGeminiDemandRadarHandler({
+      geminiApiKey: apiKey,
+      geminiModelConfig: DEFAULT_MODEL_CONFIG,
+      redis,
+    });
+    const noKeyRes = createMockRes();
+    await noKeyHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, noKeyRes);
+    assert.equal(noKeyRes.statusCode, 200);
+    assert.deepEqual(noKeyRes.body, { signals: [] });
+    assert.equal(noKeyRes.headers.get('x-demand-radar-cache'), 'bypass');
+  }
+
+  // 8. Rate-limited (429) must run before Redis get/set and Gemini
+  const redisGetsBeforeRateLimit = redis.calls.get.length;
+  let rateLimitedGeminiCalls = 0;
+  const rateLimitedHandler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    checkRateLimitFn: () => ({ limited: true, wait: 30 }),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          rateLimitedGeminiCalls += 1;
+          return { text: '[]' };
+        },
+      },
+    }),
+  });
+  const rateLimitedRes = createMockRes();
+  await rateLimitedHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, rateLimitedRes);
+  assert.equal(rateLimitedRes.statusCode, 429);
+  assert.deepEqual(rateLimitedRes.body, { signals: [] });
+  assert.equal(redis.calls.get.length, redisGetsBeforeRateLimit, 'Rate limit must run before Redis get');
+  assert.equal(redis.calls.set.length, 0, 'Rate limit must not write to Redis');
+  assert.equal(rateLimitedGeminiCalls, 0, 'Rate limit must run before Gemini');
+});
+
+test('Demand Radar handler - Bounded in-memory fallback supports true LRU eviction and TTL expiration', async () => {
+  let geminiCalls = 0;
+  let currentTime = 1_000_000;
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis: null,
+    cacheTtlSeconds: 60,
+    maxMemoryCacheEntries: 2,
+    now: () => currentTime,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCalls += 1;
+          return { text: '[]' };
+        },
+      },
+    }),
+  });
+
+  // Insert A, read A (normalized), insert B
+  await handler({ body: { text: 'First indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  await handler({ body: { text: '  FIRST INDIRECT PHRASE ' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 1, 'Expected in-memory cache hit for normalized duplicate');
+
+  await handler({ body: { text: 'Second indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 2);
+
+  // Access A again to refresh A's LRU recency so B becomes least recently used
+  await handler({ body: { text: 'First indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 2, 'Expected A to still be cached');
+
+  // Inserting C evicts B (least recently used), keeping A warm
+  await handler({ body: { text: 'Third indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 3);
+
+  await handler({ body: { text: 'First indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 3, 'Expected A to remain cached after LRU refresh');
+
+  await handler({ body: { text: 'Second indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 4, 'Expected evicted LRU entry B to call Gemini again');
+
+  // Verify TTL expiration: still cached at t + 59s, expired at t + 60s
+  currentTime += 59_000;
+  await handler({ body: { text: 'Second indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 4, 'Expected entry to remain valid before TTL');
+
+  currentTime += 1_000;
+  await handler({ body: { text: 'Second indirect phrase' }, ip: '127.0.0.1' }, createMockRes());
+  assert.equal(geminiCalls, 5, 'Expected expired entry to re-invoke Gemini');
+});
+
+// --- Client-side Session Cache & In-Flight Deduplication Tests ---
+
+async function loadUseDemandRadarModule() {
+  const vite = await createServer({
+    root: ROOT_DIR,
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+    appType: 'custom',
+  });
+
+  try {
+    return await vite.ssrLoadModule('/hooks/useDemandRadar.ts');
+  } finally {
+    await vite.close();
+  }
+}
+
+test('useDemandRadar session analyzer - Caches signals, deduplicates, isolates interleaved loading, caps cache, and guards prototypes', async () => {
+  const { createDemandRadarSessionAnalyzer, mergeWithAiSignals } = await loadUseDemandRadarModule();
+
+  // Verify test phrases pass the deterministic syntactic engine with 0 flags
+  const indirectPhrase = 'It would be nice if the dishes were done before dinner';
+  const cleanPhrase = 'The hallway feels pretty quiet this evening';
+  const retryPhrase = 'Socks by the front door before school';
+  const secondPhrase = 'Backpacks belong near the hallway bench';
+  for (const phrase of [indirectPhrase, cleanPhrase, retryPhrase, secondPhrase]) {
+    const baseline = scanDemand(phrase);
+    assert.equal(baseline.signals.length, 0, `Expected "${phrase}" to bypass syntactic flags`);
+    assert.equal(baseline.hasPositiveDeclarativeMarkers, false);
+    assert.equal(baseline.isNonEnglish, false);
+  }
+
+  // 1. Session cache hit + concurrent deduplication
+  let fetchCount = 0;
+  let resolveDeferred;
+  const loadingHistory = [];
+  const storedByText = {};
+
+  const analyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      fetchCount += 1;
+      await new Promise((resolve) => {
+        resolveDeferred = resolve;
+      });
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({
+          signals: [
+            {
+              id: 'ai:imperative:the dishes were done:20',
+              start: 20,
+              end: 40,
+              phrase: 'the dishes were done',
+              category: 'imperative',
+              severity: 'mild',
+              note: 'Indirect expectation.',
+            },
+          ],
+        }),
+      };
+    },
+    onResult: (trimmed, signals) => {
+      storedByText[trimmed] = signals;
+    },
+    onLoadingChange: (isLoading) => {
+      loadingHistory.push(isLoading);
+    },
+  });
+
+  // Fire two concurrent submissions for the same trimmed phrase
+  const p1 = analyzer.analyzeSubmittedText(indirectPhrase);
+  const p2 = analyzer.analyzeSubmittedText(`  ${indirectPhrase}  `);
+  assert.equal(fetchCount, 1, 'Expected concurrent duplicate submissions to share one fetch');
+  resolveDeferred();
+  await Promise.all([p1, p2]);
+
+  assert.equal(storedByText[indirectPhrase].length, 1);
+  assert.deepEqual(loadingHistory, [true, false]);
+
+  // Resubmitting after tone/interest/Fewer Words change must hit cache with zero fetches and no loading flash
+  await analyzer.analyzeSubmittedText(indirectPhrase);
+  await analyzer.analyzeSubmittedText(`  ${indirectPhrase}  `);
+  assert.equal(fetchCount, 1, 'Expected session cache hit to send zero additional fetches');
+  assert.deepEqual(loadingHistory, [true, false], 'Expected no loading indicator flash on cache hit');
+
+  // 2. Empty result caching
+  let emptyFetchCount = 0;
+  const emptyStoredByText = {};
+  const emptyAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      emptyFetchCount += 1;
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ signals: [] }),
+      };
+    },
+    onResult: (trimmed, signals) => {
+      emptyStoredByText[trimmed] = signals;
+    },
+  });
+
+  await emptyAnalyzer.analyzeSubmittedText(cleanPhrase);
+  assert.equal(emptyFetchCount, 1);
+  assert.deepEqual(emptyStoredByText[cleanPhrase], []);
+  assert.equal(emptyAnalyzer.sessionCache.has(cleanPhrase), true);
+
+  await emptyAnalyzer.analyzeSubmittedText(cleanPhrase);
+  assert.equal(emptyFetchCount, 1, 'Expected cached empty signals array to prevent repeat fetch');
+
+  // 3. Error, non-OK, and bypass-header responses remain uncached and can retry
+  let retryFetchCount = 0;
+  const retryStoredByText = {};
+  const retryResponses = [
+    async () => ({ ok: false, status: 429, headers: new Headers(), json: async () => ({ signals: [] }) }),
+    async () => {
+      throw new Error('Network error');
+    },
+    async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'x-demand-radar-cache': 'bypass' }),
+      json: async () => ({ signals: [] }),
+    }),
+    async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        signals: [
+          {
+            id: 'ai:urgency:before school:24',
+            start: 24,
+            end: 37,
+            phrase: 'before school',
+            category: 'urgency',
+            severity: 'mild',
+            note: 'Time pressure.',
+          },
+        ],
+      }),
+    }),
+  ];
+
+  const retryAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      const responder = retryResponses[retryFetchCount];
+      retryFetchCount += 1;
+      return responder();
+    },
+    onResult: (trimmed, signals) => {
+      retryStoredByText[trimmed] = signals;
+    },
+  });
+
+  // Attempt 1: 429 -> not cached
+  await retryAnalyzer.analyzeSubmittedText(retryPhrase);
+  assert.equal(retryAnalyzer.sessionCache.has(retryPhrase), false);
+
+  // Attempt 2: thrown error -> not cached
+  await retryAnalyzer.analyzeSubmittedText(retryPhrase);
+  assert.equal(retryAnalyzer.sessionCache.has(retryPhrase), false);
+
+  // Attempt 3: server error fallback (X-Demand-Radar-Cache: bypass) -> not cached
+  await retryAnalyzer.analyzeSubmittedText(retryPhrase);
+  assert.equal(retryAnalyzer.sessionCache.has(retryPhrase), false);
+
+  // Attempt 4: success -> cached
+  await retryAnalyzer.analyzeSubmittedText(retryPhrase);
+  assert.equal(retryFetchCount, 4);
+  assert.equal(retryAnalyzer.sessionCache.has(retryPhrase), true);
+  assert.equal(retryStoredByText[retryPhrase].length, 1);
+
+  // Attempt 5: hits cache
+  await retryAnalyzer.analyzeSubmittedText(retryPhrase);
+  assert.equal(retryFetchCount, 4, 'Expected cached entry after successful retry');
+
+  // 4. Interleaved two-phrase loading via onInFlightChange
+  const resolvers = new Map();
+  let latestInFlight = new Set();
+  const interleavedAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async (_url, init) => {
+      const { text } = JSON.parse(init.body);
+      await new Promise((resolve) => {
+        resolvers.set(text, resolve);
+      });
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ signals: [] }),
+      };
+    },
+    onInFlightChange: (set) => {
+      latestInFlight = set;
+    },
+  });
+
+  // Pre-warm cleanPhrase so it is cached
+  const warmPromise = interleavedAnalyzer.analyzeSubmittedText(cleanPhrase);
+  resolvers.get(cleanPhrase)();
+  await warmPromise;
+  assert.equal(latestInFlight.has(cleanPhrase), false);
+
+  // Start slow Phrase A (indirectPhrase), then submit cached cleanPhrase and fast Phrase B (secondPhrase)
+  const slowA = interleavedAnalyzer.analyzeSubmittedText(indirectPhrase);
+  assert.equal(latestInFlight.has(indirectPhrase), true);
+  assert.equal(latestInFlight.has(cleanPhrase), false);
+
+  await interleavedAnalyzer.analyzeSubmittedText(cleanPhrase);
+  assert.equal(latestInFlight.has(indirectPhrase), true);
+  assert.equal(latestInFlight.has(cleanPhrase), false, 'Cached phrase must not show loading while Phrase A is pending');
+
+  const fastB = interleavedAnalyzer.analyzeSubmittedText(secondPhrase);
+  assert.equal(latestInFlight.has(indirectPhrase), true);
+  assert.equal(latestInFlight.has(secondPhrase), true);
+
+  resolvers.get(secondPhrase)();
+  await fastB;
+  assert.equal(latestInFlight.has(secondPhrase), false, 'Finished Phrase B must stop loading even while Phrase A is still pending');
+  assert.equal(latestInFlight.has(indirectPhrase), true);
+
+  resolvers.get(indirectPhrase)();
+  await slowA;
+  assert.equal(latestInFlight.size, 0);
+
+  // 5. Bounded maxSessionCacheEntries eviction
+  let capFetchCount = 0;
+  const cappedAnalyzer = createDemandRadarSessionAnalyzer({
+    maxSessionCacheEntries: 2,
+    fetchFn: async () => {
+      capFetchCount += 1;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+
+  await cappedAnalyzer.analyzeSubmittedText(indirectPhrase);
+  await cappedAnalyzer.analyzeSubmittedText(cleanPhrase);
+  await cappedAnalyzer.analyzeSubmittedText(secondPhrase);
+  assert.equal(capFetchCount, 3);
+  assert.equal(cappedAnalyzer.sessionCache.size, 2);
+  assert.equal(cappedAnalyzer.sessionCache.has(indirectPhrase), false, 'Oldest session cache entry should be evicted');
+
+  await cappedAnalyzer.analyzeSubmittedText(indirectPhrase);
+  assert.equal(capFetchCount, 4, 'Evicted phrase should fetch again');
+
+  // 6. Prototype-safe mergeWithAiSignals lookup
+  const protoBaseline = scanDemand('constructor');
+  const mergedProto = mergeWithAiSignals(protoBaseline, 'constructor', {}, new Set());
+  assert.equal(mergedProto.signals.length, 0);
+  assert.deepEqual(mergedProto, protoBaseline);
 });
