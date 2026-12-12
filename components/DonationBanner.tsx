@@ -20,14 +20,39 @@ export const DonationBanner: React.FC = () => {
   const [isOneTimeExpanded, setIsOneTimeExpanded] = useState(false);
   const [isMobileExpanded, setIsMobileExpanded] = useState(false);
   const autoHideTimerRef = useRef<number | null>(null);
+  const bannerRef = useRef<HTMLElement | null>(null);
   const hasTrackedViewRef = useRef(false);
 
   useEffect(() => {
-    if (displayState === 'active' && !hasTrackedViewRef.current) {
+    if (displayState !== 'active' || hasTrackedViewRef.current) return;
+
+    const recordBannerView = () => {
+      if (hasTrackedViewRef.current) return;
       hasTrackedViewRef.current = true;
       markShownThisSession();
       trackEvent('donation_banner_viewed');
+    };
+
+    const bannerElement = bannerRef.current;
+    if (!bannerElement) return;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      recordBannerView();
+      return;
     }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+          recordBannerView();
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.5 }
+    );
+
+    observer.observe(bannerElement);
+    return () => observer.disconnect();
   }, [displayState]);
 
   useEffect(() => {
@@ -151,6 +176,7 @@ export const DonationBanner: React.FC = () => {
 
   return (
     <aside
+      ref={bannerRef}
       aria-label="Community support note"
       className="w-full relative rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/95 via-amber-50/75 to-orange-50/50 p-3.5 sm:p-4 md:p-5 shadow-xs animate-fade-in"
     >

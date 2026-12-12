@@ -190,3 +190,50 @@ test('donationBanner: Exposes canonical Stripe support links', () => {
   assert.ok(SUPPORT_LINKS.oneTime.large.startsWith('https://donate.stripe.com/'));
   assert.ok(SUPPORT_LINKS.oneTime.custom.startsWith('https://buy.stripe.com/'));
 });
+
+test('supporterCardStorage & donationBanner: Survives restricted storage getters without throwing', () => {
+  const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const restrictedWindow = {};
+  Object.defineProperty(restrictedWindow, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Storage access denied', 'SecurityError');
+    },
+  });
+  Object.defineProperty(restrictedWindow, 'sessionStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Storage access denied', 'SecurityError');
+    },
+  });
+
+  Object.defineProperty(globalThis, 'window', {
+    value: restrictedWindow,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    assert.equal(shouldShowDonationBanner(), true);
+    assert.equal(isDonationBannerSnoozed(), false);
+    assert.equal(isBannerDismissedThisSession(), false);
+    assert.equal(shouldShowSupporterCard(), false);
+    assert.equal(getSnoozedUntil(), 0);
+    assert.equal(isSupporterCardSnoozed(), false);
+    assert.equal(isShownThisSession(), false);
+    assert.equal(getLifetimeTranslationCount(), 0);
+    assert.equal(getBannerSnoozedUntil(), 0);
+    assert.doesNotThrow(() => markShownThisSession());
+    assert.doesNotThrow(() => dismissDonationBannerForSession());
+    assert.doesNotThrow(() => snoozeDonationBanner());
+    assert.doesNotThrow(() => restoreDonationBannerSession());
+    assert.doesNotThrow(() => snoozeSupporterCard());
+    assert.doesNotThrow(() => incrementLifetimeTranslationCount());
+  } finally {
+    if (originalWindowDescriptor) {
+      Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
+    } else {
+      delete globalThis.window;
+    }
+  }
+});
