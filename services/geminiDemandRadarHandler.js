@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { raceGeminiRequestWithTimeout } from './geminiResponse.js';
+import { verifyChallengeToken } from './challengeVerification.js';
 
 const VALID_CATEGORIES = new Set([
   'imperative',
@@ -38,7 +39,9 @@ export function createGeminiDemandRadarHandler({
   geminiApiKey,
   geminiModelConfig,
   geminiThinkingConfig,
+  redis = null,
   isMockTranslationMode = false,
+  isDevChallengeBypassEnabled = false,
   translateRequestLog = new Map(),
   checkRateLimitFn = null,
   logRateLimitHit = noOpRateLimitLog,
@@ -70,6 +73,15 @@ export function createGeminiDemandRadarHandler({
         });
         return res.status(429).json({ signals: [] });
       }
+    }
+
+    const challengeResult = await verifyChallengeToken({
+      req,
+      redis,
+      isDevChallengeBypassEnabled,
+    });
+    if (!challengeResult.ok) {
+      return res.status(challengeResult.status).json({ error: challengeResult.error });
     }
 
     // Server-side guard: skip AI call for non-English or clearly declarative inputs

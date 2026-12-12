@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import type { DemandRadarResult, DemandSignal } from '../services/demandRadar';
 import { scanDemand, calculateDemandScore, CATEGORY_METADATA } from '../services/demandRadar';
+import { fetchChallengeToken } from '../services/geminiService';
 
 function mergeWithAiSignals(
   baseResult: DemandRadarResult,
@@ -80,9 +81,13 @@ export function useDemandRadar(
 
     setIsLoadingAI(true);
     try {
+      const challengeId = await fetchChallengeToken();
       const response = await fetch('/api/demand-radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Challenge-Id': challengeId || '',
+        },
         body: JSON.stringify({ text: trimmed }),
       });
 

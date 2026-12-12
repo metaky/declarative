@@ -138,7 +138,7 @@ const checkRateLimit = (mode: RequestMode, variationKind?: VariationKind): void 
   }
 };
 
-const fetchChallengeToken = async (signal?: AbortSignal) => {
+export const fetchChallengeToken = async (signal?: AbortSignal) => {
   const response = await fetch('/api/challenge', { signal });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ error: 'Request failed.' }));
