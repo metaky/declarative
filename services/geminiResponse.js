@@ -1,4 +1,5 @@
 const JSON_FENCE_PATTERN = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i;
+export const MAX_EXISTING_TRANSLATIONS = 60;
 const CONTENT_BLOCKING_FINISH_REASONS = new Set([
     'SAFETY',
     'RECITATION',
@@ -127,7 +128,10 @@ export function validateGeminiResponse({
         }
         excluded.add(normalizeForComparison(source));
     } else {
-        for (const item of existingTranslations) {
+        const dedupeHistory = Array.isArray(existingTranslations)
+            ? existingTranslations.slice(-MAX_EXISTING_TRANSLATIONS)
+            : [];
+        for (const item of dedupeHistory) {
             const translation = getTranslationText(item);
             if (translation && translation.trim()) {
                 excluded.add(normalizeForComparison(translation));
@@ -143,6 +147,15 @@ export function validateGeminiResponse({
         }
         excluded.add(key);
         suggestions.push(item);
+    }
+
+    if (mode === 'moreIdeas') {
+        const trimmedSuggestions = suggestions.slice(0, 4);
+        if (trimmedSuggestions.length === 0) {
+            return failure('output_count_failure');
+        }
+        const code = trimmedSuggestions.length < 3 ? 'partial_success' : 'success';
+        return { ok: true, code, suggestions: trimmedSuggestions };
     }
 
     const hasExpectedCount = mode === 'variation'

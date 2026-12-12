@@ -33,6 +33,15 @@ interface VariationPanelState {
   error: string | null;
 }
 
+interface ActiveRunSnapshot {
+  readonly runId: string;
+  readonly imperativeText: string;
+  readonly tone: string;
+  readonly interest?: string;
+  readonly useFewerWords: boolean;
+  readonly demandSignals: readonly string[];
+}
+
 interface CopyButtonProps {
   text: string;
   label?: string;
@@ -285,7 +294,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const [openToneHelp, setOpenToneHelp] = useState<string | null>(null);
   const [supportsHover, setSupportsHover] = useState(false);
   const [isStickySubmitActive, setIsStickySubmitActive] = useState(false);
-  const [currentRunId, setCurrentRunId] = useState<string | null>(null);
+  const [activeRunSnapshot, setActiveRunSnapshot] = useState<ActiveRunSnapshot | null>(null);
+  const currentRunId = activeRunSnapshot?.runId ?? null;
   const [variationCache, setVariationCache] = useState<VariationHistoryMap>({});
   const [variationStates, setVariationStates] = useState<Record<string, VariationPanelState>>({});
   const [submittedRadarText, setSubmittedRadarText] = useState('');
@@ -557,18 +567,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, []);
 
-  const saveRunState = useCallback((runId: string, nextTranslations: Translation[], nextVariationUpdate?: HistoryEntryInput['variationUpdate']) => {
-    const currentInterest = getCurrentInterest();
+  const saveRunState = useCallback((
+    runSnapshot: ActiveRunSnapshot,
+    nextTranslations: Translation[],
+    nextVariationUpdate?: HistoryEntryInput['variationUpdate']
+  ) => {
     onHistorySave({
-      runId,
-      imperativeText: getCurrentRequestText(),
+      runId: runSnapshot.runId,
+      imperativeText: runSnapshot.imperativeText,
       translations: cloneTranslations(nextTranslations),
-      tone,
-      interest: currentInterest,
-      useFewerWords,
+      tone: runSnapshot.tone,
+      interest: runSnapshot.interest,
+      useFewerWords: runSnapshot.useFewerWords,
       variationUpdate: nextVariationUpdate,
     });
-  }, [getCurrentInterest, getCurrentRequestText, onHistorySave, tone, useFewerWords]);
+  }, [onHistorySave]);
 
   const buildBaseTelemetry = useCallback((requestText: string) => {
     const signals = debouncedTextRef.current.trim() === requestText
@@ -603,6 +616,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setLoadingMessage(LOADING_MESSAGES[Math.floor(Math.random() * LOADING_MESSAGES.length)]);
     setIsLoading(true);
     setError(null);
+    setActiveRunSnapshot(null);
     setTranslations([]);
     resetVariationUi(true);
     shouldScrollToResults.current = true;
@@ -637,10 +651,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         use_fewer_words: useFewerWords,
         has_interest: tone === 'Interest Based' && Boolean(currentInterest),
       });
+      const nextSnapshot: ActiveRunSnapshot = Object.freeze({
+        runId: nextRunId,
+        imperativeText: requestText,
+        tone,
+        interest: currentInterest,
+        useFewerWords,
+        demandSignals: Object.freeze([...baseTelemetry.demandSignalCategories]),
+      });
       setTranslations(results);
       incrementLifetimeTranslationCount();
-      setCurrentRunId(nextRunId);
-      saveRunState(nextRunId, results);
+      setActiveRunSnapshot(nextSnapshot);
+      saveRunState(nextSnapshot, results);
       outcome = 'success';
       suggestionCount = results.length;
     } catch (e: unknown) {
@@ -659,33 +681,43 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, [analyzeSubmittedText, buildBaseTelemetry, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, tone, useFewerWords]);
 
-  const handleGenerateMore = useCallback(async () => {
-    if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
+  const isActiveRunInterestMissing = activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim();
+  const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
 
-    const requestText = getCurrentRequestText();
-    const currentInterest = getCurrentInterest();
-    if (tone === 'Interest Based' && currentInterest) {
-      setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
+  const handleGenerateMore = useCallback(async () => {
+    if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isGeneratingMore || isActiveRunInterestMissing) return;
+
+    const runSnapshot = activeRunSnapshot;
+    if (runSnapshot.tone === 'Interest Based' && runSnapshot.interest) {
+      setRecentInterests((previous) => recordRecentInterest(runSnapshot.interest, previous));
     }
     setIsGeneratingMore(true);
     setError(null);
 
     try {
-      const { demandSignalCategories, props: baseProps } = buildBaseTelemetry(requestText);
-      trackEvent('more_ideas_requested', { ...baseProps, existing_count: translations.length });
+      const demandSignalCategories = [...runSnapshot.demandSignals];
+      trackEvent('more_ideas_requested', {
+        tone: runSnapshot.tone,
+        use_fewer_words: runSnapshot.useFewerWords,
+        has_interest: runSnapshot.tone === 'Interest Based' && Boolean(runSnapshot.interest?.trim()),
+        input_word_count_bucket: getWordCountBucket(runSnapshot.imperativeText),
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText),
+        existing_count: translations.length,
+      });
 
       const results = await getDeclarativeTranslations({
-        imperativeText: requestText,
+        imperativeText: runSnapshot.imperativeText,
         mode: 'moreIdeas',
         existingTranslations: translations,
-        tone,
-        interest: currentInterest,
-        useFewerWords,
+        tone: runSnapshot.tone,
+        interest: runSnapshot.interest,
+        useFewerWords: runSnapshot.useFewerWords,
         demandSignals: demandSignalCategories,
       });
       const combinedTranslations = [...translations, ...results];
       setTranslations(combinedTranslations);
-      saveRunState(currentRunId, combinedTranslations);
+      saveRunState(runSnapshot, combinedTranslations);
     } catch (e: unknown) {
       if (e instanceof Error) {
         setError(e.message);
@@ -695,7 +727,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } finally {
       setIsGeneratingMore(false);
     }
-  }, [buildBaseTelemetry, currentRunId, getCurrentInterest, getCurrentRequestText, isGeneratingMore, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords]);
+  }, [activeRunSnapshot, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -723,19 +755,34 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleSelectHistory = (item: HistoryItem) => {
     const resolvedTone = item.tone || TONE_OPTIONS[0].name;
+    const resolvedInterest = resolvedTone === 'Interest Based' ? (item.interest?.trim() || undefined) : undefined;
+    const resolvedUseFewerWords = Boolean(item.useFewerWords);
+    const trimmedText = item.imperativeText.trim();
+    const restoredDemandSignals = Array.from(
+      new Set(scanDemand(trimmedText, ignoredKeysRef.current).signals.map((s) => s.category))
+    );
+    const restoredSnapshot: ActiveRunSnapshot = Object.freeze({
+      runId: item.id,
+      imperativeText: trimmedText,
+      tone: resolvedTone,
+      interest: resolvedInterest,
+      useFewerWords: resolvedUseFewerWords,
+      demandSignals: Object.freeze(restoredDemandSignals),
+    });
+
     setInputValue(item.imperativeText);
     setSubmittedRadarText(item.imperativeText);
     setTranslations(cloneTranslations(item.translations));
     setTone(resolvedTone);
     setInterest(item.interest || '');
-    setUseFewerWords(item.useFewerWords || false);
+    setUseFewerWords(resolvedUseFewerWords);
     setPreviousSubmission(null);
     setActiveRunTelemetry({
       tone: resolvedTone,
-      use_fewer_words: Boolean(item.useFewerWords),
-      has_interest: resolvedTone === 'Interest Based' && Boolean(item.interest?.trim()),
+      use_fewer_words: resolvedUseFewerWords,
+      has_interest: resolvedTone === 'Interest Based' && Boolean(resolvedInterest),
     });
-    setCurrentRunId(item.id);
+    setActiveRunSnapshot(restoredSnapshot);
     setVariationCache(cloneVariationCache(item.variations));
     setVariationStates({});
     setError(null);
@@ -897,11 +944,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         sourceId: null,
         variationKind: null,
       };
-      saveRunState(currentRunId, translations, {
-        sourceTranslationId: item.id,
-        variationKind,
-        translations: results,
-      });
+      if (activeRunSnapshot) {
+        saveRunState(activeRunSnapshot, translations, {
+          sourceTranslationId: item.id,
+          variationKind,
+          translations: results,
+        });
+      }
     } catch (errorValue: unknown) {
       if ((errorValue as { name?: string } | undefined)?.name === 'AbortError') {
         return;
@@ -923,7 +972,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind: null,
       };
     }
-  }, [buildBaseTelemetry, cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
+  }, [activeRunSnapshot, buildBaseTelemetry, cancelActiveVariationRequest, currentRunId, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, saveRunState, tone, translations, useFewerWords, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(useFewerWords);
   const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
@@ -1400,7 +1449,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">
               <button
                 onClick={handleGenerateMore}
-                disabled={isGeneratingMore || !currentRunId || isInterestBasedMissingInterest}
+                disabled={!canGenerateMore}
                 className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
               >
                 {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
