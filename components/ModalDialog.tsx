@@ -33,16 +33,29 @@ let openModalCount = 0;
 let previousBodyOverflow: string | null = null;
 let previousHtmlOverflow: string | null = null;
 
-function lockBackgroundScroll(): () => void {
-  if (typeof document === 'undefined') {
+type ScrollLockDocument = {
+  body: { style: { overflow: string } };
+  documentElement: { style: { overflow: string } };
+};
+
+export function __resetScrollLockForTests(): void {
+  openModalCount = 0;
+  previousBodyOverflow = null;
+  previousHtmlOverflow = null;
+}
+
+export function lockBackgroundScroll(
+  doc: ScrollLockDocument | undefined = typeof document === 'undefined' ? undefined : document
+): () => void {
+  if (!doc) {
     return () => {};
   }
 
   if (openModalCount === 0) {
-    previousBodyOverflow = document.body.style.overflow;
-    previousHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
+    previousBodyOverflow = doc.body.style.overflow;
+    previousHtmlOverflow = doc.documentElement.style.overflow;
+    doc.body.style.overflow = 'hidden';
+    doc.documentElement.style.overflow = 'hidden';
   }
   openModalCount += 1;
 
@@ -52,12 +65,53 @@ function lockBackgroundScroll(): () => void {
     released = true;
     openModalCount = Math.max(0, openModalCount - 1);
     if (openModalCount === 0) {
-      document.body.style.overflow = previousBodyOverflow ?? '';
-      document.documentElement.style.overflow = previousHtmlOverflow ?? '';
+      doc.body.style.overflow = previousBodyOverflow ?? '';
+      doc.documentElement.style.overflow = previousHtmlOverflow ?? '';
       previousBodyOverflow = null;
       previousHtmlOverflow = null;
     }
   };
+}
+
+export interface DialogRectLike {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function isPointOutsideRect(clientX: number, clientY: number, rect: DialogRectLike): boolean {
+  return (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom
+  );
+}
+
+export interface BackdropDismissCheck {
+  closeOnBackdropClick: boolean;
+  startedOnBackdrop: boolean;
+  isTargetDialog: boolean;
+  detail: number;
+  clientX: number;
+  clientY: number;
+  rect: DialogRectLike;
+}
+
+export function shouldDismissOnBackdropClick({
+  closeOnBackdropClick,
+  startedOnBackdrop,
+  isTargetDialog,
+  detail,
+  clientX,
+  clientY,
+  rect,
+}: BackdropDismissCheck): boolean {
+  if (!closeOnBackdropClick || !startedOnBackdrop || !isTargetDialog || detail === 0) {
+    return false;
+  }
+  return isPointOutsideRect(clientX, clientY, rect);
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -73,7 +127,7 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   });
 }
 
-function canReceiveFocus(element: HTMLElement | null | undefined): element is HTMLElement {
+export function canReceiveFocus(element: HTMLElement | null | undefined): element is HTMLElement {
   if (!element || !element.isConnected) return false;
   if (element.closest('dialog:not([open])')) return false;
   if (element.hasAttribute('disabled')) return false;
@@ -85,8 +139,8 @@ function canReceiveFocus(element: HTMLElement | null | undefined): element is HT
  *
  * Uses `HTMLDialogElement.prototype.showModal()` for browser Top Layer placement,
  * native backdrop rendering, background inertness, and stacked `Escape` handling.
- * Safely falls back to the `open` attribute without throwing on legacy browsers
- * that do not implement `showModal()`.
+ * Safely falls back to the `open` attribute with fixed overlay positioning without
+ * throwing on legacy browsers that do not implement `showModal()`.
  */
 export const ModalDialog: React.FC<ModalDialogProps> = ({
   isOpen,
@@ -104,32 +158,54 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const initialFocusRefHolder = useRef(initialFocusRef);
+  const returnFocusRefHolder = useRef(returnFocusRef);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const pointerDownOnBackdropRef = useRef(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    initialFocusRefHolder.current = initialFocusRef;
+    returnFocusRefHolder.current = returnFocusRef;
+  }, [onClose, initialFocusRef, returnFocusRef]);
 
   useEffect(() => {
     if (!isOpen) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    pointerDownOnBackdropRef.current = false;
     previouslyFocusedRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const releaseScrollLock = lockBackgroundScroll();
     const supportsShowModal = typeof dialog.showModal === 'function';
+    let isUsingFallback = false;
+    let isCleaningUp = false;
 
-    if (supportsShowModal) {
+    if (supportsShowModal && dialog.isConnected) {
       if (!dialog.open) {
-        dialog.showModal();
+        try {
+          dialog.showModal();
+        } catch {
+          isUsingFallback = true;
+          dialog.setAttribute('open', '');
+        }
       }
-    } else if (!dialog.hasAttribute('open')) {
-      dialog.setAttribute('open', '');
+    } else {
+      isUsingFallback = true;
+      if (!dialog.hasAttribute('open')) {
+        dialog.setAttribute('open', '');
+      }
     }
 
-    const focusTarget = initialFocusRef?.current ?? dialog;
+    if (isUsingFallback) {
+      dialog.setAttribute('aria-modal', 'true');
+    } else {
+      dialog.removeAttribute('aria-modal');
+    }
+
+    const focusTarget = initialFocusRefHolder.current?.current ?? dialog;
     if (focusTarget && typeof focusTarget.focus === 'function') {
       focusTarget.focus();
     }
@@ -139,8 +215,14 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
       onCloseRef.current();
     };
 
+    const handleClose = () => {
+      if (!isCleaningUp) {
+        onCloseRef.current();
+      }
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !supportsShowModal) {
+      if (event.key === 'Escape' && isUsingFallback) {
         event.preventDefault();
         event.stopPropagation();
         onCloseRef.current();
@@ -172,10 +254,14 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     };
 
     dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
     dialog.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      isCleaningUp = true;
+      pointerDownOnBackdropRef.current = false;
       dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
       dialog.removeEventListener('keydown', handleKeyDown);
 
       if (typeof dialog.close === 'function' && dialog.open) {
@@ -183,10 +269,11 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
       } else {
         dialog.removeAttribute('open');
       }
+      dialog.removeAttribute('aria-modal');
 
       releaseScrollLock();
 
-      const explicitReturnTarget = returnFocusRef?.current;
+      const explicitReturnTarget = returnFocusRefHolder.current?.current;
       const fallbackReturnTarget = previouslyFocusedRef.current;
 
       if (canReceiveFocus(explicitReturnTarget)) {
@@ -195,25 +282,44 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         fallbackReturnTarget.focus();
       }
     };
-  }, [isOpen, initialFocusRef, returnFocusRef]);
+  }, [isOpen]);
 
   if (!isOpen) {
     return null;
   }
 
-  const handleBackdropClick = (event: React.MouseEvent<HTMLDialogElement>) => {
-    if (!closeOnBackdropClick) return;
+  const handlePointerDown = (event: React.PointerEvent<HTMLDialogElement>) => {
     const dialog = dialogRef.current;
-    if (!dialog || event.target !== dialog) return;
+    if (!closeOnBackdropClick || !dialog || event.target !== dialog) {
+      pointerDownOnBackdropRef.current = false;
+      return;
+    }
 
-    const rect = dialog.getBoundingClientRect();
-    const isClickInsideDialog =
-      event.clientX >= rect.left &&
-      event.clientX <= rect.right &&
-      event.clientY >= rect.top &&
-      event.clientY <= rect.bottom;
+    pointerDownOnBackdropRef.current = isPointOutsideRect(
+      event.clientX,
+      event.clientY,
+      dialog.getBoundingClientRect()
+    );
+  };
 
-    if (!isClickInsideDialog) {
+  const handleBackdropClick = (event: React.MouseEvent<HTMLDialogElement>) => {
+    const startedOnBackdrop = pointerDownOnBackdropRef.current;
+    pointerDownOnBackdropRef.current = false;
+
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (
+      shouldDismissOnBackdropClick({
+        closeOnBackdropClick,
+        startedOnBackdrop,
+        isTargetDialog: event.target === dialog,
+        detail: event.detail,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        rect: dialog.getBoundingClientRect(),
+      })
+    ) {
       onClose();
     }
   };
@@ -225,8 +331,9 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       tabIndex={-1}
+      onPointerDown={handlePointerDown}
       onClick={handleBackdropClick}
-      className={`m-auto p-0 bg-transparent border-0 overflow-visible outline-none animate-fade-in ${dialogClassName} ${backdropClassName}`}
+      className={`fixed inset-0 z-50 m-auto max-h-none p-0 bg-transparent border-0 overflow-visible rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 animate-fade-in ${dialogClassName} ${backdropClassName}`}
     >
       <div className={panelClassName}>{children}</div>
     </dialog>

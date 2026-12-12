@@ -302,6 +302,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const resultsRef = useRef<HTMLDivElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const recentButtonRef = useRef<HTMLButtonElement>(null);
+  const historyCloseButtonRef = useRef<HTMLButtonElement>(null);
   const clearHistoryButtonRef = useRef<HTMLButtonElement>(null);
   const clearConfirmCancelRef = useRef<HTMLButtonElement>(null);
   const interestInputRef = useRef<HTMLInputElement>(null);
@@ -1127,10 +1128,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         onClose={() => setIsHistoryModalOpen(false)}
         labelledBy={historyTitleId}
         describedBy={historyDescriptionId}
+        initialFocusRef={historyCloseButtonRef}
         returnFocusRef={recentButtonRef}
         backdropClassName="backdrop:bg-gray-900/60 backdrop:backdrop-blur-sm"
         dialogClassName="w-[calc(100%-2rem)] max-w-lg"
-        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh]"
+        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh] supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]"
       >
         <div className="p-6 border-b border-gray-200 flex justify-between items-center gap-4">
           <div>
@@ -1138,6 +1140,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <p id={historyDescriptionId} className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
           </div>
           <button
+            ref={historyCloseButtonRef}
             type="button"
             onClick={() => setIsHistoryModalOpen(false)}
             aria-label="Close Recent Translations"
