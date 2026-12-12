@@ -14,18 +14,21 @@ import {
 type BannerDisplayState = 'hidden' | 'active' | 'dismissed-notice';
 
 export const DonationBanner: React.FC = () => {
-  const [displayState, setDisplayState] = useState<BannerDisplayState>('hidden');
+  const [displayState, setDisplayState] = useState<BannerDisplayState>(() =>
+    shouldShowDonationBanner() ? 'active' : 'hidden'
+  );
   const [isOneTimeExpanded, setIsOneTimeExpanded] = useState(false);
   const [isMobileExpanded, setIsMobileExpanded] = useState(false);
   const autoHideTimerRef = useRef<number | null>(null);
+  const hasTrackedViewRef = useRef(false);
 
   useEffect(() => {
-    if (shouldShowDonationBanner()) {
+    if (displayState === 'active' && !hasTrackedViewRef.current) {
+      hasTrackedViewRef.current = true;
       markShownThisSession();
-      setDisplayState('active');
       trackEvent('donation_banner_viewed');
     }
-  }, []);
+  }, [displayState]);
 
   useEffect(() => {
     return () => {
