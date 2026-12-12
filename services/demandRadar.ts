@@ -10,6 +10,9 @@
  * - Ultimatums & first/then contingencies ("If you don't...", "First..., then...")
  */
 
+import { isNonEnglishText, normalizeQuotesKeepLength } from './languageGuard.js';
+export { isNonEnglishText };
+
 export type DemandCategory =
   | 'imperative'
   | 'urgency'
@@ -123,14 +126,6 @@ export const CATEGORY_METADATA: Record<
   },
 };
 
-/**
- * Normalize curly quotes/apostrophes (from iOS/macOS keyboards) to straight ASCII apostrophes
- * while preserving exact string length so character offsets remain 1:1 with the input text.
- */
-function normalizeQuotesKeepLength(text: string): string {
-  return text.replace(/[\u2018\u2019\u02BC`]/g, "'");
-}
-
 // 1. Rhetorical shaming / pressure questions
 const RHETORICAL_PATTERNS: Array<{ regex: RegExp; severity: DemandSeverity; note?: string }> = [
   {
@@ -200,17 +195,6 @@ const VERB_PHRASE_BOUNDARY_REGEX =
 // Positive declarative / autonomy markers
 const POSITIVE_DECLARATIVE_REGEX =
   /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
-
-export function isNonEnglishText(text: string): boolean {
-  if (!text.trim()) return false;
-  const nonLatinRegex =
-    /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F]/;
-  if (nonLatinRegex.test(text)) return true;
-
-  const nonEnglishWords =
-    /\b(por favor|s'il vous plaît|s'il vous plait|bitte|bonjour|hola|danke|merci|buenos días|buenas tardes)\b/i;
-  return nonEnglishWords.test(normalizeQuotesKeepLength(text));
-}
 
 interface SentenceSpan {
   text: string;
