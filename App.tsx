@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
 import { Header } from './components/Header';
+import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
 import { Translator } from './components/Translator';
 import { LearningHub } from './components/LearningHub';
@@ -26,7 +27,8 @@ export interface AppProps {
 
 const App: React.FC<AppProps> = ({ initialPath }) => {
   const router = useRouter({ initialPath });
-  const { currentRoute } = router;
+  const { currentRoute, hash, navigationCount } = router;
+  const mainRef = useRef<HTMLElement>(null);
 
   // Deterministic SSR defaults; load browser-only state after mount to prevent hydration mismatches.
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -48,6 +50,38 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
 
   // Sync document head metadata and subsequent SPA pageviews
   useSEO({ currentRoute });
+
+  // Coordinate keyboard focus and hash-anchor scrolling on route and hash transitions
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (hash && !hash.startsWith('#/')) {
+      const targetId = hash.slice(1);
+      const hashTarget = targetId ? document.getElementById(targetId) : null;
+      if (hashTarget) {
+        const frameId = window.requestAnimationFrame(() => {
+          hashTarget.scrollIntoView?.({
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+            block: 'start',
+          });
+          hashTarget.focus({ preventScroll: true });
+
+          if (navigationCount > 0 && document.activeElement !== hashTarget) {
+            mainRef.current?.focus({ preventScroll: true });
+          }
+        });
+        return () => window.cancelAnimationFrame(frameId);
+      }
+    }
+
+    if (navigationCount > 0) {
+      mainRef.current?.focus({ preventScroll: true });
+    }
+  }, [currentRoute, hash, navigationCount]);
 
   useEffect(() => {
     setHistory(loadHistoryEntries());
@@ -138,8 +172,14 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
   return (
     <RouterContext.Provider value={router}>
       <div className="min-h-screen bg-transparent font-sans text-gray-800 flex flex-col relative">
+        <RouteAnnouncer currentRoute={currentRoute} navigationCount={navigationCount} />
         <Header />
-        <main className="flex-grow container mx-auto p-4 md:p-8 lg:p-10 w-full max-w-4xl">
+        <main
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          className="flex-grow container mx-auto p-4 md:p-8 lg:p-10 w-full max-w-4xl focus:outline-none"
+        >
           {currentRoute === 'translator' && (
             <div className="space-y-5 md:space-y-7">
               {hasCheckedOnboarding && showOnboarding && (
