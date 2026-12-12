@@ -295,6 +295,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     debouncedText,
     ignoredKeys,
     ignoreSignal,
+    clearIgnored,
     analyzeSubmittedText,
     isLoadingAI: isRadarLoadingAI,
   } = useDemandRadar(inputValue, submittedRadarText, 300);
@@ -570,10 +571,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     });
   }, [getCurrentInterest, getCurrentRequestText, onHistorySave, tone, useFewerWords]);
 
-  const buildBaseTelemetry = useCallback((requestText: string) => {
-    const signals = debouncedTextRef.current.trim() === requestText
+  const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
+    const signals = !resetIgnoredForPrompt && debouncedTextRef.current.trim() === requestText
       ? radarSignalsRef.current
-      : scanDemand(requestText, ignoredKeysRef.current).signals;
+      : scanDemand(requestText, resetIgnoredForPrompt ? new Set() : ignoredKeysRef.current).signals;
     const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
     return {
       demandSignalCategories,
@@ -592,6 +593,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
+    const isPromptChange = requestText !== submittedRadarText.trim();
+    if (isPromptChange) {
+      clearIgnored();
+      ignoredKeysRef.current = new Set();
+    }
     const startedAt = Date.now();
     const currentInterest = getCurrentInterest();
     if (tone === 'Interest Based' && currentInterest) {
@@ -609,7 +615,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
-    const baseTelemetry = buildBaseTelemetry(requestText);
+    const baseTelemetry = buildBaseTelemetry(requestText, isPromptChange);
     const baseProps = baseTelemetry.props;
     const currentSubmission: PreviousSubmission = {
       text: requestText,
@@ -657,7 +663,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       });
       setIsLoading(false);
     }
-  }, [analyzeSubmittedText, buildBaseTelemetry, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, tone, useFewerWords]);
+  }, [analyzeSubmittedText, buildBaseTelemetry, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
 
   const handleGenerateMore = useCallback(async () => {
     if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
@@ -723,6 +729,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleSelectHistory = (item: HistoryItem) => {
     const resolvedTone = item.tone || TONE_OPTIONS[0].name;
+    clearIgnored();
+    ignoredKeysRef.current = new Set();
     setInputValue(item.imperativeText);
     setSubmittedRadarText(item.imperativeText);
     setTranslations(cloneTranslations(item.translations));
@@ -982,7 +990,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             {examplePrompts.map((prompt) => (
               <button
                 key={prompt.label}
-                onClick={() => setInputValue(prompt.inputText)}
+                onClick={() => {
+                  clearIgnored();
+                  ignoredKeysRef.current = new Set();
+                  setInputValue(prompt.inputText);
+                }}
                 disabled={isLoading}
                 className="px-3 py-1 text-xs md:text-sm bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >

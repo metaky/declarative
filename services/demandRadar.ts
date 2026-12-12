@@ -199,7 +199,19 @@ const VERB_PHRASE_BOUNDARY_REGEX =
 
 // Positive declarative / autonomy markers
 const POSITIVE_DECLARATIVE_REGEX =
-  /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
+  /\b(?:is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|can wait|is open|are on the|is on the)\b|\bif you want(?=\s*(?:[.!?,;]|$))/i;
+
+export function hasAllPositiveDeclarativeClauses(text: string): boolean {
+  const normalized = normalizeQuotesKeepLength(text).trim();
+  if (!normalized) return false;
+
+  const clauses = splitIntoSentenceSpans(normalized)
+    .flatMap((span) => span.text.split(/[,;]+/))
+    .map((clause) => clause.trim())
+    .filter((clause) => /[a-z0-9]/i.test(clause));
+
+  return clauses.length > 0 && clauses.every((clause) => POSITIVE_DECLARATIVE_REGEX.test(clause));
+}
 
 export function isNonEnglishText(text: string): boolean {
   if (!text.trim()) return false;
@@ -308,7 +320,7 @@ function scanSentence(
   };
 
   const hasAutonomyClause =
-    /\b(when you're ready|when you are ready|if you'd like|if you want|whenever you're ready)\b/i.test(
+    /\b(?:when you're ready|when you are ready|if you'd like|whenever you're ready)\b|\bif you want(?=\s*(?:[.!?,;]|$))/i.test(
       sentenceText
     );
   const isDeclarativeWonderOrNotice =
@@ -329,7 +341,7 @@ function scanSentence(
   }
 
   // 2. Disguised question-demands ("Can you be quiet?", "Are you ready to turn off the TV?", "Will you...")
-  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal && !hasAutonomyClause && /\?\s*$/.test(trimmed)) {
+  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal && /\?\s*$/.test(trimmed)) {
     const disguisedQRegex =
       /^(can you|will you|won't you|could you|would you|are you going to|are you ready to|did you|have you)\s+(?:please\s+|just\s+)?([a-z]+.*)$/i;
     const qMatch = disguisedQRegex.exec(trimmed);
@@ -443,7 +455,7 @@ function scanSentence(
   }
 
   // 8. Imperatives (Sentence-initial AND mid-sentence after conjunctions/commas)
-  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal && !hasAutonomyClause) {
+  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal) {
     const clauseStartsRegex = /(?:^|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|so)\s+))(?:please\s+|just\s+|first\s+)?([a-z]+)\b/gi;
     let clauseMatch: RegExpExecArray | null;
 
@@ -476,7 +488,7 @@ function scanSentence(
   }
 
   // 9. Short / Clipped Telegraphic Parent Commands (1-3 words with no subject/verb, e.g. "Shoes on", "Pajamas on", "In the car", "Inside voice", "Hands washed")
-  if (signals.length === 0 && !hasAutonomyClause && !isPoliteConditionalModal) {
+  if (signals.length === 0 && !isPoliteConditionalModal) {
     const wordCount = trimmed.split(/\s+/).length;
     if (wordCount <= 4) {
       const clippedCommandRegex =
@@ -607,7 +619,8 @@ export function scanDemand(
   allSignals.sort((a, b) => a.start - b.start || b.end - a.end);
 
   const { score, label, tier } = calculateDemandScore(allSignals);
-  const hasPositiveDeclarativeMarkers = POSITIVE_DECLARATIVE_REGEX.test(normalizeQuotesKeepLength(trimmed));
+  const hasPositiveDeclarativeMarkers =
+    allSignals.length === 0 && hasAllPositiveDeclarativeClauses(trimmed);
 
   return {
     signals: allSignals,

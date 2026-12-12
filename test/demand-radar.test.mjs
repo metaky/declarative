@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
-import { scanDemand, isNonEnglishText } from '../services/demandRadar.ts';
+import {
+  scanDemand,
+  isNonEnglishText,
+  hasAllPositiveDeclarativeClauses,
+} from '../services/demandRadar.ts';
+import { createGeminiDemandRadarHandler } from '../services/geminiDemandRadarHandler.js';
 
 test('Demand Radar - Test Case 1: "Put your shoes on now"', () => {
   const input = 'Put your shoes on now';
@@ -193,4 +200,203 @@ test('Demand Radar - Non-English input detection', () => {
   const result = scanDemand(spanishInput);
   assert.equal(result.isNonEnglish, true);
   assert.equal(result.signals.length, 0);
+});
+
+test('Demand Radar - Conditional commands with "if you want" or "when you\'re ready" are flagged', () => {
+  const conditionalCommands = [
+    'Put your shoes on if you want to go to the park.',
+    'Put your shoes on if you want.',
+    "Put your shoes on when you're ready.",
+    'Brush your teeth if you want to hear a story.',
+  ];
+
+  for (const statement of conditionalCommands) {
+    const result = scanDemand(statement);
+    const imperative = result.signals.find((s) => s.category === 'imperative');
+    assert.ok(imperative, `Expected imperative flag for "${statement}"`);
+    assert.ok(result.score >= 50, `Expected score >= 50 for "${statement}", got ${result.score}`);
+    assert.equal(
+      result.hasPositiveDeclarativeMarkers,
+      false,
+      `Expected hasPositiveDeclarativeMarkers=false when signals exist for "${statement}"`
+    );
+  }
+});
+
+test('Demand Radar - Disguised questions with conditional tails are flagged while polite modals with standalone autonomy stay gentle', () => {
+  const disguisedQuestions = [
+    "Can you put your shoes on when you're ready?",
+    'Are you ready to turn off the TV if you want?',
+    'Could you please put your shoes on if you want to go to the park?',
+    'Would you brush your teeth if you want dessert?',
+  ];
+
+  for (const statement of disguisedQuestions) {
+    const result = scanDemand(statement);
+    const rhetorical = result.signals.find((s) => s.category === 'rhetorical');
+    assert.ok(rhetorical, `Expected disguised question flag for "${statement}"`);
+    assert.ok(result.score >= 30, `Expected score >= 30 for "${statement}", got ${result.score}`);
+    assert.equal(result.hasPositiveDeclarativeMarkers, false);
+  }
+
+  const politeAutonomyControls = [
+    "Could you please put your shoes on when you're ready?",
+    'Could you please put your shoes on if you want?',
+    "Would you like to grab your coat if you'd like?",
+  ];
+
+  for (const statement of politeAutonomyControls) {
+    const result = scanDemand(statement);
+    assert.equal(result.signals.length, 0, `Expected 0 signals for polite modal "${statement}"`);
+    assert.equal(result.score, 0);
+    assert.equal(result.hasPositiveDeclarativeMarkers, true);
+  }
+});
+
+test('Demand Radar - Mixed declarative-plus-subtle statements do not set hasPositiveDeclarativeMarkers', () => {
+  const mixedStatements = [
+    'Dinner is ready. Your plate is getting cold.',
+    'Dinner is ready, your plate is getting cold.',
+    'Toothbrushes are waiting on the sink; bedtime is in two minutes.',
+    'If you want to go to the park, we might miss the bus.',
+  ];
+
+  for (const statement of mixedStatements) {
+    assert.equal(
+      hasAllPositiveDeclarativeClauses(statement),
+      false,
+      `Expected hasAllPositiveDeclarativeClauses=false for "${statement}"`
+    );
+    const result = scanDemand(statement);
+    assert.equal(
+      result.hasPositiveDeclarativeMarkers,
+      false,
+      `Expected hasPositiveDeclarativeMarkers=false for mixed statement "${statement}"`
+    );
+  }
+
+  const allDeclarativeMultiClause = [
+    "Toothbrushes are waiting on the sink. Dinner's ready.",
+    "Dinner's ready, and toothbrushes are waiting on the sink.",
+    'The blue cup is on the counter if you want.',
+  ];
+
+  for (const statement of allDeclarativeMultiClause) {
+    assert.equal(
+      hasAllPositiveDeclarativeClauses(statement),
+      true,
+      `Expected hasAllPositiveDeclarativeClauses=true for "${statement}"`
+    );
+    const result = scanDemand(statement);
+    assert.equal(result.signals.length, 0);
+    assert.equal(result.hasPositiveDeclarativeMarkers, true);
+  }
+});
+
+test('Demand Radar - /api/demand-radar handler gates POSITIVE_DECLARATIVE_REGEX per clause', async () => {
+  let geminiCallCount = 0;
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-api-key',
+    geminiModelConfig: { model: 'gemini-test' },
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCallCount += 1;
+          return {
+            text: JSON.stringify([
+              {
+                phrase: 'Your plate is getting cold',
+                category: 'urgency',
+                severity: 'mild',
+                note: 'Implies time pressure to come eat right away.',
+              },
+            ]),
+          };
+        },
+      },
+    }),
+  });
+
+  const runRequest = async (text) => {
+    let statusCode = 200;
+    let payload = null;
+    const req = { body: { text }, ip: '127.0.0.1' };
+    const res = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json(body) {
+        payload = body;
+        return this;
+      },
+    };
+    await handler(req, res);
+    return { statusCode, payload };
+  };
+
+  // Pure single-clause declarative short-circuits without calling Gemini
+  const gentleRes = await runRequest('Toothbrushes are waiting on the sink.');
+  assert.equal(gentleRes.statusCode, 200);
+  assert.deepEqual(gentleRes.payload, { signals: [] });
+  assert.equal(geminiCallCount, 0);
+
+  // Polite modal with standalone "if you want?" short-circuits without calling Gemini
+  const politeRes = await runRequest('Could you please put your shoes on if you want?');
+  assert.equal(politeRes.statusCode, 200);
+  assert.deepEqual(politeRes.payload, { signals: [] });
+  assert.equal(geminiCallCount, 0);
+
+  // Mixed declarative + subtle statement invokes Gemini
+  const mixedSentenceRes = await runRequest('Dinner is ready. Your plate is getting cold.');
+  assert.equal(mixedSentenceRes.statusCode, 200);
+  assert.equal(geminiCallCount, 1);
+  assert.equal(mixedSentenceRes.payload.signals.length, 1);
+  assert.equal(mixedSentenceRes.payload.signals[0].phrase, 'Your plate is getting cold');
+
+  // Comma-separated mixed statement invokes Gemini
+  const mixedCommaRes = await runRequest('Dinner is ready, your plate is getting cold.');
+  assert.equal(mixedCommaRes.statusCode, 200);
+  assert.equal(geminiCallCount, 2);
+
+  // Non-standalone "if you want to ..." invokes Gemini
+  const conditionalRes = await runRequest('If you want to go to the park, your plate is getting cold.');
+  assert.equal(conditionalRes.statusCode, 200);
+  assert.equal(geminiCallCount, 3);
+});
+
+test('Demand Radar - Translator resets ignored flags on prompt changes and DemandRadarPanel reflects per-statement scope', async () => {
+  const translatorSource = await fs.readFile(
+    path.resolve(process.cwd(), 'components/Translator.tsx'),
+    'utf8'
+  );
+  const panelSource = await fs.readFile(
+    path.resolve(process.cwd(), 'components/DemandRadarPanel.tsx'),
+    'utf8'
+  );
+
+  // Translator destructures clearIgnored from useDemandRadar
+  assert.match(translatorSource, /clearIgnored,\s*\n\s*analyzeSubmittedText,/);
+
+  // handleTranslate only clears ignored flags when requestText differs from submittedRadarText
+  assert.match(
+    translatorSource,
+    /const isPromptChange = requestText !== submittedRadarText\.trim\(\);\s*if \(isPromptChange\) \{\s*clearIgnored\(\);/
+  );
+
+  // handleSelectHistory clears ignored flags
+  assert.match(
+    translatorSource,
+    /const handleSelectHistory = \(item: HistoryItem\) => \{[\s\S]*?clearIgnored\(\);/
+  );
+
+  // Selecting an example prompt clears ignored flags
+  assert.match(
+    translatorSource,
+    /examplePrompts\.map\(\(prompt\) => \([\s\S]*?onClick=\{\(\) => \{\s*clearIgnored\(\);/
+  );
+
+  // DemandRadarPanel ignore button label reflects per-statement scope
+  assert.match(panelSource, /aria-label="Ignore this flag for this statement"/);
+  assert.doesNotMatch(panelSource, /aria-label="Ignore this flag for this session"/);
 });

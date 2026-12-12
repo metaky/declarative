@@ -12,7 +12,20 @@ const VALID_CATEGORIES = new Set([
 
 const MAX_DEMAND_RADAR_OUTPUT_TOKENS = 800;
 const POSITIVE_DECLARATIVE_REGEX =
-  /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
+  /\b(?:is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|can wait|is open|are on the|is on the)\b|\bif you want(?=\s*(?:[.!?,;]|$))/i;
+
+function hasAllPositiveDeclarativeClauses(text) {
+  const normalized = text.replace(/[\u2018\u2019\u02BC`]/g, "'").trim();
+  if (!normalized) return false;
+
+  const sentenceMatches = normalized.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) || [];
+  const clauses = sentenceMatches
+    .flatMap((sentence) => sentence.split(/[,;]+/))
+    .map((clause) => clause.trim())
+    .filter((clause) => /[a-z0-9]/i.test(clause));
+
+  return clauses.length > 0 && clauses.every((clause) => POSITIVE_DECLARATIVE_REGEX.test(clause));
+}
 const NON_LATIN_REGEX =
   /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F]/;
 
@@ -72,13 +85,13 @@ export function createGeminiDemandRadarHandler({
       }
     }
 
-    // Server-side guard: skip AI call for non-English or clearly declarative inputs
+    // Server-side guard: skip AI call for non-English or inputs where every clause is clearly declarative
     if (
       isMockTranslationMode ||
       !geminiApiKey ||
       geminiApiKey === 'PLACEHOLDER_API_KEY' ||
       NON_LATIN_REGEX.test(trimmed) ||
-      POSITIVE_DECLARATIVE_REGEX.test(trimmed.replace(/[\u2018\u2019\u02BC`]/g, "'"))
+      hasAllPositiveDeclarativeClauses(trimmed)
     ) {
       return res.json({ signals: [] });
     }
