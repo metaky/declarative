@@ -33,8 +33,8 @@ export const Header: React.FC = () => {
       aria-current={isSupportActive ? 'page' : undefined}
       className={`flex shrink-0 items-center space-x-2 px-3 py-1.5 md:px-4 md:py-2 rounded-full transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-500 ${
         isSupportActive
-          ? 'bg-amber-100 text-amber-700 shadow-sm ring-1 ring-amber-300'
-          : 'bg-amber-50/50 text-amber-700/70 hover:bg-amber-100 hover:text-amber-800 border border-amber-100'
+          ? 'bg-amber-100 text-amber-800 shadow-sm ring-1 ring-amber-300'
+          : 'bg-amber-50/50 text-amber-800 hover:bg-amber-100 hover:text-amber-900 border border-amber-100'
       }`}
     >
       <CoffeeIcon className="w-4 h-4 md:w-5 md:h-5" />

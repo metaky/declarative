@@ -17,6 +17,7 @@ import { DemandRadarPanel } from './DemandRadarPanel';
 import { scanDemand } from '../services/demandRadar';
 import { useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
+import { PrimaryButton } from './ui/PrimaryButton';
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -209,9 +210,9 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                 disabled={disableVariationControls}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs md:text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:border-gray-100 disabled:bg-gray-50 disabled:text-gray-400 ${isSelected ? 'border-sky-500 bg-sky-50 text-sky-700' : 'border-gray-200 bg-white text-gray-600 hover:border-sky-200 hover:bg-sky-50 hover:text-sky-700'}`}
               >
-                {isSelected && <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-sky-600 text-[10px] font-bold text-white">✓</span>}
+                {isSelected && <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-action-primary text-[10px] font-bold text-white">✓</span>}
                 <span>{VARIATION_LABELS[kind]}</span>
-                {isCached && !isSelected && <span className="text-[11px] text-sky-600">Saved</span>}
+                {isCached && !isSelected && <span className="text-[11px] text-link">Saved</span>}
               </button>
             );
           })}
@@ -229,7 +230,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
             role="status"
             aria-live="polite"
           >
-            <svg className="animate-spin h-4 w-4 text-sky-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <svg className="animate-spin h-4 w-4 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
@@ -967,7 +968,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
               data-ph-mask="true"
               maxLength={1000}
-              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-400"
+              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500"
               rows={3}
               disabled={isLoading}
             />
@@ -1119,7 +1120,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     aria-describedby={interestGuidanceId}
                     maxLength={120}
                     data-ph-mask="true"
-                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
                   />
                   {interest.length > 0 && (
                     <button
@@ -1127,7 +1128,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       onClick={handleClearInterest}
                       disabled={isLoading}
                       aria-label="Clear interest"
-                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-text-muted hover:bg-gray-100 hover:text-gray-800 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       ×
                     </button>
@@ -1204,7 +1205,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   resetVariationUi(false);
                   trackEvent('fewer_words_toggled', getCommonTelemetry(tone, nextUseFewerWords));
                 }}
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-sky-600' : 'bg-gray-300'}`}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-action-primary' : 'bg-gray-300'}`}
               >
                 <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
@@ -1213,16 +1214,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           </div>
 
           <div className="pt-2 md:pt-3 flex justify-end">
-            <button
+            <PrimaryButton
               ref={submitButtonRef}
               onClick={() => handleTranslate('button')}
               disabled={!canSubmitInitialTranslation}
               tabIndex={shouldShowStickySubmit ? -1 : undefined}
               aria-hidden={shouldShowStickySubmit}
-              className="w-full md:w-auto px-8 py-3 bg-sky-600 text-white font-bold rounded-full hover:bg-sky-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed transition-all duration-300 shadow-md hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
+              className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
               {isLoading ? 'Translating...' : 'Get Ideas'}
-            </button>
+            </PrimaryButton>
           </div>
         </div>
       </div>
@@ -1248,7 +1249,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             type="button"
             onClick={() => setIsHistoryModalOpen(false)}
             aria-label="Close Recent Translations"
-            className="text-gray-400 hover:text-gray-600 transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+            className="text-text-muted hover:text-gray-800 transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
           >
             <CloseIcon className="w-6 h-6" aria-hidden="true" />
           </button>
@@ -1360,7 +1361,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
           {isLoading && (
             <div className="flex flex-col items-center justify-center space-y-3 text-gray-600 py-8 bg-white/70 rounded-2xl border border-gray-100">
-              <svg className="animate-spin h-8 w-8 text-sky-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <svg className="animate-spin h-8 w-8 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
               </svg>
@@ -1430,15 +1431,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             : 'opacity-0 translate-y-3 scale-[0.98] pointer-events-none'
             }`}
         >
-          <button
+          <PrimaryButton
             type="button"
             onClick={() => handleTranslate('sticky_button')}
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
-            className="pointer-events-auto w-full px-8 py-3 bg-sky-600 text-white font-bold rounded-full shadow-lg shadow-sky-900/15 transition-all duration-300 hover:bg-sky-700 hover:shadow-xl disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 md:w-auto"
+            className="pointer-events-auto w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto"
           >
             {isLoading ? 'Translating...' : 'Get Ideas'}
-          </button>
+          </PrimaryButton>
         </div>
       )}
     </div>

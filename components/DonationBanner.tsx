@@ -169,7 +169,7 @@ export const DonationBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => handleDismissThirtyDays('banner')}
-            className="hidden sm:inline-flex text-xs font-medium text-amber-800/75 hover:text-amber-950 hover:bg-amber-100/60 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+            className="hidden sm:inline-flex text-xs font-medium text-amber-900 hover:text-amber-950 hover:bg-amber-100/60 px-2 py-1 rounded-lg transition-colors cursor-pointer"
             title="Hide this banner for 30 days"
           >
             Dismiss for 30 days
@@ -291,7 +291,7 @@ export const DonationBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => handleDismissThirtyDays('banner')}
-            className="sm:hidden ml-auto text-[11px] font-medium text-amber-800/75 hover:text-amber-950 underline underline-offset-2 py-1 cursor-pointer"
+            className="sm:hidden ml-auto text-[11px] font-medium text-amber-900 hover:text-amber-950 underline underline-offset-2 py-1 cursor-pointer"
           >
             Dismiss 30d
           </button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { AppLink } from './AppLink';
 import { CloseIcon, InfoCircleIcon } from './icons/Icons';
+import { TextLink } from './ui/TextLink';
 import { trackEvent } from '../services/analytics';
 
 interface OnboardingProps {
@@ -40,13 +40,13 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         </span>
         <p className="text-sm text-slate-700 leading-snug">
           New to Declarative? Type a demand below for gentle alternatives, pick a tone, or explore the Learning Hub.{' '}
-          <AppLink
+          <TextLink
             href="/learn"
             onClick={handleLearnMore}
-            className="text-sky-700 hover:text-sky-800 font-medium hover:underline underline-offset-2 whitespace-nowrap rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-sky-50"
+            className="font-medium underline-offset-2 whitespace-nowrap focus-visible:ring-offset-sky-50"
           >
             Learn more
-          </AppLink>
+          </TextLink>
         </p>
       </div>
       <button

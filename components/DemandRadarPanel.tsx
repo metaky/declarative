@@ -256,13 +256,13 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
             )}
 
             {isLoadingAI && (
-              <span className="text-[11px] text-gray-400 italic" role="status" aria-live="polite">
+              <span className="text-[11px] text-text-muted italic" role="status" aria-live="polite">
                 Scanning nuances...
               </span>
             )}
 
             {result.signals.length > 0 && (
-              <span className="text-[11px] text-gray-400 hidden sm:inline">
+              <span className="text-[11px] text-text-muted hidden sm:inline">
                 • Tap highlighted words for PDA notes
               </span>
             )}

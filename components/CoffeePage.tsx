@@ -197,8 +197,8 @@ export const CoffeePage: React.FC = () => {
                         </div>
                     </div>
 
-                     <p className="text-center text-xs text-amber-800/70 font-medium px-4 leading-relaxed">
-                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <button onClick={handleManageMonthlyClick} className="underline hover:text-amber-900">manage or cancel monthly support</button> through Stripe. By donating, you agree to our <AppLink href="/terms" className="underline hover:text-amber-900">Terms of Service</AppLink> and <AppLink href="/privacy" className="underline hover:text-amber-900">Privacy Policy</AppLink>. Secure payment processing via Stripe.
+                     <p className="text-center text-xs text-amber-900 font-medium px-4 leading-relaxed">
+                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <button onClick={handleManageMonthlyClick} className="underline hover:text-amber-950">manage or cancel monthly support</button> through Stripe. By donating, you agree to our <AppLink href="/terms" className="underline hover:text-amber-950">Terms of Service</AppLink> and <AppLink href="/privacy" className="underline hover:text-amber-950">Privacy Policy</AppLink>. Secure payment processing via Stripe.
                      </p>
                 </div>
              </div>
