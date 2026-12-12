@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
-import { raceGeminiRequestWithTimeout } from './geminiResponse.js';
+import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
 
 const VALID_CATEGORIES = new Set([
   'imperative',
@@ -15,7 +15,9 @@ const MAX_DEMAND_RADAR_OUTPUT_TOKENS = 800;
 const DEMAND_RADAR_CACHE_SCHEMA_VERSION = 'v1';
 const DEFAULT_CACHE_TTL_SECONDS = 86_400;
 const DEFAULT_MAX_MEMORY_CACHE_ENTRIES = 500;
+const DEFAULT_CACHE_TIMEOUT_MS = 1_500;
 const DEMAND_RADAR_CACHE_BYPASS_HEADER = 'X-Demand-Radar-Cache';
+const ENCRYPTED_CACHE_ENVELOPE_PREFIX = 'enc:v1:';
 const POSITIVE_DECLARATIVE_REGEX =
   /\b(is waiting|are waiting|is ready|are ready|'s ready|i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing|it looks like|when you're ready|when you are ready|whenever you're ready|if you'd like|if you want|can wait|is open|are on the|is on the)\b/i;
 const NON_LATIN_REGEX =
@@ -37,13 +39,125 @@ Rules:
 2. If the statement is genuinely low-pressure and declarative (e.g. "Toothbrushes are waiting on the sink" or "Could you please put your shoes on when you're ready?"), return an empty array [].
 3. Keep "note" to 1-2 warm, non-judgmental sentences explaining why this phrase triggers a PDA nervous system's threat response. Never shame the parent.`;
 
+const DEMAND_RADAR_PROMPT_HASH = createHash('sha256')
+  .update(DEMAND_RADAR_SYSTEM_INSTRUCTION)
+  .digest('hex')
+  .slice(0, 8);
+
 function noOpRateLimitLog() {}
 
-export function buildDemandRadarCacheKey(trimmedText, geminiModelConfig) {
-  const normalizedText = trimmedText.trim().toLowerCase();
-  const textHash = createHash('sha256').update(normalizedText).digest('hex');
+function normalizeCacheText(text) {
+  return text.trim().toLowerCase();
+}
+
+export function buildDemandRadarCacheKey(trimmedText, geminiModelConfig, cacheSecret = '') {
+  const normalizedText = normalizeCacheText(trimmedText);
+  const textDigest =
+    typeof cacheSecret === 'string' && cacheSecret.length > 0
+      ? createHmac('sha256', cacheSecret)
+          .update(`demand-radar-key:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${normalizedText}`)
+          .digest('hex')
+      : createHash('sha256')
+          .update(`demand-radar-key:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${normalizedText}`)
+          .digest('hex');
   const modelId = geminiModelConfig?.id || geminiModelConfig?.model || 'unknown';
-  return `declarative:demand-radar:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${modelId}:${textHash}`;
+  return `declarative:demand-radar:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${modelId}:${DEMAND_RADAR_PROMPT_HASH}:${textDigest}`;
+}
+
+function deriveCacheEncryptionKey(normalizedText, cacheSecret) {
+  return createHmac('sha256', cacheSecret)
+    .update(`demand-radar-val:${DEMAND_RADAR_CACHE_SCHEMA_VERSION}:${normalizedText}`)
+    .digest();
+}
+
+function encryptCachedPhraseItems(items, { cacheKey, normalizedText, cacheSecret }) {
+  if (typeof cacheSecret !== 'string' || !cacheSecret) {
+    throw new Error('Missing cache secret');
+  }
+  const key = deriveCacheEncryptionKey(normalizedText, cacheSecret);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(cacheKey, 'utf8'));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(items), 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${ENCRYPTED_CACHE_ENVELOPE_PREFIX}${iv.toString('base64')}:${authTag.toString('base64')}:${ciphertext.toString('base64')}`;
+}
+
+function decryptCachedPhraseItems(cachedValue, { cacheKey, normalizedText, cacheSecret }) {
+  if (typeof cachedValue !== 'string' || !cachedValue.startsWith(ENCRYPTED_CACHE_ENVELOPE_PREFIX)) {
+    return null;
+  }
+  if (typeof cacheSecret !== 'string' || !cacheSecret) {
+    return null;
+  }
+
+  const payload = cachedValue.slice(ENCRYPTED_CACHE_ENVELOPE_PREFIX.length);
+  const parts = payload.split(':');
+  if (parts.length !== 3) {
+    return null;
+  }
+
+  const [ivB64, tagB64, dataB64] = parts;
+  if (!ivB64 || !tagB64 || !dataB64) {
+    return null;
+  }
+
+  try {
+    const iv = Buffer.from(ivB64, 'base64');
+    const authTag = Buffer.from(tagB64, 'base64');
+    const ciphertext = Buffer.from(dataB64, 'base64');
+    if (iv.length !== 12 || authTag.length !== 16) {
+      return null;
+    }
+
+    const key = deriveCacheEncryptionKey(normalizedText, cacheSecret);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(cacheKey, 'utf8'));
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plaintext);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function classifyCacheError(error) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (error?.name === 'AbortError' || /\b(timeout|timed out)\b/i.test(message)) {
+    return 'timeout';
+  }
+  return typeof error?.name === 'string' && error.name ? error.name : 'cache_error';
+}
+
+function defaultCacheErrorLog(op, error) {
+  console.warn(
+    JSON.stringify({
+      event: 'demand_radar_cache_error',
+      source: 'server',
+      op,
+      reason: classifyCacheError(error),
+      timestamp: new Date().toISOString(),
+    })
+  );
+}
+
+function raceWithCacheTimeout(operationFn, timeoutMs) {
+  const opPromise = Promise.resolve().then(operationFn);
+  if (!(timeoutMs > 0)) {
+    return opPromise;
+  }
+
+  opPromise.catch(() => {});
+
+  let timeoutId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error('Cache request timed out')), timeoutMs);
+  });
+
+  return Promise.race([opPromise, timeoutPromise]).finally(() => {
+    clearTimeout(timeoutId);
+  });
 }
 
 function extractValidatedPhraseItems(parsed, text) {
@@ -94,20 +208,6 @@ function mapPhraseItemsToSignals(items, text) {
   return signals;
 }
 
-function parseCachedPhraseItems(cachedValue) {
-  if (cachedValue == null) return null;
-  if (Array.isArray(cachedValue)) return cachedValue;
-  if (typeof cachedValue === 'string') {
-    try {
-      const parsed = JSON.parse(cachedValue);
-      return Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 function markBypassCacheHeader(res) {
   if (typeof res?.setHeader === 'function') {
     res.setHeader(DEMAND_RADAR_CACHE_BYPASS_HEADER, 'bypass');
@@ -127,22 +227,40 @@ export function createGeminiDemandRadarHandler({
   timeoutMs = 12_000,
   cacheTtlSeconds = DEFAULT_CACHE_TTL_SECONDS,
   maxMemoryCacheEntries = DEFAULT_MAX_MEMORY_CACHE_ENTRIES,
+  cacheTimeoutMs = DEFAULT_CACHE_TIMEOUT_MS,
+  logCacheError = defaultCacheErrorLog,
+  now = () => Date.now(),
 } = {}) {
   const memoryCache = new Map();
 
-  async function readCache(cacheKey) {
+  function emitCacheError(op, error) {
+    if (typeof logCacheError !== 'function') return;
+    try {
+      logCacheError(op, error);
+    } catch {
+      // Cache error logging must never fail the request
+    }
+  }
+
+  async function readCache(cacheKey, normalizedText) {
     if (redis && typeof redis.get === 'function') {
       try {
-        const cached = await redis.get(cacheKey);
-        return parseCachedPhraseItems(cached);
-      } catch {
+        const cached = await raceWithCacheTimeout(() => redis.get(cacheKey), cacheTimeoutMs);
+        if (cached == null) return null;
+        return decryptCachedPhraseItems(cached, {
+          cacheKey,
+          normalizedText,
+          cacheSecret: geminiApiKey,
+        });
+      } catch (error) {
+        emitCacheError('get', error);
         return null;
       }
     }
 
     const entry = memoryCache.get(cacheKey);
     if (!entry) return null;
-    if (entry.expiresAt <= Date.now()) {
+    if (entry.expiresAt <= now()) {
       memoryCache.delete(cacheKey);
       return null;
     }
@@ -153,12 +271,20 @@ export function createGeminiDemandRadarHandler({
     return entry.items;
   }
 
-  async function writeCache(cacheKey, items) {
+  async function writeCache(cacheKey, normalizedText, items) {
     if (redis && typeof redis.set === 'function') {
       try {
-        await redis.set(cacheKey, items, { ex: cacheTtlSeconds });
-      } catch {
-        // Fail open when Redis write fails
+        const encrypted = encryptCachedPhraseItems(items, {
+          cacheKey,
+          normalizedText,
+          cacheSecret: geminiApiKey,
+        });
+        await raceWithCacheTimeout(
+          () => redis.set(cacheKey, encrypted, { ex: cacheTtlSeconds }),
+          cacheTimeoutMs
+        );
+      } catch (error) {
+        emitCacheError('set', error);
       }
       return;
     }
@@ -176,7 +302,7 @@ export function createGeminiDemandRadarHandler({
 
     memoryCache.set(cacheKey, {
       items,
-      expiresAt: Date.now() + cacheTtlSeconds * 1000,
+      expiresAt: now() + cacheTtlSeconds * 1000,
     });
   }
 
@@ -210,16 +336,20 @@ export function createGeminiDemandRadarHandler({
     // Server-side guard: skip AI call for non-English or clearly declarative inputs
     if (
       isMockTranslationMode ||
-      !geminiApiKey ||
-      geminiApiKey === 'PLACEHOLDER_API_KEY' ||
       NON_LATIN_REGEX.test(trimmed) ||
       POSITIVE_DECLARATIVE_REGEX.test(trimmed.replace(/[\u2018\u2019\u02BC`]/g, "'"))
     ) {
       return res.json({ signals: [] });
     }
 
-    const cacheKey = buildDemandRadarCacheKey(trimmed, geminiModelConfig);
-    const cachedItems = await readCache(cacheKey);
+    if (!geminiApiKey || geminiApiKey === 'PLACEHOLDER_API_KEY') {
+      markBypassCacheHeader(res);
+      return res.json({ signals: [] });
+    }
+
+    const normalizedText = normalizeCacheText(trimmed);
+    const cacheKey = buildDemandRadarCacheKey(trimmed, geminiModelConfig, geminiApiKey);
+    const cachedItems = await readCache(cacheKey, normalizedText);
     if (cachedItems !== null) {
       return res.json({ signals: mapPhraseItemsToSignals(cachedItems, text) });
     }
@@ -253,6 +383,11 @@ export function createGeminiDemandRadarHandler({
         { timeoutMs }
       );
 
+      if (isGeminiResponseBlocked(response)) {
+        markBypassCacheHeader(res);
+        return res.json({ signals: [] });
+      }
+
       if (typeof response?.text !== 'string' || !response.text.trim()) {
         markBypassCacheHeader(res);
         return res.json({ signals: [] });
@@ -265,7 +400,12 @@ export function createGeminiDemandRadarHandler({
       }
 
       const validatedItems = extractValidatedPhraseItems(parsed, text);
-      await writeCache(cacheKey, validatedItems);
+      if (parsed.length > 0 && validatedItems.length === 0) {
+        markBypassCacheHeader(res);
+        return res.json({ signals: [] });
+      }
+
+      await writeCache(cacheKey, normalizedText, validatedItems);
 
       return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
     } catch {
