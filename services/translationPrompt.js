@@ -37,6 +37,14 @@ const SUMMARY_STOP_WORDS = new Set([
 
 const ANGLE_ORDER = ['setup', 'transition', 'logistics', 'shared'];
 const MAX_VERBATIM_FOLLOW_UP_TRANSLATIONS = 16;
+const MAX_VERBATIM_FOLLOW_UP_ITEM_CHARS = 280;
+
+function truncateVerbatimTranslation(text) {
+    if (text.length <= MAX_VERBATIM_FOLLOW_UP_ITEM_CHARS) {
+        return text;
+    }
+    return `${text.slice(0, MAX_VERBATIM_FOLLOW_UP_ITEM_CHARS - 1).trimEnd()}…`;
+}
 
 function normalizeForSummary(text) {
     return text
@@ -178,7 +186,8 @@ export function summarizeExistingTranslations(existingTranslations = []) {
 export function getToneInstruction(tone, interest, { isFollowUp = false } = {}) {
     let toneInstruction = `Use "Default": natural, warm, and easy to say out loud. Prefer grounded conversational wording over perfect declarative theory.`;
     if (tone && tone !== 'Default') {
-        const normalizedInterest = normalizeInterestName(interest);
+        const trimmedInterest = typeof interest === 'string' ? interest.trim() : '';
+        const normalizedInterest = normalizeInterestName(trimmedInterest);
         const isPokemonInterest = normalizedInterest === 'pokemon';
         switch (tone) {
             case 'Straightforward':
@@ -188,8 +197,8 @@ export function getToneInstruction(tone, interest, { isFollowUp = false } = {}) 
                 const followUpMarginInstruction = isFollowUp
                     ? ' For this follow-up round, aim to generate 4 distinct interest-grounded candidates instead of stopping at 3 so deduplication still leaves strong fresh options.'
                     : '';
-                toneInstruction = interest
-                    ? `Use "Interest Based": every returned suggestion must meaningfully incorporate "${interest}" or a recognizable element from "${interest}". A plain non-interest option is a miss for this tone. A bare name-drop is also a miss; the interest element must do real work in the logic of the sentence by connecting to the task through a relevant action, tool, place, character trait, route, checkpoint, comparison, or relationship. Keep the interest as a grounded connection unless the original request says the interest is physically present. Do not borrow vocabulary from any unrelated interest or fandom. ${isPokemonInterest ? 'For Pokemon, favor concrete elements that naturally map to the moment: Squirtle/water/sink, Poke-stop/transition stop, Trainer/route, Pikachu/speed, and careful Pokemon steps. "The sink is like Squirtle, helping with water" and "the sink is our next Poke-stop before dinner" are integrated; "Pokemon quick stop: hands, then dinner" is just a name-drop. Avoid generic game-ish words like team, checkpoint, evolve, challenge, map challenge, or move names unless they are paired with a recognizable Pokemon element and clearly explain the real task. Do not use vague move-language like "rapid-fire attack" for handwashing. Do not use generic "pickup challenge" wording for cleanup unless it includes a Pokemon-specific frame.' : `Use only details that belong naturally to "${interest}". Use interest-world objects, vehicles, places, or characters as comparisons only; do not make them real props, destinations, storage, or story facts in the room.`} Do not invent ${interest} objects/cards/TV/plates/props, story worlds, battles, quests, or character actions. Do not rename real objects as ${interest} items unless the caregiver did. Do not put ${interest} directly in front of real task nouns like toys, hands, hand wash, dinner, sink, room, floor, house, cleanup, storage, or things. The real task stays primary.${followUpMarginInstruction}`
+                toneInstruction = trimmedInterest
+                    ? `Use "Interest Based": every returned suggestion must meaningfully incorporate "${trimmedInterest}" or a recognizable element from "${trimmedInterest}". A plain non-interest option is a miss for this tone. A bare name-drop is also a miss; the interest element must do real work in the logic of the sentence by connecting to the task through a relevant action, tool, place, character trait, route, checkpoint, comparison, or relationship. Keep the interest as a grounded connection unless the original request says the interest is physically present. Do not borrow vocabulary from any unrelated interest or fandom. ${isPokemonInterest ? 'For Pokemon, favor concrete elements that naturally map to the moment: Squirtle/water/sink, Poke-stop/transition stop, Trainer/route, Pikachu/speed, and careful Pokemon steps. "The sink is like Squirtle, helping with water" and "the sink is our next Poke-stop before dinner" are integrated; "Pokemon quick stop: hands, then dinner" is just a name-drop. Avoid generic game-ish words like team, checkpoint, evolve, challenge, map challenge, or move names unless they are paired with a recognizable Pokemon element and clearly explain the real task. Do not use vague move-language like "rapid-fire attack" for handwashing. Do not use generic "pickup challenge" wording for cleanup unless it includes a Pokemon-specific frame.' : `Use only details that belong naturally to "${trimmedInterest}". Use interest-world objects, vehicles, places, or characters as comparisons only; do not make them real props, destinations, storage, or story facts in the room.`} Do not invent ${trimmedInterest} objects/cards/TV/plates/props, story worlds, battles, quests, or character actions. Do not rename real objects as ${trimmedInterest} items unless the caregiver did. Do not put ${trimmedInterest} directly in front of real task nouns like toys, hands, hand wash, dinner, sink, room, floor, house, cleanup, storage, or things. The real task stays primary.${followUpMarginInstruction}`
                     : `Use "Interest Based" with no entered interest: do not pretend there is an interest. Fall back to natural, warm, low-pressure Default wording.`;
                 break;
             }
@@ -300,20 +309,21 @@ export function buildTranslationPrompt({
     useFewerWords,
     demandSignals = [],
 }) {
-    const recentVerbatimTranslations = Array.isArray(existingTranslations)
-        ? existingTranslations
-            .map((item) => (typeof item?.translation === 'string' ? item.translation.trim() : ''))
-            .filter(Boolean)
-            .slice(-MAX_VERBATIM_FOLLOW_UP_TRANSLATIONS)
-        : [];
+    const safeExistingTranslations = Array.isArray(existingTranslations) ? existingTranslations : [];
+    const trimmedInterest = typeof interest === 'string' ? interest.trim() : '';
+    const recentVerbatimTranslations = safeExistingTranslations
+        .map((item) => (typeof item?.translation === 'string' ? item.translation.trim() : ''))
+        .filter(Boolean)
+        .slice(-MAX_VERBATIM_FOLLOW_UP_TRANSLATIONS)
+        .map(truncateVerbatimTranslation);
     const isFollowUp = recentVerbatimTranslations.length > 0;
-    const isInterestBasedFollowUp = isFollowUp && tone === 'Interest Based' && Boolean(interest);
+    const isInterestBasedFollowUp = isFollowUp && tone === 'Interest Based' && Boolean(trimmedInterest);
 
-    const toneInstruction = getToneInstruction(tone, interest, { isFollowUp });
-    const contextInstruction = buildContextInstruction(text, tone, interest);
+    const toneInstruction = getToneInstruction(tone, trimmedInterest, { isFollowUp });
+    const contextInstruction = buildContextInstruction(text, tone, trimmedInterest);
 
-    const lengthInstruction = useFewerWords ? buildFewerWordsInstruction(text, tone, interest) : '';
-    const followUpCoverage = buildFollowUpCoverage(existingTranslations);
+    const lengthInstruction = useFewerWords ? buildFewerWordsInstruction(text, tone, trimmedInterest) : '';
+    const followUpCoverage = buildFollowUpCoverage(safeExistingTranslations);
     const verbatimList = recentVerbatimTranslations
         .map((translation, index) => `${index + 1}. ${JSON.stringify(translation)}`)
         .join('\n');

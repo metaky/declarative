@@ -454,3 +454,58 @@ test('all cases in evals/get-more-ideas-prompt-set.json include verbatim prior s
     }
   }
 });
+
+test('buildTranslationPrompt caps oversized verbatim items without affecting full-length deduplication', () => {
+  const longText = `A very long earlier suggestion ${'word '.repeat(260)}tail-marker.`;
+  assert.ok(longText.length > 1000);
+
+  const prompt = buildTranslationPrompt({
+    text: 'Please put the blocks away.',
+    existingTranslations: [{ translation: longText }],
+    tone: 'Default',
+    useFewerWords: false,
+  });
+
+  assert.equal(prompt.includes('tail-marker.'), false, 'oversized verbatim text should be truncated in the prompt');
+  assert.match(prompt, /Already shown suggestions[\s\S]*1\. "A very long earlier suggestion .*…"/);
+
+  const validation = validateGeminiResponse({
+    mode: 'moreIdeas',
+    existingTranslations: [{ translation: longText }],
+    responseText: JSON.stringify([
+      { translation: longText },
+      { translation: 'Fresh short suggestion.' },
+    ]),
+  });
+
+  assert.equal(validation.ok, true);
+  assert.equal(validation.code, 'partial_success');
+  assert.deepEqual(validation.suggestions, [{ translation: 'Fresh short suggestion.' }]);
+});
+
+test('buildTranslationPrompt tolerates non-array existingTranslations and whitespace-only Interest Based interest', () => {
+  assert.doesNotThrow(() => {
+    const prompt = buildTranslationPrompt({
+      text: 'Please put the blocks away.',
+      existingTranslations: null,
+      tone: 'Default',
+      useFewerWords: false,
+    });
+    assert.doesNotMatch(prompt, /Already shown suggestions/);
+  });
+
+  const whitespaceTone = getToneInstruction('Interest Based', '   ', { isFollowUp: true });
+  assert.match(whitespaceTone, /Fall back to natural, warm, low-pressure Default wording/i);
+  assert.doesNotMatch(whitespaceTone, /aim to generate 4 distinct interest-grounded candidates/i);
+
+  const followUpPrompt = buildTranslationPrompt({
+    text: 'Please put the blocks away.',
+    existingTranslations: [{ translation: 'The blocks have a spot on the shelf.' }],
+    tone: 'Interest Based',
+    interest: '   ',
+    useFewerWords: false,
+  });
+  assert.match(followUpPrompt, /Write 3-4 genuinely new alternatives/);
+  assert.doesNotMatch(followUpPrompt, /Write 4 genuinely new alternatives/);
+});
+
