@@ -416,3 +416,55 @@ test('includes allowlisted request metadata with null avg_output_word_count on f
     assert.doesNotMatch(JSON.stringify(built), /Brush|teeth/i);
   });
 });
+
+test('logs null demand_signals for variation requests while preserving tone, brevity, interest, and output word counts', async () => {
+  const variationText = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is waiting."}]';
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse({ text: variationText })) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'variation',
+      text: 'Please put the blocks away right now.',
+      tone: 'Equalizing',
+      useFewerWords: true,
+      sourceTranslation: { translation: 'The blocks can head to the shelf.' },
+      variationKind: 'shorter',
+    }, '203.0.113.45');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.mode, 'variation');
+    assert.equal(built.variation_kind, 'shorter');
+    assert.equal(built.tone, 'Equalizing');
+    assert.equal(built.use_fewer_words, true);
+    assert.equal(built.has_interest, false);
+    assert.equal(built.demand_signals, null);
+    assert.equal(built.input_word_count_bucket, '6_15');
+    assert.equal(built.avg_output_word_count, 6);
+    assert.doesNotMatch(JSON.stringify(built), /blocks|shelf|waiting/i);
+  });
+});
+
+test('sets has_interest to false when tone is not Interest Based even if interest is present', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse()) } }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Brush your teeth',
+      tone: 'Default',
+      interest: 'Minecraft',
+      useFewerWords: false,
+      demandSignals: ['imperative'],
+    }, '203.0.113.46');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.tone, 'Default');
+    assert.equal(built.has_interest, false);
+    assert.deepEqual(built.demand_signals, ['imperative']);
+    assert.doesNotMatch(JSON.stringify(built), /Minecraft|Brush|teeth/i);
+  });
+});

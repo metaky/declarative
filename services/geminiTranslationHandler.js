@@ -6,6 +6,8 @@ import {
   validateGeminiResponse,
 } from './geminiResponse.js';
 import {
+  ALLOWED_DEMAND_SIGNALS,
+  ALLOWED_TONES,
   calculateAvgOutputWordCount,
   getGeminiFinishReason,
   getInputWordCountBucket,
@@ -25,23 +27,6 @@ const MAX_INTEREST_LENGTH = 120;
 const MAX_EXISTING_TRANSLATIONS = 60;
 const MAX_PROMPT_EXISTING_TRANSLATIONS = 24;
 const MAX_TRANSLATION_OUTPUT_TOKENS = 1200;
-
-const ALLOWED_TONES = new Set([
-  'Default',
-  'Straightforward',
-  'Humorous',
-  'Equalizing',
-  'Interest Based',
-]);
-
-const ALLOWED_DEMAND_SIGNALS = new Set([
-  'imperative',
-  'urgency',
-  'absolute',
-  'threat',
-  'negative',
-  'rhetorical',
-]);
 
 function checkRateLimit(log, key, maxRequests, windowMs) {
   const now = Date.now();
@@ -255,11 +240,12 @@ export function createGeminiTranslationHandler({
         demandSignals: sanitizedDemandSignals,
       });
 
+    const effectiveTone = tone ?? 'Default';
     const completionMetadata = {
-      tone: tone ?? 'Default',
+      tone: effectiveTone,
       useFewerWords: Boolean(useFewerWords),
-      hasInterest: Boolean(normalizedInterest),
-      demandSignals: sanitizedDemandSignals,
+      hasInterest: effectiveTone === 'Interest Based' && Boolean(normalizedInterest),
+      demandSignals: mode === 'variation' ? null : sanitizedDemandSignals,
       inputWordCountBucket: getInputWordCountBucket(text),
     };
 

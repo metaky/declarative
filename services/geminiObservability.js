@@ -25,7 +25,7 @@ const COMPLETION_EVENT_FIELDS = [
   'timestamp',
 ];
 
-const ALLOWED_TONES = new Set([
+export const ALLOWED_TONES = new Set([
   'Default',
   'Straightforward',
   'Humorous',
@@ -33,7 +33,7 @@ const ALLOWED_TONES = new Set([
   'Interest Based',
 ]);
 
-const ALLOWED_DEMAND_SIGNALS = new Set([
+export const ALLOWED_DEMAND_SIGNALS = new Set([
   'imperative',
   'urgency',
   'absolute',

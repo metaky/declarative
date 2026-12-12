@@ -86,7 +86,6 @@ test('Translator renders Fewer Words toggle with complete switch semantics and a
 
   assert.match(switchHtml, /\btype="button"/);
   assert.match(switchHtml, /\brole="switch"/);
-  assert.match(switchHtml, /\baria-label="Fewer Words"/);
   assert.match(switchHtml, /\baria-checked="false"/);
   assert.match(switchHtml, /\baria-labelledby="fewer-words-label"/);
   assert.match(switchHtml, /\baria-describedby="fewer-words-description"/);

@@ -1,18 +1,22 @@
-import React, { Suspense, lazy, useState, useCallback, useEffect, useId, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useId, useRef } from 'react';
+import { getDeclarativeTranslations } from '../services/geminiService';
 import { trackEvent } from '../services/analytics';
-import type { PreviousSubmission, RephraseTelemetry, WordCountBucket } from '../services/rephraseTelemetry';
+import {
+  evaluateRephraseTelemetry,
+  getWordCountBucket,
+  type PreviousSubmission,
+  type RephraseTelemetry,
+} from '../services/rephraseTelemetry';
 import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
 import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationHistoryMap } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
+import { DemandRadarPanel } from './DemandRadarPanel';
+import { scanDemand } from '../services/demandRadar';
 import { useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
-
-const DemandRadarPanel = lazy(() =>
-  import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }))
-);
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -288,18 +292,29 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const {
     radarResult,
     liveRadarResult,
+    debouncedText,
+    ignoredKeys,
     ignoreSignal,
     analyzeSubmittedText,
     isLoadingAI: isRadarLoadingAI,
   } = useDemandRadar(inputValue, submittedRadarText, 300);
   const radarSignalsRef = useRef(liveRadarResult.signals);
   radarSignalsRef.current = liveRadarResult.signals;
+  const debouncedTextRef = useRef(debouncedText);
+  debouncedTextRef.current = debouncedText;
+  const ignoredKeysRef = useRef(ignoredKeys);
+  ignoredKeysRef.current = ignoredKeys;
 
   const [interest, setInterest] = useState('');
   const [recentInterests, setRecentInterests] = useState<string[]>([]);
 
   const [useFewerWords, setUseFewerWords] = useState(false);
   const [previousSubmission, setPreviousSubmission] = useState<PreviousSubmission | null>(null);
+  const [activeRunTelemetry, setActiveRunTelemetry] = useState<{
+    tone: string;
+    use_fewer_words: boolean;
+    has_interest: boolean;
+  } | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -503,16 +518,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTone(toneName);
     setOpenToneHelp(null);
     resetVariationUi(false);
-    trackEvent('tone_selected', { ...getCommonTelemetry(toneName), previous_tone: tone });
+    if (toneName !== tone) {
+      trackEvent('tone_selected', { ...getCommonTelemetry(toneName), previous_tone: tone });
+    }
   }, [getCommonTelemetry, resetVariationUi, supportsFinePointer, tone]);
 
   const handleCopyTranslation = useCallback((source: 'primary' | 'variation', variationKind?: VariationKind) => {
     trackEvent('translation_copied', {
-      ...getCommonTelemetry(),
+      ...(activeRunTelemetry ?? getCommonTelemetry()),
       source,
       ...(variationKind ? { variation_kind: variationKind } : {}),
     });
-  }, [getCommonTelemetry]);
+  }, [activeRunTelemetry, getCommonTelemetry]);
 
   const handleInterestChipSelect = useCallback((chipValue: string) => {
     setInterest(chipValue);
@@ -553,13 +570,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     });
   }, [getCurrentInterest, getCurrentRequestText, onHistorySave, tone, useFewerWords]);
 
-  const buildBaseTelemetry = useCallback((requestText: string, wordCountBucket: WordCountBucket) => {
-    const demandSignalCategories: string[] = Array.from(new Set(radarSignalsRef.current.map((s) => s.category)));
+  const buildBaseTelemetry = useCallback((requestText: string) => {
+    const signals = debouncedTextRef.current.trim() === requestText
+      ? radarSignalsRef.current
+      : scanDemand(requestText, ignoredKeysRef.current).signals;
+    const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
     return {
       demandSignalCategories,
       props: {
         ...getCommonTelemetry(),
-        input_word_count_bucket: wordCountBucket,
+        input_word_count_bucket: getWordCountBucket(requestText),
         demand_signal_categories: demandSignalCategories,
         is_example_prompt: examplePrompts.some((p) => p.inputText === requestText),
       },
@@ -589,26 +609,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
-    let baseProps: ReturnType<typeof buildBaseTelemetry>['props'] | null = null;
-    let rephraseTelemetry: RephraseTelemetry | null = null;
+    const baseTelemetry = buildBaseTelemetry(requestText);
+    const baseProps = baseTelemetry.props;
+    const currentSubmission: PreviousSubmission = {
+      text: requestText,
+      tone,
+      useFewerWords,
+      submittedAt: startedAt,
+    };
+    const rephraseTelemetry: RephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
+
+    trackEvent('translation_submitted', { trigger, ...baseProps, ...rephraseTelemetry });
+
     try {
-      const [{ evaluateRephraseTelemetry, getWordCountBucket }, { getDeclarativeTranslations }] = await Promise.all([
-        import('../services/rephraseTelemetry'),
-        import('../services/geminiService'),
-      ]);
-      const baseTelemetry = buildBaseTelemetry(requestText, getWordCountBucket(requestText));
-      baseProps = baseTelemetry.props;
-      const currentSubmission: PreviousSubmission = {
-        text: requestText,
-        tone,
-        useFewerWords,
-        submittedAt: startedAt,
-      };
-      rephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
-      setPreviousSubmission(currentSubmission);
-
-      trackEvent('translation_submitted', { trigger, ...baseProps, ...rephraseTelemetry });
-
       const results = await getDeclarativeTranslations({
         imperativeText: requestText,
         mode: 'translate',
@@ -617,6 +630,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         interest: currentInterest,
         useFewerWords,
         demandSignals: baseTelemetry.demandSignalCategories,
+      });
+      setPreviousSubmission(currentSubmission);
+      setActiveRunTelemetry({
+        tone,
+        use_fewer_words: useFewerWords,
+        has_interest: tone === 'Interest Based' && Boolean(currentInterest),
       });
       setTranslations(results);
       incrementLifetimeTranslationCount();
@@ -627,17 +646,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
-      if (baseProps && rephraseTelemetry) {
-        trackEvent('translation_completed', {
-          outcome,
-          trigger,
-          ...baseProps,
-          suggestion_count: suggestionCount,
-          duration_ms: Math.max(0, Date.now() - startedAt),
-          is_rephrase: rephraseTelemetry.is_rephrase,
-          rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
-        });
-      }
+      trackEvent('translation_completed', {
+        outcome,
+        trigger,
+        ...baseProps,
+        suggestion_count: suggestionCount,
+        duration_ms: Math.max(0, Date.now() - startedAt),
+        is_rephrase: rephraseTelemetry.is_rephrase,
+        rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
+      });
       setIsLoading(false);
     }
   }, [analyzeSubmittedText, buildBaseTelemetry, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, tone, useFewerWords]);
@@ -654,11 +671,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setError(null);
 
     try {
-      const [{ getWordCountBucket }, { getDeclarativeTranslations }] = await Promise.all([
-        import('../services/rephraseTelemetry'),
-        import('../services/geminiService'),
-      ]);
-      const { demandSignalCategories, props: baseProps } = buildBaseTelemetry(requestText, getWordCountBucket(requestText));
+      const { demandSignalCategories, props: baseProps } = buildBaseTelemetry(requestText);
       trackEvent('more_ideas_requested', { ...baseProps, existing_count: translations.length });
 
       const results = await getDeclarativeTranslations({
@@ -709,12 +722,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   };
 
   const handleSelectHistory = (item: HistoryItem) => {
+    const resolvedTone = item.tone || TONE_OPTIONS[0].name;
     setInputValue(item.imperativeText);
     setSubmittedRadarText(item.imperativeText);
     setTranslations(cloneTranslations(item.translations));
-    setTone(item.tone || TONE_OPTIONS[0].name);
+    setTone(resolvedTone);
     setInterest(item.interest || '');
     setUseFewerWords(item.useFewerWords || false);
+    setPreviousSubmission(null);
+    setActiveRunTelemetry({
+      tone: resolvedTone,
+      use_fewer_words: Boolean(item.useFewerWords),
+      has_interest: resolvedTone === 'Interest Based' && Boolean(item.interest?.trim()),
+    });
     setCurrentRunId(item.id);
     setVariationCache(cloneVariationCache(item.variations));
     setVariationStates({});
@@ -828,16 +848,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     const requestText = getCurrentRequestText();
 
     try {
-      const [{ getWordCountBucket }, { getDeclarativeTranslations }] = await Promise.all([
-        import('../services/rephraseTelemetry'),
-        import('../services/geminiService'),
-      ]);
-      if (activeVariationRequestRef.current.requestId !== requestId) {
-        return;
-      }
       trackEvent('variation_requested', {
         variation_kind: variationKind,
-        ...buildBaseTelemetry(requestText, getWordCountBucket(requestText)).props,
+        ...buildBaseTelemetry(requestText).props,
       });
 
       const results = await getDeclarativeTranslations({
@@ -1097,7 +1110,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
-                        handleTranslate();
+                        handleTranslate('enter_key');
                       }
                     }}
                     disabled={isLoading}
@@ -1182,7 +1195,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               <button
                 type="button"
                 role="switch"
-                aria-label="Fewer Words"
                 aria-checked={useFewerWords}
                 aria-labelledby={fewerWordsLabelId}
                 aria-describedby={fewerWordsDescriptionId}
@@ -1338,14 +1350,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       {(isLoading || translations.length > 0 || error) && (
         <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
           {submittedRadarText && (
-            <Suspense fallback={null}>
-              <DemandRadarPanel
-                result={radarResult}
-                inputText={submittedRadarText}
-                onIgnoreSignal={ignoreSignal}
-                isLoadingAI={isRadarLoadingAI}
-              />
-            </Suspense>
+            <DemandRadarPanel
+              result={radarResult}
+              inputText={submittedRadarText}
+              onIgnoreSignal={ignoreSignal}
+              isLoadingAI={isRadarLoadingAI}
+            />
           )}
 
           {isLoading && (

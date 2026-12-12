@@ -21,7 +21,7 @@ const MAX_DP_CELLS = 16384;
 const MAX_MIDDLE_SLICE = 128;
 
 const normalize = (t: string): string =>
-  t.toLowerCase().replace(/[^a-z0-9'\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  t.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}'\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
 
 export const getWordCountBucket = (text: string): WordCountBucket => {
   const s = text.trim();
@@ -33,7 +33,7 @@ export const getWordCountBucket = (text: string): WordCountBucket => {
 export const computeTokenJaccard = (a: string, b: string): number => {
   const s1 = normalize(a);
   const s2 = normalize(b);
-  if (!s1 || !s2) return s1 === s2 ? 1 : 0;
+  if (!s1 || !s2) return 0;
   const setA = new Set(s1.split(' '));
   const setB = new Set(s2.split(' '));
   let hit = 0;
@@ -44,9 +44,9 @@ export const computeTokenJaccard = (a: string, b: string): number => {
 export const computeLevenshteinRatio = (a: string, b: string): number => {
   const s1 = normalize(a);
   const s2 = normalize(b);
-  const maxLen = Math.max(s1.length, s2.length);
-  if (s1 === s2) return 1;
   if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  const maxLen = Math.max(s1.length, s2.length);
 
   let start = 0;
   const minLen = Math.min(s1.length, s2.length);
@@ -100,14 +100,19 @@ export const evaluateRephraseTelemetry = (
   previous: PreviousSubmission | null,
   current: PreviousSubmission
 ): RephraseTelemetry => {
-  const score = previous
-    ? Math.max(
-        computeTokenJaccard(previous.text, current.text),
-        computeLevenshteinRatio(previous.text, current.text)
-      )
-    : 0;
-  const bucket: RephraseSimilarityBucket =
-    !previous ? 'none' : score >= 0.95 ? 'exact' : score >= 0.75 ? 'high' : score >= 0.5 ? 'medium' : score >= 0.35 ? 'low' : 'none';
+  const jaccard = previous ? computeTokenJaccard(previous.text, current.text) : 0;
+  const levenshtein = previous ? computeLevenshteinRatio(previous.text, current.text) : 0;
+  const bucket: RephraseSimilarityBucket = !previous
+    ? 'none'
+    : jaccard >= 0.95 || levenshtein >= 0.95
+      ? 'exact'
+      : jaccard >= 0.75 || levenshtein >= 0.75
+        ? 'high'
+        : jaccard >= 0.5 || levenshtein >= 0.65
+          ? 'medium'
+          : jaccard >= 0.35 || levenshtein >= 0.6
+            ? 'low'
+            : 'none';
   const sec = previous ? Math.max(0, (current.submittedAt - previous.submittedAt) / 1000) : -1;
   const secBucket: SecondsSincePrevBucket =
     sec < 0 ? 'none' : sec < 10 ? 'under_10s' : sec < 30 ? '10s_30s' : sec < 120 ? '30s_2m' : sec < 600 ? '2m_10m' : 'over_10m';
