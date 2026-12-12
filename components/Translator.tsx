@@ -1135,7 +1135,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 </div>
 
                 {recentInterests.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent interests">
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Recent interests">
                     <span className="text-xs font-medium text-gray-500 mr-0.5">Recent:</span>
                     {recentInterests.map((recentItem) => {
                       const isActive = interest.trim().toLowerCase() === recentItem.toLowerCase();
@@ -1158,7 +1158,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5" aria-label="Starter interests">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Starter interests">
                   <span className="text-xs font-medium text-gray-500 mr-0.5">Try:</span>
                   {STARTER_INTEREST_CHIPS.map((starterChip) => {
                     const isActive = interest.trim().toLowerCase() === starterChip.toLowerCase();
