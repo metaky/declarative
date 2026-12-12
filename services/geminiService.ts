@@ -1,4 +1,5 @@
 import type { RequestMode, Translation, VariationKind } from '../types';
+import { MAX_EXISTING_TRANSLATIONS } from './geminiResponse.js';
 import { ensureTranslations } from './translationUtils';
 import { OFFLINE_TRANSLATION_MESSAGE, formatTranslationErrorMessage } from './networkErrors';
 import { trackEvent } from './analytics';
@@ -165,7 +166,7 @@ const buildRequestBody = (options: TranslateRequestOptions) => {
   return {
     mode: options.mode,
     text: options.imperativeText,
-    existingTranslations: options.existingTranslations || [],
+    existingTranslations: (options.existingTranslations || []).slice(-MAX_EXISTING_TRANSLATIONS),
     tone: options.tone,
     interest: options.interest,
     useFewerWords: options.useFewerWords,

@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
+  MAX_EXISTING_TRANSLATIONS,
   classifyGeminiFailure,
   isGeminiResponseBlocked,
   raceGeminiRequestWithTimeout,
   validateGeminiResponse,
 } from '../services/geminiResponse.js';
+import {
+  buildTranslationPrompt,
+  getToneInstruction,
+} from '../services/translationPrompt.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const THREE_VALID = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is ready for the blocks."},{"translation":"The blocks can head to their shelf."}]';
 const FOUR_VALID = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is ready for the blocks."},{"translation":"The blocks can head to their shelf."},{"translation":"The basket is open for blocks."}]';
@@ -111,8 +122,69 @@ const RESPONSE_CASES = [
     want: { code: 'output_count_failure' },
   },
   {
-    name: 'rejects more than four initial or More Ideas suggestions',
-    input: { responseText: '[{"translation":"One."}, {"translation":"Two."}, {"translation":"Three."}, {"translation":"Four."}, {"translation":"Five."}]', mode: 'moreIdeas' },
+    name: 'rejects more than four initial translate suggestions',
+    input: { responseText: '[{"translation":"One."}, {"translation":"Two."}, {"translation":"Three."}, {"translation":"Four."}, {"translation":"Five."}]', mode: 'translate' },
+    want: { code: 'output_count_failure' },
+  },
+  {
+    name: 'trims more than four unique More Ideas suggestions to the first four',
+    input: {
+      responseText: '[{"translation":"One."}, {"translation":"Two."}, {"translation":"Three."}, {"translation":"Four."}, {"translation":"Five."}]',
+      mode: 'moreIdeas',
+    },
+    want: {
+      code: 'success',
+      suggestions: [
+        { translation: 'One.' },
+        { translation: 'Two.' },
+        { translation: 'Three.' },
+        { translation: 'Four.' },
+      ],
+    },
+  },
+  {
+    name: 'salvages two unique More Ideas suggestions with partial_success after deduplication',
+    input: {
+      responseText: THREE_VALID,
+      mode: 'moreIdeas',
+      existingTranslations: [{ translation: 'The blocks have a spot on the shelf.' }],
+    },
+    want: {
+      code: 'partial_success',
+      suggestions: [
+        { translation: 'The shelf is ready for the blocks.' },
+        { translation: 'The blocks can head to their shelf.' },
+      ],
+    },
+  },
+  {
+    name: 'salvages one unique More Ideas suggestion with partial_success after deduplication',
+    input: {
+      responseText: THREE_VALID,
+      mode: 'moreIdeas',
+      existingTranslations: [
+        { translation: 'The blocks have a spot on the shelf.' },
+        { translation: 'The shelf is ready for the blocks.' },
+      ],
+    },
+    want: {
+      code: 'partial_success',
+      suggestions: [
+        { translation: 'The blocks can head to their shelf.' },
+      ],
+    },
+  },
+  {
+    name: 'rejects More Ideas when deduplication leaves zero unique suggestions',
+    input: {
+      responseText: THREE_VALID,
+      mode: 'moreIdeas',
+      existingTranslations: [
+        { translation: 'The blocks have a spot on the shelf.' },
+        { translation: 'The shelf is ready for the blocks.' },
+        { translation: 'The blocks can head to their shelf.' },
+      ],
+    },
     want: { code: 'output_count_failure' },
   },
   {
@@ -288,3 +360,152 @@ test('clears the timeout after the timeout wins the Gemini request race', async 
   await assert.rejects(result, /Request timed out/);
   assert.equal(timers.cleared.length, 1, 'the timeout winner must still be cleared in finally');
 });
+
+test('deduplicates More Ideas responses against all 60 provided existingTranslations', () => {
+  const existingTranslations = Array.from({ length: MAX_EXISTING_TRANSLATIONS }, (_, index) => ({
+    translation: `Prior idea number ${index + 1}.`,
+  }));
+
+  const result = validateGeminiResponse({
+    mode: 'moreIdeas',
+    existingTranslations,
+    responseText: JSON.stringify([
+      { translation: 'Prior idea number 1.' },
+      { translation: 'Prior idea number 35.' },
+      { translation: 'Brand new idea alpha.' },
+      { translation: 'Brand new idea beta.' },
+    ]),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'partial_success');
+  assert.deepEqual(result.suggestions, [
+    { translation: 'Brand new idea alpha.' },
+    { translation: 'Brand new idea beta.' },
+  ]);
+});
+
+test('buildTranslationPrompt includes bounded verbatim recent suggestions (latest 16) alongside follow-up coverage', () => {
+  const existingTranslations = Array.from({ length: 20 }, (_, index) => ({
+    translation: `Earlier suggestion ${index + 1} for getting shoes on.`,
+  }));
+
+  const prompt = buildTranslationPrompt({
+    text: 'Get your shoes on and come to the car.',
+    existingTranslations,
+    tone: 'Default',
+    useFewerWords: false,
+  });
+
+  assert.match(prompt, /Already shown suggestions/);
+  assert.match(prompt, /Covered angles:/);
+  assert.match(prompt, /Used openings:/);
+  assert.match(prompt, /Underused angles to lean on next:/);
+  // Latest 16 (items 5..20) are included verbatim; oldest 4 (items 1..4) are excluded from the verbatim list.
+  assert.equal(prompt.includes('"Earlier suggestion 5 for getting shoes on."'), true);
+  assert.equal(prompt.includes('"Earlier suggestion 20 for getting shoes on."'), true);
+  assert.equal(prompt.includes('"Earlier suggestion 1 for getting shoes on."'), false);
+  assert.equal(prompt.includes('"Earlier suggestion 4 for getting shoes on."'), false);
+});
+
+test('Interest Based follow-up prompts request 4 candidates instead of preferring exactly 3', () => {
+  const followUpTone = getToneInstruction('Interest Based', 'Dinosaurs', { isFollowUp: true });
+  assert.match(followUpTone, /aim to generate 4 distinct interest-grounded candidates/i);
+
+  const followUpPrompt = buildTranslationPrompt({
+    text: 'Please come to the bathroom, brush your teeth, and bring your dinosaur to bed.',
+    existingTranslations: [
+      { translation: 'The bathroom is the next stop, and the dinosaur can head to bed after teeth are done.' },
+    ],
+    tone: 'Interest Based',
+    interest: 'Dinosaurs',
+    useFewerWords: false,
+  });
+
+  assert.match(followUpPrompt, /"The bathroom is the next stop, and the dinosaur can head to bed after teeth are done\."/);
+  assert.match(followUpPrompt, /Write 4 genuinely new alternatives/);
+  assert.doesNotMatch(followUpPrompt, /prefer returning exactly 3 strong suggestions/i);
+});
+
+test('all cases in evals/get-more-ideas-prompt-set.json include verbatim prior suggestions in follow-up prompts', () => {
+  const promptSetPath = path.resolve(__dirname, '..', 'evals', 'get-more-ideas-prompt-set.json');
+  const promptSet = JSON.parse(fs.readFileSync(promptSetPath, 'utf8'));
+
+  for (const promptCase of promptSet) {
+    const prompt = buildTranslationPrompt({
+      text: promptCase.text,
+      existingTranslations: promptCase.existingTranslations,
+      tone: promptCase.tone,
+      interest: promptCase.interest,
+      useFewerWords: promptCase.useFewerWords,
+    });
+
+    for (const prior of promptCase.existingTranslations) {
+      assert.equal(
+        prompt.includes(JSON.stringify(prior.translation)),
+        true,
+        `Expected ${promptCase.id} follow-up prompt to include verbatim prior suggestion: ${prior.translation}`
+      );
+    }
+
+    if (promptCase.tone === 'Interest Based' && promptCase.interest) {
+      assert.doesNotMatch(prompt, /prefer returning exactly 3 strong suggestions/i);
+      assert.match(prompt, /Write 4 genuinely new alternatives/);
+    }
+  }
+});
+
+test('buildTranslationPrompt caps oversized verbatim items without affecting full-length deduplication', () => {
+  const longText = `A very long earlier suggestion ${'word '.repeat(260)}tail-marker.`;
+  assert.ok(longText.length > 1000);
+
+  const prompt = buildTranslationPrompt({
+    text: 'Please put the blocks away.',
+    existingTranslations: [{ translation: longText }],
+    tone: 'Default',
+    useFewerWords: false,
+  });
+
+  assert.equal(prompt.includes('tail-marker.'), false, 'oversized verbatim text should be truncated in the prompt');
+  assert.match(prompt, /Already shown suggestions[\s\S]*1\. "A very long earlier suggestion .*…"/);
+
+  const validation = validateGeminiResponse({
+    mode: 'moreIdeas',
+    existingTranslations: [{ translation: longText }],
+    responseText: JSON.stringify([
+      { translation: longText },
+      { translation: 'Fresh short suggestion.' },
+    ]),
+  });
+
+  assert.equal(validation.ok, true);
+  assert.equal(validation.code, 'partial_success');
+  assert.deepEqual(validation.suggestions, [{ translation: 'Fresh short suggestion.' }]);
+});
+
+test('buildTranslationPrompt tolerates non-array existingTranslations and whitespace-only Interest Based interest', () => {
+  assert.doesNotThrow(() => {
+    const prompt = buildTranslationPrompt({
+      text: 'Please put the blocks away.',
+      existingTranslations: null,
+      tone: 'Default',
+      useFewerWords: false,
+    });
+    assert.doesNotMatch(prompt, /Already shown suggestions/);
+  });
+
+  const whitespaceTone = getToneInstruction('Interest Based', '   ', { isFollowUp: true });
+  assert.match(whitespaceTone, /Fall back to natural, warm, low-pressure Default wording/i);
+  assert.doesNotMatch(whitespaceTone, /aim to generate 4 distinct interest-grounded candidates/i);
+
+  const followUpPrompt = buildTranslationPrompt({
+    text: 'Please put the blocks away.',
+    existingTranslations: [{ translation: 'The blocks have a spot on the shelf.' }],
+    tone: 'Interest Based',
+    interest: '   ',
+    useFewerWords: false,
+  });
+  assert.match(followUpPrompt, /Write 3-4 genuinely new alternatives/);
+  assert.doesNotMatch(followUpPrompt, /Write 4 genuinely new alternatives/);
+});
+

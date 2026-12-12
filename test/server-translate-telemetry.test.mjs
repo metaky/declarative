@@ -468,3 +468,152 @@ test('sets has_interest to false when tone is not Interest Based even if interes
     assert.doesNotMatch(JSON.stringify(built), /Minecraft|Brush|teeth/i);
   });
 });
+
+test('salvages 1 to 2 unique More Ideas suggestions with HTTP 200 and partial_success telemetry', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: () => Promise.resolve(successfulSdkResponse({
+          text: JSON.stringify([
+            { translation: 'The blocks have a spot on the shelf.' },
+            { translation: 'The shelf is ready for the blocks.' },
+            { translation: 'The basket can hold the extra blocks.' },
+          ]),
+        })),
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'moreIdeas',
+      text: 'Please put the blocks away.',
+      tone: 'Default',
+      existingTranslations: [
+        { translation: 'The blocks have a spot on the shelf.' },
+        { translation: 'The shelf is ready for the blocks.' },
+      ],
+    }, '203.0.113.47');
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(JSON.parse(response.body), [
+      { translation: 'The basket can hold the extra blocks.' },
+    ]);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.mode, 'moreIdeas');
+    assert.equal(built.outcome, 'partial_success');
+    assert.equal(built.suggestion_count, 1);
+    assert.equal(built.avg_output_word_count, 7);
+  });
+});
+
+test('trims 5 unique More Ideas suggestions to 4 with HTTP 200 and success telemetry', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: () => Promise.resolve(successfulSdkResponse({
+          text: JSON.stringify([
+            { translation: 'Idea one.' },
+            { translation: 'Idea two.' },
+            { translation: 'Idea three.' },
+            { translation: 'Idea four.' },
+            { translation: 'Idea five.' },
+          ]),
+        })),
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'moreIdeas',
+      text: 'Please put the blocks away.',
+      existingTranslations: [{ translation: 'Earlier idea.' }],
+    }, '203.0.113.48');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(JSON.parse(response.body).length, 4);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'success');
+    assert.equal(built.suggestion_count, 4);
+  });
+});
+
+test('deduplicates More Ideas against all 60 validated existingTranslations while keeping prompt verbatim history bounded to 16', async () => {
+  const capturedPrompts = [];
+  const existingTranslations = Array.from({ length: 60 }, (_, index) => ({
+    translation: `Prior suggestion ${index + 1}.`,
+  }));
+
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: (params) => {
+          capturedPrompts.push(params.contents);
+          return Promise.resolve(successfulSdkResponse({
+            text: JSON.stringify([
+              { translation: 'Prior suggestion 1.' },
+              { translation: 'Prior suggestion 25.' },
+              { translation: 'Fresh idea alpha.' },
+              { translation: 'Fresh idea beta.' },
+            ]),
+          }));
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'moreIdeas',
+      text: 'Please put the blocks away.',
+      tone: 'Interest Based',
+      interest: 'Dinosaurs',
+      existingTranslations,
+    }, '203.0.113.49');
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(JSON.parse(response.body), [
+      { translation: 'Fresh idea alpha.' },
+      { translation: 'Fresh idea beta.' },
+    ]);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'partial_success');
+    assert.equal(built.suggestion_count, 2);
+
+    assert.equal(capturedPrompts.length, 1);
+    assert.equal(capturedPrompts[0].includes('"Prior suggestion 45."'), true);
+    assert.equal(capturedPrompts[0].includes('"Prior suggestion 60."'), true);
+    assert.equal(capturedPrompts[0].includes('"Prior suggestion 44."'), false);
+    assert.equal(capturedPrompts[0].includes('"Prior suggestion 1."'), false);
+    assert.match(capturedPrompts[0], /Write 4 genuinely new alternatives/);
+  });
+});
+
+test('returns HTTP 500 output_count_failure when More Ideas deduplication leaves zero unique suggestions', async () => {
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: () => Promise.resolve(successfulSdkResponse({
+          text: JSON.stringify([
+            { translation: 'The blocks have a spot on the shelf.' },
+            { translation: 'The shelf is ready for the blocks.' },
+          ]),
+        })),
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'moreIdeas',
+      text: 'Please put the blocks away.',
+      existingTranslations: [
+        { translation: 'The blocks have a spot on the shelf.' },
+        { translation: 'The shelf is ready for the blocks.' },
+      ],
+    }, '203.0.113.50');
+
+    assert.equal(response.statusCode, 500);
+    assert.deepEqual(JSON.parse(response.body), { error: 'AI translation unavailable.' });
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'output_count_failure');
+    assert.equal(built.suggestion_count, 0);
+  });
+});
