@@ -33,9 +33,10 @@ async function collectFiles(dir) {
 
 /**
  * Generates .br (Brotli quality 11) and .gz (Gzip level 9) sidecar files
- * for all compressible text assets under assetsDir.
+ * for compressible text assets strictly above `threshold` bytes under assetsDir,
+ * emitting each sidecar only when it is strictly smaller than the raw asset.
  */
-export async function precompressAssetsDir(assetsDir) {
+export async function precompressAssetsDir(assetsDir, { threshold = 1024 } = {}) {
   const allFiles = await collectFiles(assetsDir);
   const targets = allFiles.filter((filePath) =>
     PRECOMPRESS_EXTENSIONS.has(path.extname(filePath).toLowerCase())
@@ -45,6 +46,10 @@ export async function precompressAssetsDir(assetsDir) {
   await Promise.all(
     targets.map(async (filePath) => {
       const raw = await fs.readFile(filePath);
+      if (raw.length <= threshold) {
+        return;
+      }
+
       const [brBuffer, gzBuffer] = await Promise.all([
         brotliCompressAsync(raw, {
           params: {
@@ -56,17 +61,27 @@ export async function precompressAssetsDir(assetsDir) {
         gzipAsync(raw, { level: 9 }),
       ]);
 
-      await Promise.all([
-        fs.writeFile(`${filePath}.br`, brBuffer),
-        fs.writeFile(`${filePath}.gz`, gzBuffer),
-      ]);
+      const writes = [];
+      const emitBr = brBuffer.length < raw.length;
+      const emitGz = gzBuffer.length < raw.length;
 
-      results.push({
-        filePath,
-        rawBytes: raw.length,
-        brBytes: brBuffer.length,
-        gzBytes: gzBuffer.length,
-      });
+      if (emitBr) {
+        writes.push(fs.writeFile(`${filePath}.br`, brBuffer));
+      }
+      if (emitGz) {
+        writes.push(fs.writeFile(`${filePath}.gz`, gzBuffer));
+      }
+
+      await Promise.all(writes);
+
+      if (emitBr || emitGz) {
+        results.push({
+          filePath,
+          rawBytes: raw.length,
+          brBytes: emitBr ? brBuffer.length : null,
+          gzBytes: emitGz ? gzBuffer.length : null,
+        });
+      }
     })
   );
 

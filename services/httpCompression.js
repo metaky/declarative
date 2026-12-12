@@ -23,7 +23,7 @@ const MAX_DYNAMIC_BUFFER_BYTES = 5 * 1024 * 1024; // 5 MiB safety cap
 /**
  * Parses an HTTP Accept-Encoding header per RFC 9110 and chooses the best
  * supported encoding from availableEncodings (preferring br over gzip on ties).
- * Returns null if no supported encoding is acceptable (identity fallback).
+ * Returns null if no supported encoding is acceptable or identity has strictly higher q.
  */
 export function negotiateEncoding(acceptEncodingHeader, availableEncodings = ENCODING_PRIORITY) {
   if (!acceptEncodingHeader || typeof acceptEncodingHeader !== 'string') {
@@ -43,18 +43,30 @@ export function negotiateEncoding(acceptEncodingHeader, availableEncodings = ENC
     if (!part) continue;
 
     const segments = part.split(';').map((s) => s.trim());
-    const coding = segments[0].toLowerCase();
+    let coding = segments[0].toLowerCase();
     if (!coding) continue;
+    if (coding === 'x-gzip') {
+      coding = 'gzip';
+    }
 
     let q = 1;
+    let invalidQ = false;
     for (let i = 1; i < segments.length; i += 1) {
-      const match = /^q\s*=\s*([01](?:\.\d{0,3})?|\.\d{1,3})$/i.exec(segments[i]);
-      if (match) {
-        q = Number.parseFloat(match[1]);
-        if (Number.isNaN(q)) q = 0;
+      if (!/^q\s*=/i.test(segments[i])) continue;
+      const match = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?|\.\d{1,3})$/i.exec(segments[i]);
+      if (!match) {
+        invalidQ = true;
         break;
       }
+      q = Number.parseFloat(match[1]);
+      if (Number.isNaN(q) || q < 0 || q > 1) {
+        invalidQ = true;
+        break;
+      }
+      break;
     }
+
+    if (invalidQ) continue;
 
     if (coding === '*') {
       wildcardQ = q;
@@ -80,6 +92,10 @@ export function negotiateEncoding(acceptEncodingHeader, availableEncodings = ENC
       bestQ = q;
       bestEncoding = encoding;
     }
+  }
+
+  if (parsed.has('identity') && parsed.get('identity') > bestQ) {
+    return null;
   }
 
   return bestEncoding;
@@ -116,16 +132,67 @@ function appendEncodingToEtag(etag, encoding) {
   return `W/${withoutClosing}-${encoding}"`;
 }
 
+function normalizeWeakEtag(etag) {
+  const trimmed = String(etag || '').trim();
+  return trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed;
+}
+
+function ifNoneMatchMatches(ifNoneMatchHeader, targetEtag) {
+  if (!ifNoneMatchHeader || !targetEtag) return false;
+  const trimmedHeader = String(ifNoneMatchHeader).trim();
+  if (trimmedHeader === '*') return true;
+
+  const normalizedTarget = normalizeWeakEtag(targetEtag);
+  const candidates = trimmedHeader.match(/(?:W\/)?"[^"]*"/g);
+  if (!candidates) return false;
+
+  return candidates.some((candidate) => normalizeWeakEtag(candidate) === normalizedTarget);
+}
+
+/**
+ * Applies Content-Encoding and original Content-Type headers prepared by
+ * createPrecompressedStaticMiddleware once express.static confirms a file response.
+ */
+export function applyPrecompressedStaticHeaders(res) {
+  const precompressed = res?.locals?.precompressed;
+  if (!precompressed) return;
+  res.setHeader('Content-Encoding', precompressed.encoding);
+  res.setHeader('Content-Type', precompressed.contentType);
+}
+
 /**
  * Serves build-time pre-compressed .br or .gz sidecar files from distDir
  * before falling back to express.static uncompressed files.
+ * Scoped to `prefix` (default `/assets/`) so root routes like /sw.js or /manifest.json
+ * never incur stat calls or risk bypassing Cache-Control rules.
  * Always adds Vary: Accept-Encoding for compressible static files.
  */
-export function createPrecompressedStaticMiddleware(distDir) {
+export function createPrecompressedStaticMiddleware(distDir, { prefix = '/assets/' } = {}) {
   const resolvedDistDir = path.resolve(distDir);
   const distPrefix = resolvedDistDir.endsWith(path.sep)
     ? resolvedDistDir
     : `${resolvedDistDir}${path.sep}`;
+  const availabilityCache = new Map();
+
+  async function getFileAvailability(rawFilePath) {
+    if (availabilityCache.has(rawFilePath)) {
+      return availabilityCache.get(rawFilePath);
+    }
+
+    const [hasRaw, hasBr, hasGz] = await Promise.all([
+      isRegularFile(rawFilePath),
+      isRegularFile(`${rawFilePath}.br`),
+      isRegularFile(`${rawFilePath}.gz`),
+    ]);
+    const entry = { hasRaw, hasBr, hasGz };
+
+    // Cache positive lookups (content-hashed dist/assets/ files are immutable per process)
+    if (hasRaw || hasBr || hasGz) {
+      availabilityCache.set(rawFilePath, entry);
+    }
+
+    return entry;
+  }
 
   return async function precompressedStaticMiddleware(req, res, next) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -136,6 +203,10 @@ export function createPrecompressedStaticMiddleware(distDir) {
     try {
       decodedPath = decodeURIComponent(req.path);
     } catch {
+      return next();
+    }
+
+    if (prefix && !decodedPath.startsWith(prefix)) {
       return next();
     }
 
@@ -151,12 +222,7 @@ export function createPrecompressedStaticMiddleware(distDir) {
       return next();
     }
 
-    const [hasRaw, hasBr, hasGz] = await Promise.all([
-      isRegularFile(rawFilePath),
-      isRegularFile(`${rawFilePath}.br`),
-      isRegularFile(`${rawFilePath}.gz`),
-    ]);
-
+    const { hasRaw, hasBr, hasGz } = await getFileAvailability(rawFilePath);
     if (!hasRaw && !hasBr && !hasGz) {
       return next();
     }
@@ -182,8 +248,10 @@ export function createPrecompressedStaticMiddleware(distDir) {
     const queryPart = qIdx === -1 ? '' : req.url.slice(qIdx);
 
     req.url = `${pathnamePart}${sidecarExt}${queryPart}`;
-    res.setHeader('Content-Encoding', chosen);
-    res.setHeader('Content-Type', contentType);
+    res.locals.precompressed = {
+      encoding: chosen,
+      contentType,
+    };
     return next();
   };
 }
@@ -192,13 +260,95 @@ export function createPrecompressedStaticMiddleware(distDir) {
  * Dynamic HTTP compression middleware for Express 5.
  * Compresses non-precompressed compressible responses strictly above `threshold` bytes
  * using Brotli (preferred) or Gzip, sets accurate Content-Length and variant ETag,
- * and always sets Vary: Accept-Encoding on compressible responses.
+ * supports conditional If-None-Match (304) against variant ETags, bypasses 206/Content-Range,
+ * skips buffering for HEAD/identity clients, and always sets Vary: Accept-Encoding on
+ * compressible responses.
  */
 export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
   return function dynamicCompressionMiddleware(req, res, next) {
     const origWrite = res.write.bind(res);
     const origEnd = res.end.bind(res);
     const origWriteHead = res.writeHead.bind(res);
+    const origFlushHeaders = typeof res.flushHeaders === 'function' ? res.flushHeaders.bind(res) : null;
+
+    function ensureVaryBeforeHeaders() {
+      if (res.headersSent) return;
+      const cacheControl = res.getHeader('Cache-Control');
+      if (cacheControl && /\bno-transform\b/i.test(String(cacheControl))) {
+        return;
+      }
+      const contentType = res.getHeader('Content-Type');
+      if (contentType && isCompressibleContentType(String(contentType))) {
+        res.vary('Accept-Encoding');
+      }
+    }
+
+    const preNegotiated =
+      req.method === 'HEAD'
+        ? null
+        : negotiateEncoding(req.headers['accept-encoding'], ENCODING_PRIORITY);
+
+    // Zero-buffering path for HEAD or clients that do not accept br/gzip (e.g. identity):
+    // still add Vary: Accept-Encoding on compressible responses before headers are flushed.
+    if (!preNegotiated) {
+      function restoreNoBufferMethods() {
+        res.writeHead = origWriteHead;
+        res.write = origWrite;
+        res.end = origEnd;
+        if (origFlushHeaders) {
+          res.flushHeaders = origFlushHeaders;
+        }
+      }
+
+      if (origFlushHeaders) {
+        res.flushHeaders = function varyOnlyFlushHeaders() {
+          ensureVaryBeforeHeaders();
+          restoreNoBufferMethods();
+          return origFlushHeaders();
+        };
+      }
+
+      res.writeHead = function varyOnlyWriteHead(statusCode, statusMessageOrHeaders, maybeHeaders) {
+        let statusMessage;
+        let headers;
+        if (typeof statusMessageOrHeaders === 'string') {
+          statusMessage = statusMessageOrHeaders;
+          headers = maybeHeaders;
+        } else {
+          headers = statusMessageOrHeaders;
+        }
+        if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+          for (const [key, value] of Object.entries(headers)) {
+            if (value !== undefined) {
+              res.setHeader(key, value);
+            }
+          }
+        }
+        if (statusCode >= 400 && res.locals?.precompressed && !res.headersSent) {
+          res.removeHeader('Content-Encoding');
+        }
+        ensureVaryBeforeHeaders();
+        restoreNoBufferMethods();
+        if (statusMessage !== undefined) {
+          return origWriteHead(statusCode, statusMessage);
+        }
+        return origWriteHead(statusCode);
+      };
+
+      res.write = function varyOnlyWrite(chunk, encodingOrCb, maybeCb) {
+        ensureVaryBeforeHeaders();
+        restoreNoBufferMethods();
+        return origWrite(chunk, encodingOrCb, maybeCb);
+      };
+
+      res.end = function varyOnlyEnd(chunkOrCb, encodingOrCb, maybeCb) {
+        ensureVaryBeforeHeaders();
+        restoreNoBufferMethods();
+        return origEnd(chunkOrCb, encodingOrCb, maybeCb);
+      };
+
+      return next();
+    }
 
     let passThrough = false;
     let bufferedBytes = 0;
@@ -210,6 +360,9 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
       res.writeHead = origWriteHead;
       res.write = origWrite;
       res.end = origEnd;
+      if (origFlushHeaders) {
+        res.flushHeaders = origFlushHeaders;
+      }
     }
 
     function flushPendingWriteHead() {
@@ -224,7 +377,33 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
       }
     }
 
-    function shouldBypassImmediately() {
+    if (origFlushHeaders) {
+      res.flushHeaders = function patchedFlushHeaders() {
+        if (!passThrough) {
+          ensureVaryBeforeHeaders();
+          flushPendingWriteHead();
+        }
+        return origFlushHeaders();
+      };
+    }
+
+    function isNonCompressibleStatus(statusCode) {
+      return statusCode < 200 || statusCode === 204 || statusCode === 206 || statusCode === 304;
+    }
+
+    function shouldBypassImmediately(statusCode = res.statusCode) {
+      if (res.headersSent) {
+        return true;
+      }
+
+      if (isNonCompressibleStatus(statusCode)) {
+        return true;
+      }
+
+      if (res.getHeader('Content-Range')) {
+        return true;
+      }
+
       const existingEncoding = res.getHeader('Content-Encoding');
       if (existingEncoding && String(existingEncoding).toLowerCase() !== 'identity') {
         return true;
@@ -244,6 +423,7 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
     }
 
     function switchToPassThrough() {
+      ensureVaryBeforeHeaders();
       passThrough = true;
       flushPendingWriteHead();
       for (const buf of chunks) {
@@ -264,7 +444,7 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
         headers = statusMessageOrHeaders;
       }
 
-      if (headers && typeof headers === 'object') {
+      if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
         for (const [key, value] of Object.entries(headers)) {
           if (value !== undefined) {
             res.setHeader(key, value);
@@ -272,7 +452,16 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
         }
       }
 
-      if (passThrough || shouldBypassImmediately()) {
+      // If an error response (e.g. 416) fires after precompressed headers were staged,
+      // clear Content-Encoding so error bodies are never mislabeled as compressed.
+      if (statusCode >= 400 && res.locals?.precompressed && !res.headersSent) {
+        res.removeHeader('Content-Encoding');
+      }
+
+      if (passThrough || shouldBypassImmediately(statusCode)) {
+        if (!res.headersSent) {
+          ensureVaryBeforeHeaders();
+        }
         restoreResponseMethods();
         if (statusMessage !== undefined) {
           return origWriteHead(statusCode, statusMessage);
@@ -297,6 +486,16 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
 
       if (!passThrough && shouldBypassImmediately()) {
         switchToPassThrough();
+      }
+
+      if (!passThrough) {
+        const rawLengthHeader = res.getHeader('Content-Length');
+        if (rawLengthHeader !== undefined && rawLengthHeader !== '') {
+          const declaredLength = Number(rawLengthHeader);
+          if (Number.isFinite(declaredLength) && (declaredLength <= threshold || declaredLength > MAX_DYNAMIC_BUFFER_BYTES)) {
+            switchToPassThrough();
+          }
+        }
       }
 
       if (passThrough) {
@@ -336,7 +535,7 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
         }
       }
 
-      if (passThrough) {
+      if (passThrough || res.headersSent) {
         return origEnd(chunkOrCb, encodingOrCb, maybeCb);
       }
 
@@ -356,6 +555,8 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
       const compressible = isCompressibleContentType(contentType ? String(contentType) : '');
       const cacheControl = res.getHeader('Cache-Control');
       const noTransform = Boolean(cacheControl && /\bno-transform\b/i.test(String(cacheControl)));
+      const hasContentRange = Boolean(res.getHeader('Content-Range'));
+      const nonCompressibleStatus = isNonCompressibleStatus(res.statusCode);
 
       if (alreadyEncoded || !compressible || noTransform) {
         flushPendingWriteHead();
@@ -365,19 +566,42 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
       // Every compressible response (including uncompressed/identity fallbacks) must include Vary: Accept-Encoding.
       res.vary('Accept-Encoding');
 
-      const noBodyStatus = res.statusCode === 204 || res.statusCode === 304;
-      const chosen =
-        req.method === 'HEAD' || noBodyStatus || rawBuffer.length <= threshold
-          ? null
-          : negotiateEncoding(req.headers['accept-encoding'], ENCODING_PRIORITY);
-
-      if (!chosen) {
+      if (
+        nonCompressibleStatus ||
+        hasContentRange ||
+        rawBuffer.length <= threshold ||
+        rawBuffer.length > MAX_DYNAMIC_BUFFER_BYTES
+      ) {
         flushPendingWriteHead();
         return rawBuffer.length > 0 ? origEnd(rawBuffer, cb) : origEnd(cb);
       }
 
+      const currentEtag = res.getHeader('ETag');
+      const variantEtag = currentEtag ? appendEncodingToEtag(String(currentEtag), preNegotiated) : null;
+      const ifNoneMatch = req.headers['if-none-match'];
+
+      if (
+        variantEtag &&
+        ifNoneMatch &&
+        req.method === 'GET' &&
+        res.statusCode === 200 &&
+        ifNoneMatchMatches(String(ifNoneMatch), variantEtag)
+      ) {
+        res.statusCode = 304;
+        if (pendingWriteHead) {
+          pendingWriteHead.statusCode = 304;
+        }
+        res.setHeader('ETag', variantEtag);
+        res.removeHeader('Content-Length');
+        res.removeHeader('Content-Type');
+        res.removeHeader('Content-Encoding');
+        res.removeHeader('Accept-Ranges');
+        flushPendingWriteHead();
+        return origEnd(cb);
+      }
+
       const compressPromise =
-        chosen === 'br'
+        preNegotiated === 'br'
           ? brotliCompressAsync(rawBuffer, {
               params: {
                 [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
@@ -390,12 +614,16 @@ export function createDynamicCompressionMiddleware({ threshold = 1024 } = {}) {
       compressPromise
         .then((compressed) => {
           if (res.destroyed || res.writableEnded) return;
-          res.setHeader('Content-Encoding', chosen);
+          if (compressed.length >= rawBuffer.length) {
+            flushPendingWriteHead();
+            origEnd(rawBuffer, cb);
+            return;
+          }
+          res.setHeader('Content-Encoding', preNegotiated);
           res.setHeader('Content-Length', compressed.length);
           res.removeHeader('Accept-Ranges');
-          const currentEtag = res.getHeader('ETag');
-          if (currentEtag) {
-            res.setHeader('ETag', appendEncodingToEtag(String(currentEtag), chosen));
+          if (variantEtag) {
+            res.setHeader('ETag', variantEtag);
           }
           flushPendingWriteHead();
           origEnd(compressed, cb);

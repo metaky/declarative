@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -42,9 +43,9 @@ async function findAvailablePort() {
   return port;
 }
 
-function requestHttp(port, pathname, headers = {}) {
+function requestHttp(port, pathname, headers = {}, method = 'GET') {
   return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, path: pathname, headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
@@ -57,6 +58,7 @@ function requestHttp(port, pathname, headers = {}) {
       });
     });
     req.on('error', reject);
+    req.end();
   });
 }
 
@@ -112,10 +114,11 @@ async function stopServer(child) {
   await stopped;
 }
 
-test('negotiateEncoding prefers br over gzip and respects q-values and identity', () => {
+test('negotiateEncoding prefers br over gzip and respects RFC 9110 q-values, x-gzip, and identity', () => {
   assert.equal(negotiateEncoding('gzip, deflate, br'), 'br');
   assert.equal(negotiateEncoding('br, gzip'), 'br');
   assert.equal(negotiateEncoding('gzip'), 'gzip');
+  assert.equal(negotiateEncoding('x-gzip'), 'gzip');
   assert.equal(negotiateEncoding('br'), 'br');
   assert.equal(negotiateEncoding('identity'), null);
   assert.equal(negotiateEncoding(''), null);
@@ -127,6 +130,15 @@ test('negotiateEncoding prefers br over gzip and respects q-values and identity'
   assert.equal(negotiateEncoding('*;q=0'), null);
   assert.equal(negotiateEncoding('br, gzip', ['gzip']), 'gzip');
   assert.equal(negotiateEncoding('br', ['gzip']), null);
+
+  // Strict RFC 9110 qvalue validation & explicit identity precedence
+  assert.equal(negotiateEncoding('br;q=1.5, gzip;q=0.8'), 'gzip');
+  assert.equal(negotiateEncoding('br;q=1.5'), null);
+  assert.equal(negotiateEncoding('br;q=invalid, gzip;q=0.5'), 'gzip');
+  assert.equal(negotiateEncoding('identity;q=1, gzip;q=0.5'), null);
+  assert.equal(negotiateEncoding('identity;q=0.9, br;q=0.4, gzip;q=0.6'), null);
+  assert.equal(negotiateEncoding('identity;q=0.5, gzip;q=0.9'), 'gzip');
+  assert.equal(negotiateEncoding('identity;q=1, gzip;q=1'), 'gzip');
 });
 
 test('isCompressibleContentType matches text/JSON/SVG/XML and excludes binary formats', () => {
@@ -148,14 +160,18 @@ test('isCompressibleContentType matches text/JSON/SVG/XML and excludes binary fo
   assert.equal(isCompressibleContentType(''), false);
 });
 
-test('precompressAssetsDir emits .br and .gz sidecars for text assets and skips binary files', async () => {
+test('precompressAssetsDir emits .br and .gz sidecars for compressible text > 1024 B and skips binary, tiny, or incompressible files', async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'declarative-precompress-'));
   try {
     const sampleJs = 'export const msg = "Declarative language helps connection";\n'.repeat(80);
     const sampleCss = '.hero { color: #1b2a4a; background: #faf8f5; }\n'.repeat(80);
     const sampleSvg = '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8"/></svg>'.repeat(20);
-    const sampleJson = JSON.stringify({ items: Array.from({ length: 40 }, (_, i) => `item-${i}`) });
+    const sampleJson = JSON.stringify({
+      items: Array.from({ length: 120 }, (_, i) => `declarative-item-${i}`),
+    });
     const sampleTxt = 'Declarative text asset content.\n'.repeat(60);
+    const tinyJs = 'export const x = 1;\n';
+    const incompressibleBytes = crypto.randomBytes(2048);
     const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
     const fakeWoff2 = Buffer.from('wOF2-binary-font-data');
 
@@ -165,6 +181,8 @@ test('precompressAssetsDir emits .br and .gz sidecars for text assets and skips 
       fs.writeFile(path.join(tempDir, 'icon.svg'), sampleSvg),
       fs.writeFile(path.join(tempDir, 'data.json'), sampleJson),
       fs.writeFile(path.join(tempDir, 'notes.txt'), sampleTxt),
+      fs.writeFile(path.join(tempDir, 'tiny.js'), tinyJs),
+      fs.writeFile(path.join(tempDir, 'random.txt'), incompressibleBytes),
       fs.writeFile(path.join(tempDir, 'logo.png'), fakePng),
       fs.writeFile(path.join(tempDir, 'font.woff2'), fakeWoff2),
     ]);
@@ -186,6 +204,10 @@ test('precompressAssetsDir emits .br and .gz sidecars for text assets and skips 
       assert.ok(gzBuf.length < Buffer.byteLength(expected), `${name}.gz should be smaller than raw`);
     }
 
+    assert.equal(await fileExists(path.join(tempDir, 'tiny.js.br')), false);
+    assert.equal(await fileExists(path.join(tempDir, 'tiny.js.gz')), false);
+    assert.equal(await fileExists(path.join(tempDir, 'random.txt.br')), false);
+    assert.equal(await fileExists(path.join(tempDir, 'random.txt.gz')), false);
     assert.equal(await fileExists(path.join(tempDir, 'logo.png.br')), false);
     assert.equal(await fileExists(path.join(tempDir, 'logo.png.gz')), false);
     assert.equal(await fileExists(path.join(tempDir, 'font.woff2.br')), false);
@@ -195,7 +217,7 @@ test('precompressAssetsDir emits .br and .gz sidecars for text assets and skips 
   }
 });
 
-test('dynamic compression middleware compresses JSON > 1024 B, skips <= 1024 B, and merges Vary', async () => {
+test('dynamic compression middleware handles JSON, Vary merging, 206 Range bypass, variant ETag 304, HEAD, and flushHeaders', async () => {
   const app = express();
   app.use((req, res, next) => {
     res.setHeader('Vary', 'Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site');
@@ -213,6 +235,20 @@ test('dynamic compression middleware compresses JSON > 1024 B, skips <= 1024 B, 
   app.get('/small.json', (req, res) => {
     res.json({ status: 'ok' });
   });
+  app.get('/partial.txt', (req, res) => {
+    const slice = 'A'.repeat(1500);
+    res.status(206);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Range', 'bytes 0-1499/3000');
+    res.setHeader('Content-Length', String(slice.length));
+    res.end(slice);
+  });
+  app.get('/flushed.txt', (req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.flushHeaders();
+    res.write('Flushed chunk '.repeat(120));
+    res.end('done');
+  });
 
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -225,16 +261,56 @@ test('dynamic compression middleware compresses JSON > 1024 B, skips <= 1024 B, 
     assert.equal(Number(largeBr.headers['content-length']), largeBr.buffer.length);
     assert.equal(varyIncludes(largeBr.headers.vary, 'Accept-Encoding'), true);
     assert.equal(varyIncludes(largeBr.headers.vary, 'Sec-Fetch-Site'), true);
+    assert.ok(largeBr.headers.etag);
+
+    // Conditional 304 with matching variant ETag
+    const largeBr304 = await requestHttp(port, '/large.json', {
+      'Accept-Encoding': 'br, gzip',
+      'If-None-Match': largeBr.headers.etag,
+    });
+    assert.equal(largeBr304.statusCode, 304);
+    assert.equal(largeBr304.buffer.length, 0);
+    assert.equal(largeBr304.headers.etag, largeBr.headers.etag);
+    assert.equal(varyIncludes(largeBr304.headers.vary, 'Accept-Encoding'), true);
+
+    // Non-matching encoding variant ETag must return 200 with requested encoding
+    const largeGzipMismatch = await requestHttp(port, '/large.json', {
+      'Accept-Encoding': 'gzip',
+      'If-None-Match': largeBr.headers.etag,
+    });
+    assert.equal(largeGzipMismatch.statusCode, 200);
+    assert.equal(largeGzipMismatch.headers['content-encoding'], 'gzip');
+    assert.notEqual(largeGzipMismatch.headers.etag, largeBr.headers.etag);
 
     const largeIdentity = await requestHttp(port, '/large.json', { 'Accept-Encoding': 'identity' });
     assert.equal(largeIdentity.headers['content-encoding'], undefined);
     assert.equal(varyIncludes(largeIdentity.headers.vary, 'Accept-Encoding'), true);
     assert.deepEqual(zlib.brotliDecompressSync(largeBr.buffer), largeIdentity.buffer);
 
+    // HEAD request must not send a body and must still advertise Vary: Accept-Encoding
+    const largeHead = await requestHttp(port, '/large.json', { 'Accept-Encoding': 'br, gzip' }, 'HEAD');
+    assert.equal(largeHead.statusCode, 200);
+    assert.equal(largeHead.buffer.length, 0);
+    assert.equal(varyIncludes(largeHead.headers.vary, 'Accept-Encoding'), true);
+
     const smallBr = await requestHttp(port, '/small.json', { 'Accept-Encoding': 'br, gzip' });
     assert.equal(smallBr.statusCode, 200);
     assert.equal(smallBr.headers['content-encoding'], undefined);
     assert.equal(varyIncludes(smallBr.headers.vary, 'Accept-Encoding'), true);
+
+    // 206 Partial Content / Content-Range must NEVER be dynamically compressed
+    const partialRes = await requestHttp(port, '/partial.txt', { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(partialRes.statusCode, 206);
+    assert.equal(partialRes.headers['content-encoding'], undefined);
+    assert.equal(partialRes.headers['content-range'], 'bytes 0-1499/3000');
+    assert.equal(partialRes.buffer.length, 1500);
+    assert.equal(varyIncludes(partialRes.headers.vary, 'Accept-Encoding'), true);
+
+    // Early res.flushHeaders() must not throw ERR_HTTP_HEADERS_SENT
+    const flushedRes = await requestHttp(port, '/flushed.txt', { 'Accept-Encoding': 'br, gzip' });
+    assert.equal(flushedRes.statusCode, 200);
+    assert.equal(flushedRes.headers['content-encoding'], undefined);
+    assert.ok(flushedRes.buffer.toString('utf8').endsWith('done'));
   } finally {
     await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
@@ -380,6 +456,79 @@ test('built dist and server.js serve pre-compressed /assets/* and dynamically co
       'If-None-Match': jsBrFirst.headers.etag,
     });
     assert.equal(jsBrNotModified.statusCode, 304);
+    assert.equal(varyIncludes(jsBrNotModified.headers.vary, 'Accept-Encoding'), true);
+
+    // Conditional request (If-None-Match) works on dynamically compressed routes (/ and /llms.txt)
+    for (const dynamicPath of ['/', '/llms.txt']) {
+      const firstBr = await requestHttp(port, dynamicPath, { 'Accept-Encoding': 'br, gzip' });
+      assert.equal(firstBr.statusCode, 200);
+      assert.equal(firstBr.headers['content-encoding'], 'br');
+      const notModified = await requestHttp(port, dynamicPath, {
+        'Accept-Encoding': 'br, gzip',
+        'If-None-Match': firstBr.headers.etag,
+      });
+      assert.equal(notModified.statusCode, 304, `${dynamicPath} expected 304 on matching br ETag`);
+      assert.equal(notModified.buffer.length, 0);
+      assert.equal(varyIncludes(notModified.headers.vary, 'Accept-Encoding'), true);
+
+      const gzipAfterBrEtag = await requestHttp(port, dynamicPath, {
+        'Accept-Encoding': 'gzip',
+        'If-None-Match': firstBr.headers.etag,
+      });
+      assert.equal(gzipAfterBrEtag.statusCode, 200, `${dynamicPath} must not 304 across encodings`);
+      assert.equal(gzipAfterBrEtag.headers['content-encoding'], 'gzip');
+    }
+
+    // Range request (206 Partial Content) on dynamically compressed static file must NOT be compressed
+    const llmsRaw = await requestHttp(port, '/llms.txt', { 'Accept-Encoding': 'identity' });
+    const llmsRange = await requestHttp(port, '/llms.txt', {
+      'Accept-Encoding': 'br, gzip',
+      Range: 'bytes=0-1499',
+    });
+    assert.equal(llmsRange.statusCode, 206);
+    assert.equal(llmsRange.headers['content-encoding'], undefined);
+    assert.equal(llmsRange.headers['content-range'], `bytes 0-1499/${llmsRaw.buffer.length}`);
+    assert.deepEqual(llmsRange.buffer, llmsRaw.buffer.subarray(0, 1500));
+
+    // Unsatisfiable Range (416) on pre-compressed asset must NOT be mislabeled Content-Encoding: br
+    const invalidRange = await requestHttp(port, `/assets/${entryJs}`, {
+      'Accept-Encoding': 'br, gzip',
+      Range: 'bytes=999999999-',
+    });
+    assert.equal(invalidRange.statusCode, 416);
+    assert.equal(invalidRange.headers['content-encoding'], undefined);
+
+    // HEAD requests work cleanly on both pre-compressed assets and dynamically compressed routes
+    const headJs = await requestHttp(port, `/assets/${entryJs}`, { 'Accept-Encoding': 'br, gzip' }, 'HEAD');
+    assert.equal(headJs.statusCode, 200);
+    assert.equal(headJs.buffer.length, 0);
+    assert.equal(headJs.headers['content-encoding'], 'br');
+    assert.match(String(headJs.headers['content-type']), /javascript/i);
+    assert.equal(Number(headJs.headers['content-length']), jsBrFirst.buffer.length);
+
+    const headRoot = await requestHttp(port, '/', { 'Accept-Encoding': 'br, gzip' }, 'HEAD');
+    assert.equal(headRoot.statusCode, 200);
+    assert.equal(headRoot.buffer.length, 0);
+    assert.equal(varyIncludes(headRoot.headers.vary, 'Accept-Encoding'), true);
+
+    // sw.js and 404.html are dynamically compressed with expected Cache-Control and parity
+    const [swBr, swId] = await Promise.all([
+      requestHttp(port, '/sw.js', { 'Accept-Encoding': 'br, gzip' }),
+      requestHttp(port, '/sw.js', { 'Accept-Encoding': 'identity' }),
+    ]);
+    assert.equal(swBr.statusCode, 200);
+    assert.equal(swBr.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+    assert.equal(swBr.headers['content-encoding'], 'br');
+    assert.deepEqual(zlib.brotliDecompressSync(swBr.buffer), swId.buffer);
+
+    const [notFoundBr, notFoundId] = await Promise.all([
+      requestHttp(port, '/does-not-exist-compression-check', { 'Accept-Encoding': 'br, gzip' }),
+      requestHttp(port, '/does-not-exist-compression-check', { 'Accept-Encoding': 'identity' }),
+    ]);
+    assert.equal(notFoundBr.statusCode, 404);
+    assert.equal(notFoundBr.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+    assert.equal(notFoundBr.headers['content-encoding'], 'br');
+    assert.deepEqual(zlib.brotliDecompressSync(notFoundBr.buffer), notFoundId.buffer);
 
     // Binary assets must NOT be compressed
     for (const pngPath of ['/og-image.png', '/icon-192.png']) {

@@ -8,6 +8,7 @@ import { buildThinkingConfig, resolveGeminiModelConfig } from './services/gemini
 import { createGeminiTranslationHandler } from './services/geminiTranslationHandler.js';
 import { createGeminiDemandRadarHandler } from './services/geminiDemandRadarHandler.js';
 import {
+    applyPrecompressedStaticHeaders,
     createDynamicCompressionMiddleware,
     createPrecompressedStaticMiddleware,
 } from './services/httpCompression.js';
@@ -857,7 +858,8 @@ app.use(express.static(DIST_DIR, {
     index: false,
     redirect: false,
     setHeaders: (res, localPath) => {
-        const basename = path.basename(localPath);
+        applyPrecompressedStaticHeaders(res);
+        const basename = path.basename(localPath).replace(/\.(?:br|gz)$/i, '');
         if (basename.endsWith('.html') || basename === 'sw.js') {
             // Never cache HTML pages or the service worker script
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
