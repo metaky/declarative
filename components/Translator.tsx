@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useId, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { trackEvent } from '../services/analytics';
 import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
@@ -6,8 +6,10 @@ import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, Varia
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
+import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
 import { DemandRadarPanel } from './DemandRadarPanel';
 import { useDemandRadar } from '../hooks/useDemandRadar';
+import { ModalDialog } from './ModalDialog';
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -286,14 +288,25 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   radarSignalsRef.current = liveRadarResult.signals;
 
   const [interest, setInterest] = useState('');
-  const hasLoadedInterestRef = useRef(false);
+  const [recentInterests, setRecentInterests] = useState<string[]>([]);
 
   const [useFewerWords, setUseFewerWords] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
+  const historyTitleId = useId();
+  const historyDescriptionId = useId();
+  const clearConfirmTitleId = useId();
+  const clearConfirmDescriptionId = useId();
+
   const resultsRef = useRef<HTMLDivElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
+  const recentButtonRef = useRef<HTMLButtonElement>(null);
+  const historyCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const clearHistoryButtonRef = useRef<HTMLButtonElement>(null);
+  const clearConfirmCancelRef = useRef<HTMLButtonElement>(null);
+  const interestInputRef = useRef<HTMLInputElement>(null);
+  const shouldFocusInterestInputRef = useRef(false);
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
   const toneHelpPointerIntentRef = useRef(false);
@@ -310,26 +323,17 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   });
 
   useEffect(() => {
-    try {
-      const savedInterest = localStorage.getItem('savedInterest') || '';
-      if (savedInterest) {
-        setInterest(savedInterest);
-      }
-    } catch (e) {
-      // Ignore errors
-    } finally {
-      hasLoadedInterestRef.current = true;
-    }
+    setRecentInterests(readRecentInterests());
   }, []);
 
   useEffect(() => {
-    if (!hasLoadedInterestRef.current) return;
-    try {
-      localStorage.setItem('savedInterest', interest);
-    } catch (e) {
-      // Ignore errors
+    if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
+      if (supportsFinePointer()) {
+        interestInputRef.current?.focus();
+      }
+      shouldFocusInterestInputRef.current = false;
     }
-  }, [interest]);
+  }, [tone]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -458,6 +462,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, [cancelActiveVariationRequest]);
 
+  const supportsFinePointer = useCallback(() => (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: fine)').matches)
+  ), []);
+
   const getCurrentRequestText = useCallback(() => inputValue.trim(), [inputValue]);
   const getCurrentInterest = useCallback(() => (
     tone === 'Interest Based' ? interest.trim() : undefined
@@ -466,10 +474,37 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const isInterestBasedMissingInterest = tone === 'Interest Based' && !interest.trim();
 
   const handleToneSelect = useCallback((toneName: string) => {
+    if (toneName === 'Interest Based') {
+      if (tone === 'Interest Based') {
+        if (supportsFinePointer()) {
+          interestInputRef.current?.focus();
+        }
+      } else {
+        shouldFocusInterestInputRef.current = supportsFinePointer();
+      }
+    } else {
+      shouldFocusInterestInputRef.current = false;
+    }
     setTone(toneName);
     setOpenToneHelp(null);
     resetVariationUi(false);
-  }, [resetVariationUi]);
+  }, [resetVariationUi, supportsFinePointer, tone]);
+
+  const handleInterestChipSelect = useCallback((chipValue: string) => {
+    setInterest(chipValue);
+    resetVariationUi(false);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
+
+  const handleClearInterest = useCallback(() => {
+    setInterest('');
+    resetVariationUi(false);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus();
+    }
+  }, [resetVariationUi, supportsFinePointer]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -500,6 +535,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
+    const currentInterest = getCurrentInterest();
+    if (tone === 'Interest Based' && currentInterest) {
+      setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
+    }
     setSubmittedRadarText(requestText);
     void analyzeSubmittedText(requestText);
     const nextRunId = createEntityId('history');
@@ -516,7 +555,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         mode: 'translate',
         existingTranslations: [],
         tone,
-        interest: getCurrentInterest(),
+        interest: currentInterest,
         useFewerWords,
         demandSignals: radarSignalsRef.current.map((s) => s.category),
       });
@@ -539,6 +578,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     if (!getCurrentRequestText() || isGeneratingMore || !currentRunId || isInterestBasedMissingInterest) return;
 
     const requestText = getCurrentRequestText();
+    const currentInterest = getCurrentInterest();
+    if (tone === 'Interest Based' && currentInterest) {
+      setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
+    }
     setIsGeneratingMore(true);
     setError(null);
 
@@ -548,7 +591,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         mode: 'moreIdeas',
         existingTranslations: translations,
         tone,
-        interest: getCurrentInterest(),
+        interest: currentInterest,
         useFewerWords,
         demandSignals: radarSignalsRef.current.map((s) => s.category),
       });
@@ -850,11 +893,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <div className="flex justify-between items-center mb-2">
               <label className="block font-semibold text-gray-800">Choose a Tone</label>
               <button
+                ref={recentButtonRef}
+                type="button"
                 onClick={() => setIsHistoryModalOpen(true)}
                 className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
                 aria-label="View History"
               >
-                <HistoryIcon className="w-4 h-4" />
+                <HistoryIcon className="w-4 h-4" aria-hidden="true" />
                 <span>Recent</span>
               </button>
             </div>
@@ -949,25 +994,93 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             </div>
 
             {tone === 'Interest Based' && (
-              <div className="w-full mt-4 animate-fade-in">
-                <input
-                  type="text"
-                  value={interest}
-                  onChange={(e) => {
-                    setInterest(e.target.value);
-                    resetVariationUi(false);
-                  }}
-                  disabled={isLoading}
-                  placeholder="e.g. Minecraft"
-                  aria-describedby={interestGuidanceId}
-                  maxLength={120}
-                  data-ph-mask="true"
-                  className="ph-no-capture w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow bg-gray-50 placeholder-gray-400"
-                />
-                <p id={interestGuidanceId} className="text-xs text-gray-500 mt-2 ml-1">
+              <div className="w-full mt-3 space-y-2.5 animate-fade-in">
+                <div className="relative">
+                  <input
+                    ref={interestInputRef}
+                    id="interest-based-input"
+                    type="text"
+                    value={interest}
+                    onChange={(e) => {
+                      setInterest(e.target.value);
+                      resetVariationUi(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        handleTranslate();
+                      }
+                    }}
+                    disabled={isLoading}
+                    placeholder="e.g. Minecraft"
+                    aria-label="Child's interest"
+                    aria-describedby={interestGuidanceId}
+                    maxLength={120}
+                    data-ph-mask="true"
+                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                  />
+                  {interest.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearInterest}
+                      disabled={isLoading}
+                      aria-label="Clear interest"
+                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                {recentInterests.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent interests">
+                    <span className="text-xs font-medium text-gray-500 mr-0.5">Recent:</span>
+                    {recentInterests.map((recentItem) => {
+                      const isActive = interest.trim().toLowerCase() === recentItem.toLowerCase();
+                      return (
+                        <button
+                          key={recentItem}
+                          type="button"
+                          onClick={() => handleInterestChipSelect(recentItem)}
+                          disabled={isLoading}
+                          data-ph-mask="true"
+                          className={`ph-no-capture rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                            ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                            : 'bg-sky-50 text-sky-700 border border-sky-100 hover:bg-sky-100'
+                            }`}
+                        >
+                          {recentItem}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5" aria-label="Starter interests">
+                  <span className="text-xs font-medium text-gray-500 mr-0.5">Try:</span>
+                  {STARTER_INTEREST_CHIPS.map((starterChip) => {
+                    const isActive = interest.trim().toLowerCase() === starterChip.toLowerCase();
+                    return (
+                      <button
+                        key={starterChip}
+                        type="button"
+                        onClick={() => handleInterestChipSelect(starterChip)}
+                        disabled={isLoading}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                          ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200/80'
+                          }`}
+                      >
+                        {starterChip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p id={interestGuidanceId} className="text-xs text-gray-500">
                   {isInterestBasedMissingInterest
-                    ? 'Add an interest to get Interest Based ideas.'
-                    : 'Choose a single interest. Example: Pokemon'}
+                    ? 'Pick or type an interest to get Interest Based ideas.'
+                    : 'Choose a single interest. Example: Minecraft'}
                 </p>
               </div>
             )}
@@ -1010,100 +1123,125 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         </div>
       </div>
 
-      {isHistoryModalOpen && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh]">
-            <div className="p-6 border-b border-gray-200 flex justify-between items-center">
-              <div>
-                <h3 className="text-xl font-bold text-gray-800">Recent Translations</h3>
-                <p className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
-              </div>
-              <button onClick={() => setIsHistoryModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors p-1">
-                <CloseIcon className="w-6 h-6" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto">
-              {history.length > 0 ? (
-                <ul className="space-y-3">
-                  {history.map(item => {
-                    const refinementCount = countSavedVariationSets(item.variations);
-
-                    return (
-                      <li key={item.id}>
-                        <button
-                          onClick={() => handleSelectHistory(item)}
-                          className="ph-no-capture w-full text-left p-4 bg-gray-50 rounded-2xl border border-gray-200 hover:bg-sky-50 hover:border-sky-300 transition-all"
-                        >
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                            <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-sky-700 border border-sky-100">
-                              {item.tone || 'Default'}
-                            </span>
-                            {item.interest && (
-                              <span data-ph-mask="true" className="ph-no-capture rounded-full bg-white px-2.5 py-1 font-medium text-indigo-700 border border-indigo-100">
-                                {item.interest}
-                              </span>
-                            )}
-                            {item.useFewerWords && (
-                              <span className="rounded-full bg-white px-2.5 py-1 font-medium text-slate-600 border border-slate-200">
-                                Fewer words
-                              </span>
-                            )}
-                            {refinementCount > 0 && (
-                              <span className="rounded-full bg-white px-2.5 py-1 font-medium text-sky-700 border border-sky-100">
-                                {refinementCount} refinement{refinementCount === 1 ? '' : 's'} saved
-                              </span>
-                            )}
-                            <span>{formatHistoryTimestamp(item.updatedAt || item.createdAt)}</span>
-                          </div>
-                          <p data-ph-mask="true" className="ph-no-capture mt-3 font-semibold text-gray-800">{item.imperativeText}</p>
-                          <p className="text-sm text-gray-600 mt-2 leading-relaxed">{item.translations[0]?.translation || 'No suggestions saved.'}</p>
-                          <p className="text-sm text-gray-500 mt-3">{item.translations.length} suggestion{item.translations.length === 1 ? '' : 's'} saved in this run</p>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="text-center text-gray-500 py-8">Your recent translation runs will appear here, including saved refinement versions for each run.</p>
-              )}
-            </div>
-            {history.length > 0 && (
-              <div className="p-6 border-t border-gray-200 mt-auto">
-                <button
-                  onClick={() => setShowClearConfirm(true)}
-                  className="w-full flex items-center justify-center px-4 py-2 bg-red-50 text-red-700 font-semibold rounded-lg hover:bg-red-100 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-                >
-                  <TrashIcon className="w-5 h-5 mr-2" />
-                  Clear History
-                </button>
-              </div>
-            )}
+      <ModalDialog
+        isOpen={isHistoryModalOpen}
+        onClose={() => setIsHistoryModalOpen(false)}
+        labelledBy={historyTitleId}
+        describedBy={historyDescriptionId}
+        initialFocusRef={historyCloseButtonRef}
+        returnFocusRef={recentButtonRef}
+        backdropClassName="backdrop:bg-gray-900/60 backdrop:backdrop-blur-sm"
+        dialogClassName="w-[calc(100%-2rem)] max-w-lg"
+        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl flex flex-col max-h-[90vh] supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]"
+      >
+        <div className="p-6 border-b border-gray-200 flex justify-between items-center gap-4">
+          <div>
+            <h3 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h3>
+            <p id={historyDescriptionId} className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
           </div>
+          <button
+            ref={historyCloseButtonRef}
+            type="button"
+            onClick={() => setIsHistoryModalOpen(false)}
+            aria-label="Close Recent Translations"
+            className="text-gray-400 hover:text-gray-600 transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+          >
+            <CloseIcon className="w-6 h-6" aria-hidden="true" />
+          </button>
         </div>
-      )}
+        <div className="p-6 overflow-y-auto">
+          {history.length > 0 ? (
+            <ul className="space-y-3">
+              {history.map(item => {
+                const refinementCount = countSavedVariationSets(item.variations);
 
-      {showClearConfirm && (
-        <div className="fixed inset-0 bg-gray-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-fade-in">
-          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl p-8 text-center">
-            <h4 className="text-xl font-bold text-gray-900">Are you sure?</h4>
-            <p className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
-            <div className="mt-6 flex justify-center space-x-3">
-              <button
-                onClick={() => setShowClearConfirm(false)}
-                className="px-6 py-2 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmClearHistory}
-                className="px-6 py-2 bg-red-600 text-white font-semibold rounded-full hover:bg-red-700 transition-colors"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHistory(item)}
+                      className="ph-no-capture w-full text-left p-4 bg-gray-50 rounded-2xl border border-gray-200 hover:bg-sky-50 hover:border-sky-300 transition-all focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                        <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-sky-700 border border-sky-100">
+                          {item.tone || 'Default'}
+                        </span>
+                        {item.interest && (
+                          <span data-ph-mask="true" className="ph-no-capture rounded-full bg-white px-2.5 py-1 font-medium text-indigo-700 border border-indigo-100">
+                            {item.interest}
+                          </span>
+                        )}
+                        {item.useFewerWords && (
+                          <span className="rounded-full bg-white px-2.5 py-1 font-medium text-slate-600 border border-slate-200">
+                            Fewer words
+                          </span>
+                        )}
+                        {refinementCount > 0 && (
+                          <span className="rounded-full bg-white px-2.5 py-1 font-medium text-sky-700 border border-sky-100">
+                            {refinementCount} refinement{refinementCount === 1 ? '' : 's'} saved
+                          </span>
+                        )}
+                        <span>{formatHistoryTimestamp(item.updatedAt || item.createdAt)}</span>
+                      </div>
+                      <p data-ph-mask="true" className="ph-no-capture mt-3 font-semibold text-gray-800">{item.imperativeText}</p>
+                      <p className="text-sm text-gray-600 mt-2 leading-relaxed">{item.translations[0]?.translation || 'No suggestions saved.'}</p>
+                      <p className="text-sm text-gray-500 mt-3">{item.translations.length} suggestion{item.translations.length === 1 ? '' : 's'} saved in this run</p>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-center text-gray-500 py-8">Your recent translation runs will appear here, including saved refinement versions for each run.</p>
+          )}
         </div>
-      )}
+        {history.length > 0 && (
+          <div className="p-6 border-t border-gray-200 mt-auto">
+            <button
+              ref={clearHistoryButtonRef}
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              className="w-full flex items-center justify-center px-4 py-2 bg-red-50 text-red-700 font-semibold rounded-lg hover:bg-red-100 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+            >
+              <TrashIcon className="w-5 h-5 mr-2" aria-hidden="true" />
+              Clear History
+            </button>
+          </div>
+        )}
+      </ModalDialog>
+
+      <ModalDialog
+        isOpen={showClearConfirm}
+        onClose={() => setShowClearConfirm(false)}
+        role="alertdialog"
+        labelledBy={clearConfirmTitleId}
+        describedBy={clearConfirmDescriptionId}
+        initialFocusRef={clearConfirmCancelRef}
+        returnFocusRef={clearHistoryButtonRef}
+        backdropClassName="backdrop:bg-gray-900/70 backdrop:backdrop-blur-sm"
+        dialogClassName="w-[calc(100%-2rem)] max-w-sm"
+        panelClassName="relative w-full bg-white rounded-3xl shadow-2xl p-8 text-center"
+      >
+        <h4 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h4>
+        <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
+        <div className="mt-6 flex justify-center space-x-3">
+          <button
+            ref={clearConfirmCancelRef}
+            type="button"
+            onClick={() => setShowClearConfirm(false)}
+            className="px-6 py-2 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmClearHistory}
+            className="px-6 py-2 bg-red-600 text-white font-semibold rounded-full hover:bg-red-700 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+          >
+            Clear
+          </button>
+        </div>
+      </ModalDialog>
 
       {(isLoading || translations.length > 0 || error) && (
         <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
