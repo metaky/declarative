@@ -239,6 +239,9 @@ test('Demand Radar - Disguised questions with conditional tails are flagged whil
     'Are you ready to turn off the TV if you want?',
     'Could you please put your shoes on if you want to go to the park?',
     'Would you brush your teeth if you want dessert?',
+    "Could you please put your shoes on if you'd like to go to the park?",
+    "Would you brush your teeth if you'd like dessert?",
+    'Would you brush your teeth if you would like dessert?',
   ];
 
   for (const statement of disguisedQuestions) {
@@ -253,6 +256,11 @@ test('Demand Radar - Disguised questions with conditional tails are flagged whil
     "Could you please put your shoes on when you're ready?",
     'Could you please put your shoes on if you want?',
     "Would you like to grab your coat if you'd like?",
+    "Could you please put your shoes on, when you're ready?",
+    "When you're ready, could you please put your shoes on?",
+    'Could you please put your shoes on, if you want?',
+    "Would you like to grab your coat, if you'd like?",
+    'Could you please put your shoes on (if you want)?',
   ];
 
   for (const statement of politeAutonomyControls) {
@@ -267,8 +275,15 @@ test('Demand Radar - Mixed declarative-plus-subtle statements do not set hasPosi
   const mixedStatements = [
     'Dinner is ready. Your plate is getting cold.',
     'Dinner is ready, your plate is getting cold.',
+    'Dinner is ready, and your plate is getting cold.',
+    'Dinner is ready — your plate is getting cold.',
+    'Dinner is ready: your plate is getting cold.',
+    'Dinner is ready but your plate is getting cold.',
     'Toothbrushes are waiting on the sink; bedtime is in two minutes.',
     'If you want to go to the park, we might miss the bus.',
+    "If you'd like to go to the park, your plate is getting cold.",
+    "Your plate is getting cold, when you're ready.",
+    'Dinner is ready, shoes on.',
   ];
 
   for (const statement of mixedStatements) {
@@ -289,6 +304,13 @@ test('Demand Radar - Mixed declarative-plus-subtle statements do not set hasPosi
     "Toothbrushes are waiting on the sink. Dinner's ready.",
     "Dinner's ready, and toothbrushes are waiting on the sink.",
     'The blue cup is on the counter if you want.',
+    'The blue cup is on the counter (if you want).',
+    'Socks, shoes, and coats are waiting by the door.',
+    'Socks, shoes and coats are waiting by the door.',
+    "Mom's coat, Dad's shoes, and your backpack are waiting by the door.",
+    'Toothbrushes are waiting on the sink, the counter, and the shelf.',
+    'I wonder if you want nothing but water.',
+    'I wonder, are the blue shoes softer?',
   ];
 
   for (const statement of allDeclarativeMultiClause) {
@@ -357,6 +379,18 @@ test('Demand Radar - /api/demand-radar handler gates POSITIVE_DECLARATIVE_REGEX 
   assert.deepEqual(politeRes.payload, { signals: [] });
   assert.equal(geminiCallCount, 0);
 
+  // Comma-separated polite modal with standalone autonomy short-circuits without calling Gemini
+  const politeCommaRes = await runRequest("Could you please put your shoes on, when you're ready?");
+  assert.equal(politeCommaRes.statusCode, 200);
+  assert.deepEqual(politeCommaRes.payload, { signals: [] });
+  assert.equal(geminiCallCount, 0);
+
+  // Declarative noun-list with commas short-circuits without calling Gemini
+  const listCommaRes = await runRequest('Socks, shoes, and coats are waiting by the door.');
+  assert.equal(listCommaRes.statusCode, 200);
+  assert.deepEqual(listCommaRes.payload, { signals: [] });
+  assert.equal(geminiCallCount, 0);
+
   // Mixed declarative + subtle statement invokes Gemini
   const mixedSentenceRes = await runRequest('Dinner is ready. Your plate is getting cold.');
   assert.equal(mixedSentenceRes.statusCode, 200);
@@ -373,6 +407,16 @@ test('Demand Radar - /api/demand-radar handler gates POSITIVE_DECLARATIVE_REGEX 
   const conditionalRes = await runRequest('If you want to go to the park, your plate is getting cold.');
   assert.equal(conditionalRes.statusCode, 200);
   assert.equal(geminiCallCount, 3);
+
+  // Dash-separated mixed statement invokes Gemini
+  const mixedDashRes = await runRequest('Dinner is ready — your plate is getting cold.');
+  assert.equal(mixedDashRes.statusCode, 200);
+  assert.equal(geminiCallCount, 4);
+
+  // Non-standalone "if you'd like to ..." invokes Gemini
+  const conditionalLikeRes = await runRequest("If you'd like to go to the park, your plate is getting cold.");
+  assert.equal(conditionalLikeRes.statusCode, 200);
+  assert.equal(geminiCallCount, 5);
 });
 
 test('Demand Radar - Translator resets ignored flags on prompt changes and DemandRadarPanel reflects per-statement scope', async () => {
@@ -385,26 +429,38 @@ test('Demand Radar - Translator resets ignored flags on prompt changes and Deman
     'utf8'
   );
 
-  // Translator destructures clearIgnored from useDemandRadar
-  assert.match(translatorSource, /clearIgnored,\s*\n\s*analyzeSubmittedText,/);
+  // Translator destructures clearIgnored and aiSignalsByText from useDemandRadar
+  assert.match(translatorSource, /\bclearIgnored\b[\s\S]*?=\s*useDemandRadar\(/);
+  assert.match(translatorSource, /\baiSignalsByText\b[\s\S]*?=\s*useDemandRadar\(/);
 
   // handleTranslate only clears ignored flags when requestText differs from submittedRadarText
+  // and passes isPromptChange && hadIgnoredFlags to preserve cached AI telemetry when nothing was ignored
   assert.match(
     translatorSource,
-    /const isPromptChange = requestText !== submittedRadarText\.trim\(\);\s*if \(isPromptChange\) \{\s*clearIgnored\(\);/
+    /const isPromptChange = requestText !== submittedRadarText\.trim\(\);\s*const hadIgnoredFlags = ignoredKeysRef\.current\.size > 0;\s*if \(isPromptChange\) \{\s*clearIgnored\(\);\s*ignoredKeysRef\.current = new Set\(\);/
+  );
+  assert.match(
+    translatorSource,
+    /const baseTelemetry = buildBaseTelemetry\(requestText, isPromptChange && hadIgnoredFlags\);/
+  );
+  assert.match(
+    translatorSource,
+    /mergeWithAiSignals\(\s*scanDemand\(requestText, effectiveIgnoredKeys\),\s*requestText,\s*aiSignalsByTextRef\.current,\s*effectiveIgnoredKeys\s*\)/
   );
 
-  // handleSelectHistory clears ignored flags
+  // handleSelectHistory clears ignored flags only when switching to a different statement
+  const selectHistoryBlock = translatorSource.match(/const handleSelectHistory = \(item: HistoryItem\) => \{[\s\S]*?\n  \};/);
+  assert.ok(selectHistoryBlock, 'Expected handleSelectHistory handler');
   assert.match(
-    translatorSource,
-    /const handleSelectHistory = \(item: HistoryItem\) => \{[\s\S]*?clearIgnored\(\);/
+    selectHistoryBlock[0],
+    /if \(trimmedText !== submittedRadarText\.trim\(\)\) \{\s*clearIgnored\(\);\s*ignoredKeysRef\.current = new Set\(\);\s*\}/
   );
 
-  // Selecting an example prompt clears ignored flags
-  assert.match(
-    translatorSource,
-    /examplePrompts\.map\(\(prompt\) => \([\s\S]*?onClick=\{\(\) => \{\s*clearIgnored\(\);/
-  );
+  // Selecting an example prompt updates draft input only without clearing ignored flags on the active statement
+  const examplePromptsBlock = translatorSource.match(/examplePrompts\.map\(\(prompt\) => \([\s\S]*?\)\)\}/);
+  assert.ok(examplePromptsBlock, 'Expected examplePrompts.map block');
+  assert.match(examplePromptsBlock[0], /onClick=\{\(\) => setInputValue\(prompt\.inputText\)\}/);
+  assert.doesNotMatch(examplePromptsBlock[0], /clearIgnored\(/);
 
   // DemandRadarPanel ignore button label reflects per-statement scope
   assert.match(panelSource, /aria-label="Ignore this flag for this statement"/);

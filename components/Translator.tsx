@@ -16,7 +16,7 @@ import { incrementLifetimeTranslationCount } from '../services/supporterCardStor
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
 import { DemandRadarPanel } from './DemandRadarPanel';
 import { scanDemand } from '../services/demandRadar';
-import { useDemandRadar } from '../hooks/useDemandRadar';
+import { mergeWithAiSignals, useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
 
 interface TranslatorProps {
@@ -310,6 +310,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     ignoredKeys,
     ignoreSignal,
     clearIgnored,
+    aiSignalsByText,
     analyzeSubmittedText,
     isLoadingAI: isRadarLoadingAI,
   } = useDemandRadar(inputValue, submittedRadarText, 300);
@@ -319,6 +320,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   debouncedTextRef.current = debouncedText;
   const ignoredKeysRef = useRef(ignoredKeys);
   ignoredKeysRef.current = ignoredKeys;
+  const aiSignalsByTextRef = useRef(aiSignalsByText);
+  aiSignalsByTextRef.current = aiSignalsByText;
 
   const [interest, setInterest] = useState('');
   const [recentInterests, setRecentInterests] = useState<string[]>([]);
@@ -606,9 +609,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [onHistorySave]);
 
   const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
+    const effectiveIgnoredKeys = resetIgnoredForPrompt ? new Set<string>() : ignoredKeysRef.current;
     const signals = !resetIgnoredForPrompt && debouncedTextRef.current.trim() === requestText
       ? radarSignalsRef.current
-      : scanDemand(requestText, resetIgnoredForPrompt ? new Set() : ignoredKeysRef.current).signals;
+      : mergeWithAiSignals(
+          scanDemand(requestText, effectiveIgnoredKeys),
+          requestText,
+          aiSignalsByTextRef.current,
+          effectiveIgnoredKeys
+        ).signals;
     const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
     return {
       demandSignalCategories,
@@ -628,6 +637,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     const requestText = getCurrentRequestText();
     const isPromptChange = requestText !== submittedRadarText.trim();
+    const hadIgnoredFlags = ignoredKeysRef.current.size > 0;
     if (isPromptChange) {
       clearIgnored();
       ignoredKeysRef.current = new Set();
@@ -653,7 +663,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
-    const baseTelemetry = buildBaseTelemetry(requestText, isPromptChange);
+    const baseTelemetry = buildBaseTelemetry(requestText, isPromptChange && hadIgnoredFlags);
     const baseProps = baseTelemetry.props;
     const currentSubmission: PreviousSubmission = {
       text: requestText,
@@ -809,11 +819,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleSelectHistory = (item: HistoryItem) => {
     const resolvedTone = item.tone || TONE_OPTIONS[0].name;
-    clearIgnored();
-    ignoredKeysRef.current = new Set();
     const resolvedInterest = resolvedTone === 'Interest Based' ? (item.interest?.trim() || undefined) : undefined;
     const resolvedUseFewerWords = Boolean(item.useFewerWords);
     const trimmedText = item.imperativeText.trim();
+    if (trimmedText !== submittedRadarText.trim()) {
+      clearIgnored();
+      ignoredKeysRef.current = new Set();
+    }
     const restoredDemandSignals = Array.from(
       new Set(scanDemand(trimmedText).signals.map((s) => s.category))
     );
@@ -1091,11 +1103,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             {examplePrompts.map((prompt) => (
               <button
                 key={prompt.label}
-                onClick={() => {
-                  clearIgnored();
-                  ignoredKeysRef.current = new Set();
-                  setInputValue(prompt.inputText);
-                }}
+                onClick={() => setInputValue(prompt.inputText)}
                 disabled={isLoading}
                 className="px-3 py-1 text-xs md:text-sm bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >

@@ -216,6 +216,7 @@ export function useDemandRadar(
     ignoreSignal,
     clearIgnored,
     ignoredKeys,
+    aiSignalsByText,
     analyzeSubmittedText,
     isLoadingAI,
   };
