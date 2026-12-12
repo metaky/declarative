@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  MAX_EXISTING_TRANSLATIONS,
   classifyGeminiFailure,
   isGeminiResponseBlocked,
   raceGeminiRequestWithTimeout,
@@ -25,7 +26,6 @@ const MAX_VARIATION_REQUESTS_PER_BURST = 3;
 const MAX_INPUT_TEXT_LENGTH = 1000;
 const MAX_TRANSLATION_ITEM_LENGTH = 1500;
 const MAX_INTEREST_LENGTH = 120;
-const MAX_EXISTING_TRANSLATIONS = 60;
 const MAX_PROMPT_EXISTING_TRANSLATIONS = 24;
 const MAX_TRANSLATION_OUTPUT_TOKENS = 1200;
 
@@ -263,7 +263,7 @@ export function createGeminiTranslationHandler({
       const validation = validateGeminiResponse({
         responseText: blocked ? '' : response.text,
         mode,
-        existingTranslations: existingTranslations.slice(-MAX_PROMPT_EXISTING_TRANSLATIONS),
+        existingTranslations,
         sourceTranslation,
         blocked,
       });

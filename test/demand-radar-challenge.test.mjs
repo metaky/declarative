@@ -226,3 +226,44 @@ test('POST /api/demand-radar succeeds without token or Redis when isDevChallenge
     }
   );
 });
+
+test('POST /api/demand-radar rejects missing or invalid challenge token before reading Redis cache', async () => {
+  const token = 'cache-guard-token';
+  const cacheStore = new Map();
+  let getCalls = 0;
+  const redis = {
+    async del(key) {
+      if (key === `${CHALLENGE_KEY_PREFIX}${token}`) {
+        return cacheStore.delete(key) ? 1 : 0;
+      }
+      return 0;
+    },
+    async get(key) {
+      getCalls += 1;
+      return cacheStore.has(key) ? cacheStore.get(key) : null;
+    },
+    async set(key, value) {
+      cacheStore.set(key, value);
+      return 'OK';
+    },
+  };
+  cacheStore.set(`${CHALLENGE_KEY_PREFIX}${token}`, 'valid');
+
+  await withDemandRadarServer({ redis, isDevChallengeBypassEnabled: false }, async ({ port, getGeminiCalls }) => {
+    // Populate cache with valid token
+    const first = await postDemandRadar(
+      port,
+      { text: 'You must finish this' },
+      { 'x-challenge-id': token }
+    );
+    assert.equal(first.statusCode, 200);
+    assert.equal(getGeminiCalls(), 1);
+    const getsAfterFirst = getCalls;
+
+    // Missing token must fail with 403 before touching Redis cache
+    const unauth = await postDemandRadar(port, { text: 'You must finish this' });
+    assert.equal(unauth.statusCode, 403);
+    assert.equal(getCalls, getsAfterFirst);
+    assert.equal(getGeminiCalls(), 1);
+  });
+});
