@@ -1,18 +1,14 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
 import { Header } from './components/Header';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
 import { Translator } from './components/Translator';
-import { LearningHub } from './components/LearningHub';
-import { OtherTools } from './components/OtherTools';
 import { Footer } from './components/Footer';
 import { Onboarding } from './components/Onboarding';
-import { PrivacyPolicy } from './components/PrivacyPolicy';
-import { TermsOfService } from './components/TermsOfService';
-import { CoffeePage } from './components/CoffeePage';
-import { NotFound } from './components/NotFound';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
+import { CLIENT_LAZY_ROUTES, type RouteComponentMap } from './routes/clientRoutes';
 import {
   clearHistoryEntries,
   loadHistoryEntries,
@@ -23,9 +19,42 @@ import type { HistoryEntryInput, HistoryItem } from './types';
 
 export interface AppProps {
   initialPath?: string;
+  routeComponents?: Partial<RouteComponentMap>;
 }
 
-const App: React.FC<AppProps> = ({ initialPath }) => {
+const RouteLoadingFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    aria-busy="true"
+    className="flex flex-col items-center justify-center py-16 text-gray-500 space-y-3"
+  >
+    <svg
+      className="animate-spin h-7 w-7 text-sky-600"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      />
+    </svg>
+    <span className="text-sm font-medium">Loading page...</span>
+  </div>
+);
+
+const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
   const router = useRouter({ initialPath });
   const { currentRoute, hash, navigationCount } = router;
   const mainRef = useRef<HTMLElement>(null);
@@ -216,12 +245,17 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
               />
             </div>
           )}
-          {currentRoute === 'learn' && <LearningHub />}
-          {currentRoute === 'other-tools' && <OtherTools />}
-          {currentRoute === 'support' && <CoffeePage />}
-          {currentRoute === 'privacy' && <PrivacyPolicy />}
-          {currentRoute === 'terms' && <TermsOfService />}
-          {currentRoute === 'not-found' && <NotFound />}
+          {currentRoute !== 'translator' && (
+            <RouteErrorBoundary resetKey={currentRoute}>
+              <Suspense fallback={<RouteLoadingFallback />}>
+                {(() => {
+                  const RouteComponent =
+                    routeComponents?.[currentRoute] ?? CLIENT_LAZY_ROUTES[currentRoute];
+                  return <RouteComponent />;
+                })()}
+              </Suspense>
+            </RouteErrorBoundary>
+          )}
         </main>
         <Footer />
       </div>

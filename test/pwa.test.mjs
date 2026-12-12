@@ -15,6 +15,7 @@ import {
   CORE_SHELL_URLS,
   buildServiceWorker,
   computeCacheName,
+  discoverModernAssetChunks,
   extractModernAssetsFromHtml,
   renderServiceWorkerSource,
 } from '../scripts/build-sw.mjs';
@@ -205,6 +206,9 @@ function createServiceWorkerTestHarness(swSource, initialCaches = {}) {
       async match(reqOrUrl) {
         const hit = storeMap.get(normalizeCacheKey(reqOrUrl));
         return hit ? hit.clone() : undefined;
+      },
+      async keys() {
+        return [...storeMap.keys()].map((url) => new MockRequest(url));
       },
     };
   }
@@ -458,7 +462,13 @@ test('buildServiceWorker creates valid, deterministically hashed sw.js and fails
       'og-image.png',
       'assets/index-AAA111.js',
       'assets/index-BBB222.css',
+      'assets/LearningHub-RT1111.js',
+      'assets/LearningHub-RT1111.js.gz',
+      'assets/LearningHub-RT1111.js.br',
+      'assets/DemandRadarPanel-DR2222.js',
+      'assets/posthog-PH3333.js',
       'assets/index-legacy-CCC333.js',
+      'assets/LearningHub-legacy-LC4444.js',
     ]) {
       await fs.writeFile(path.join(tempRoot, rel), 'stub', 'utf8');
     }
@@ -485,8 +495,20 @@ test('buildServiceWorker creates valid, deterministically hashed sw.js and fails
     }
     assert.ok(res1.precacheUrls.includes('/assets/index-AAA111.js'));
     assert.ok(res1.precacheUrls.includes('/assets/index-BBB222.css'));
+    assert.ok(res1.precacheUrls.includes('/assets/LearningHub-RT1111.js'));
+    assert.ok(res1.precacheUrls.includes('/assets/DemandRadarPanel-DR2222.js'));
     assert.equal(res1.precacheUrls.some((u) => u.includes('legacy')), false);
+    assert.equal(res1.precacheUrls.some((u) => u.includes('posthog')), false);
+    assert.equal(res1.precacheUrls.some((u) => u.endsWith('.gz') || u.endsWith('.br')), false);
     assert.equal(res1.precacheUrls.includes('/og-image.png'), false);
+
+    const discovered = await discoverModernAssetChunks(tempRoot);
+    assert.deepEqual(discovered, [
+      '/assets/DemandRadarPanel-DR2222.js',
+      '/assets/LearningHub-RT1111.js',
+      '/assets/index-AAA111.js',
+      '/assets/index-BBB222.css',
+    ]);
 
     // Identical build yields identical cache name; modifying a subroute or index yields a different cache name.
     const res1Repeat = await buildServiceWorker(tempRoot);
@@ -529,7 +551,10 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
 
   // 4a. Install precaches all routes and '/manifest.json' with cache:'reload' + skipWaiting()
   const harness = createServiceWorkerTestHarness(swSource, {
-    [`${CACHE_PREFIX}old999999999`]: { '/': { body: 'old-shell', status: 200 } },
+    [`${CACHE_PREFIX}old999999999`]: {
+      '/': { body: 'old-shell', status: 200 },
+      '/assets/LearningHub-PREV11.js': { body: 'old-learn-chunk', status: 200 },
+    },
     'third-party-cache': { '/keep-me': { body: 'keep', status: 200 } },
   });
 
@@ -554,12 +579,23 @@ test('generated sw.js handles install, activate cleanup, bypasses, and offline f
   assert.ok(activeCacheMap, 'Expected new precache bucket to exist');
   assert.equal(activeCacheMap.size, precacheUrls.length);
 
-  // 4b. Activate removes old declarative-shell-* caches only, preserves unrelated caches, claims clients
+  // 4b. Activate removes old declarative-shell-* caches only, preserves unrelated caches,
+  // carries forward prior /assets/* chunks for open tabs, and claims clients
   await harness.dispatchLifecycle('activate');
   assert.equal(harness.getClientsClaimCalls(), 1);
   assert.equal(harness.cacheStores.has(`${CACHE_PREFIX}old999999999`), false);
   assert.equal(harness.cacheStores.has(cacheName), true);
   assert.equal(harness.cacheStores.has('third-party-cache'), true);
+  assert.equal(
+    activeCacheMap.has('https://declarativeapp.org/assets/LearningHub-PREV11.js'),
+    true,
+    'Activate must retain prior /assets/* route chunks so open tabs do not hit missing chunks'
+  );
+  assert.equal(
+    await activeCacheMap.get('https://declarativeapp.org/').text(),
+    'body:/',
+    'Activate must not overwrite fresh route HTML with stale HTML from prior cache'
+  );
 
   // 4c. Non-GET, cross-origin, /api/*, and non-shell static files are never intercepted
   for (const bypassReq of [

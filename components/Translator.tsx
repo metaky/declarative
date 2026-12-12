@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useId, useRef } from 'react';
+import React, { Suspense, useState, useCallback, useEffect, useId, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { trackEvent } from '../services/analytics';
 import {
@@ -13,10 +13,15 @@ import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon,
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
-import { DemandRadarPanel } from './DemandRadarPanel';
+import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { scanDemand } from '../services/demandRadar';
 import { useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
+
+const loadDemandRadarPanel = () =>
+  import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }));
+
+const LazyDemandRadarPanel = React.lazy(loadDemandRadarPanel);
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -586,9 +591,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
   }, [getCommonTelemetry]);
 
+  const hasPrefetchedRadarRef = useRef(false);
+  const prefetchDemandRadar = useCallback(() => {
+    if (hasPrefetchedRadarRef.current) return;
+    hasPrefetchedRadarRef.current = true;
+    void loadDemandRadarPanel().catch(() => {
+      hasPrefetchedRadarRef.current = false;
+    });
+  }, []);
+
   const handleTranslate = useCallback(async (trigger: 'button' | 'enter_key' | 'sticky_button' = 'button') => {
     if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
+    prefetchDemandRadar();
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
@@ -722,6 +737,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   };
 
   const handleSelectHistory = (item: HistoryItem) => {
+    prefetchDemandRadar();
     const resolvedTone = item.tone || TONE_OPTIONS[0].name;
     setInputValue(item.imperativeText);
     setSubmittedRadarText(item.imperativeText);
@@ -956,6 +972,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <textarea
               id={demandInputId}
               value={inputValue}
+              onFocus={prefetchDemandRadar}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -1350,12 +1367,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       {(isLoading || translations.length > 0 || error) && (
         <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
           {submittedRadarText && (
-            <DemandRadarPanel
-              result={radarResult}
-              inputText={submittedRadarText}
-              onIgnoreSignal={ignoreSignal}
-              isLoadingAI={isRadarLoadingAI}
-            />
+            <RouteErrorBoundary resetKey={submittedRadarText} fallback={null}>
+              <Suspense fallback={null}>
+                <LazyDemandRadarPanel
+                  result={radarResult}
+                  inputText={submittedRadarText}
+                  onIgnoreSignal={ignoreSignal}
+                  isLoadingAI={isRadarLoadingAI}
+                />
+              </Suspense>
+            </RouteErrorBoundary>
           )}
 
           {isLoading && (

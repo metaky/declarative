@@ -136,10 +136,40 @@ export function validateFlipCards(
   return validCards;
 }
 
+let cachedDefaultFlipCards: FlipCardData[] | null = null;
+
+/**
+ * Lazily validates and caches the default starter deck on first access so
+ * importing this module performs zero upfront validation work.
+ */
+export function getDefaultFlipCards(): FlipCardData[] {
+  if (!cachedDefaultFlipCards) {
+    cachedDefaultFlipCards = validateFlipCards(rawFlipCardsData);
+  }
+  return cachedDefaultFlipCards;
+}
+
 /**
  * Default validated starter deck loaded from constants/flipCards.json.
+ * Backed by a lazy Proxy so validation only runs on first access.
  */
-export const DEFAULT_FLIP_CARDS: FlipCardData[] = validateFlipCards(rawFlipCardsData);
+export const DEFAULT_FLIP_CARDS: FlipCardData[] = new Proxy([] as FlipCardData[], {
+  get(_target, prop) {
+    const cards = getDefaultFlipCards();
+    const value = Reflect.get(cards, prop, cards);
+    return typeof value === 'function' ? value.bind(cards) : value;
+  },
+  has(_target, prop) {
+    return Reflect.has(getDefaultFlipCards(), prop);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getDefaultFlipCards());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    const desc = Reflect.getOwnPropertyDescriptor(getDefaultFlipCards(), prop);
+    return desc ? { ...desc, configurable: true } : undefined;
+  },
+});
 
 /**
  * Computes category filter chips with counts.

@@ -246,16 +246,16 @@ test('Jaccard and Levenshtein helpers stay fast for 1,000-character inputs', () 
   assert.ok(different.medianMs < 50, `Expected median different 1000-char scoring < 50 ms, got ${different.medianMs.toFixed(2)} ms`);
 });
 
-test('Translator uses static imports for offline PWA compatibility and passes enter_key on both inputs', async () => {
+test('Translator lazy-loads DemandRadarPanel, keeps static core service imports, and passes enter_key on both inputs', async () => {
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
 
-  assert.match(source, /import \{ DemandRadarPanel \} from '\.\/DemandRadarPanel';/);
+  assert.doesNotMatch(source, /import \{ DemandRadarPanel \} from '\.\/DemandRadarPanel';/);
+  assert.match(source, /import\(['"]\.\/DemandRadarPanel['"]\)/);
+  assert.match(source, /React\.lazy\(/);
   assert.match(source, /import \{ getDeclarativeTranslations \} from '\.\.\/services\/geminiService';/);
   assert.match(source, /from '\.\.\/services\/rephraseTelemetry';/);
-  assert.doesNotMatch(source, /\blazy\s*\(/);
   assert.doesNotMatch(source, /import\(\s*['"]\.\.?\/services\/geminiService['"]\s*\)/);
   assert.doesNotMatch(source, /import\(\s*['"]\.\.?\/services\/rephraseTelemetry['"]\s*\)/);
-  assert.doesNotMatch(source, /import\(\s*['"]\.\/DemandRadarPanel['"]\s*\)/);
 
   const enterKeyCalls = source.match(/handleTranslate\('enter_key'\)/g) || [];
   assert.equal(enterKeyCalls.length, 2, 'Expected both demand textarea and interest input to submit with enter_key trigger');

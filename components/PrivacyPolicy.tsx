@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { PRIVACY_POLICY_CONTENT } from '../constants/privacyPolicy';
+import { PrivacyPolicyContent } from '../constants/privacyPolicy';
 import { ArrowLeftIcon, ShieldIcon } from './icons/Icons';
 import { AppLink } from './AppLink';
 import { isAnalyticsOptedOut, setAnalyticsOptOut } from '../services/analytics';
@@ -66,7 +66,7 @@ export const PrivacyPolicy: React.FC = () => {
       </section>
 
       <div className="bg-white p-6 md:p-8 rounded-2xl border border-gray-200 shadow-subtle">
-        {PRIVACY_POLICY_CONTENT}
+        <PrivacyPolicyContent />
       </div>
     </div>
   );
