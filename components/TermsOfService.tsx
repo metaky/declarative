@@ -1,5 +1,5 @@
 import React from 'react';
-import { TERMS_OF_SERVICE_CONTENT } from '../constants/termsOfService';
+import { TermsOfServiceContent } from '../constants/termsOfService';
 import { ArrowLeftIcon } from './icons/Icons';
 import { AppLink } from './AppLink';
 
@@ -20,7 +20,7 @@ export const TermsOfService: React.FC = () => {
       </div>
 
       <div className="bg-white p-6 md:p-8 rounded-2xl border border-gray-200 shadow-subtle">
-        {TERMS_OF_SERVICE_CONTENT}
+        <TermsOfServiceContent />
       </div>
     </div>
   );

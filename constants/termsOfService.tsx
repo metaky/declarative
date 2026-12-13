@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const TERMS_OF_SERVICE_CONTENT = (
+export const TermsOfServiceContent: React.FC = () => (
     <div className="prose prose-slate max-w-none text-slate-700 leading-relaxed">
         <p><strong>Last Updated:</strong> April 20, 2026</p>
 
