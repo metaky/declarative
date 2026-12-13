@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useId, useRef } from 'react';
+import React, { Suspense, useState, useCallback, useEffect, useId, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { MAX_EXISTING_TRANSLATIONS } from '../services/geminiResponse.js';
 import { trackEvent } from '../services/analytics';
@@ -14,11 +14,16 @@ import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon,
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
-import { DemandRadarPanel } from './DemandRadarPanel';
+import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { createLazyComponent } from '../routes/clientRoutes';
 import { scanDemand } from '../services/demandRadar';
-import { useDemandRadar } from '../hooks/useDemandRadar';
+import { mergeWithAiSignals, useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
 import { PrimaryButton } from './ui/PrimaryButton';
+
+const demandRadarLazy = createLazyComponent(() =>
+  import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }))
+);
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -310,6 +315,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     debouncedText,
     ignoredKeys,
     ignoreSignal,
+    clearIgnored,
+    aiSignalsByText,
     analyzeSubmittedText,
     isLoadingAI: isRadarLoadingAI,
   } = useDemandRadar(inputValue, submittedRadarText, 300);
@@ -319,6 +326,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   debouncedTextRef.current = debouncedText;
   const ignoredKeysRef = useRef(ignoredKeys);
   ignoredKeysRef.current = ignoredKeys;
+  const aiSignalsByTextRef = useRef(aiSignalsByText);
+  aiSignalsByTextRef.current = aiSignalsByText;
 
   const [interest, setInterest] = useState('');
   const [recentInterests, setRecentInterests] = useState<string[]>([]);
@@ -605,10 +614,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     });
   }, [onHistorySave]);
 
-  const buildBaseTelemetry = useCallback((requestText: string) => {
-    const signals = debouncedTextRef.current.trim() === requestText
+  const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
+    const effectiveIgnoredKeys = resetIgnoredForPrompt ? new Set<string>() : ignoredKeysRef.current;
+    const signals = !resetIgnoredForPrompt && debouncedTextRef.current.trim() === requestText
       ? radarSignalsRef.current
-      : scanDemand(requestText, ignoredKeysRef.current).signals;
+      : mergeWithAiSignals(
+          scanDemand(requestText, effectiveIgnoredKeys),
+          requestText,
+          aiSignalsByTextRef.current,
+          effectiveIgnoredKeys
+        ).signals;
     const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
     return {
       demandSignalCategories,
@@ -621,12 +636,23 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
   }, [getCommonTelemetry]);
 
+  const prefetchDemandRadar = useCallback(() => {
+    void demandRadarLazy.preload().catch(() => {});
+  }, []);
+
   const handleTranslate = useCallback(async (trigger: 'button' | 'enter_key' | 'sticky_button' = 'button') => {
     if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
+    prefetchDemandRadar();
     onTranslationSubmit?.();
 
     const requestText = getCurrentRequestText();
+    const isPromptChange = requestText !== submittedRadarText.trim();
+    const hadIgnoredFlags = ignoredKeysRef.current.size > 0;
+    if (isPromptChange) {
+      clearIgnored();
+      ignoredKeysRef.current = new Set();
+    }
     const startedAt = Date.now();
     const currentInterest = getCurrentInterest();
     if (tone === 'Interest Based' && currentInterest) {
@@ -648,7 +674,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
-    const baseTelemetry = buildBaseTelemetry(requestText);
+    const baseTelemetry = buildBaseTelemetry(requestText, isPromptChange && hadIgnoredFlags);
     const baseProps = baseTelemetry.props;
     const currentSubmission: PreviousSubmission = {
       text: requestText,
@@ -700,7 +726,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       });
       setIsLoading(false);
     }
-  }, [analyzeSubmittedText, buildBaseTelemetry, cancelActiveMoreIdeasRequest, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, tone, useFewerWords]);
+  }, [analyzeSubmittedText, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
   const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
@@ -803,10 +829,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   };
 
   const handleSelectHistory = (item: HistoryItem) => {
+    prefetchDemandRadar();
     const resolvedTone = item.tone || TONE_OPTIONS[0].name;
     const resolvedInterest = resolvedTone === 'Interest Based' ? (item.interest?.trim() || undefined) : undefined;
     const resolvedUseFewerWords = Boolean(item.useFewerWords);
     const trimmedText = item.imperativeText.trim();
+    if (trimmedText !== submittedRadarText.trim()) {
+      clearIgnored();
+      ignoredKeysRef.current = new Set();
+    }
     const restoredDemandSignals = Array.from(
       new Set(scanDemand(trimmedText).signals.map((s) => s.category))
     );
@@ -1058,6 +1089,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <textarea
               id={demandInputId}
               value={inputValue}
+              onFocus={prefetchDemandRadar}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -1084,6 +1116,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             {examplePrompts.map((prompt) => (
               <button
                 key={prompt.label}
+                onPointerDown={prefetchDemandRadar}
+                onFocus={prefetchDemandRadar}
                 onClick={() => setInputValue(prompt.inputText)}
                 disabled={isLoading}
                 className="px-3 py-1 text-xs md:text-sm bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
@@ -1099,7 +1133,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               <button
                 ref={recentButtonRef}
                 type="button"
-                onClick={() => setIsHistoryModalOpen(true)}
+                onClick={() => {
+                  prefetchDemandRadar();
+                  setIsHistoryModalOpen(true);
+                }}
                 className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
                 aria-label="View History"
               >
@@ -1450,12 +1487,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       {(isLoading || translations.length > 0 || error) && (
         <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
           {submittedRadarText && (
-            <DemandRadarPanel
-              result={radarResult}
-              inputText={submittedRadarText}
-              onIgnoreSignal={ignoreSignal}
-              isLoadingAI={isRadarLoadingAI}
-            />
+            <RouteErrorBoundary resetKey={submittedRadarText} fallback={null}>
+              <Suspense fallback={null}>
+                {(() => {
+                  const DemandRadarComponent = demandRadarLazy.getComponent();
+                  return (
+                    <DemandRadarComponent
+                      result={radarResult}
+                      inputText={submittedRadarText}
+                      onIgnoreSignal={ignoreSignal}
+                      isLoadingAI={isRadarLoadingAI}
+                    />
+                  );
+                })()}
+              </Suspense>
+            </RouteErrorBoundary>
           )}
 
           {isLoading && (

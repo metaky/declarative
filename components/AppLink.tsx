@@ -1,5 +1,6 @@
 import React from 'react';
 import { useRouterContext } from '../hooks/useRouter';
+import { preloadRouteForPath } from '../routes/clientRoutes';
 
 export interface AppLinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string;
@@ -22,6 +23,8 @@ function isPlainPrimaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolea
 export const AppLink: React.FC<AppLinkProps> = ({
   href,
   onClick,
+  onMouseEnter,
+  onFocus,
   target,
   download,
   children,
@@ -29,27 +32,60 @@ export const AppLink: React.FC<AppLinkProps> = ({
 }) => {
   const { navigate } = useRouterContext();
 
+  const getSameOriginPathname = (): string | null => {
+    if (target && target !== '_self') return null;
+    if (download !== undefined) return null;
+    if (href.startsWith('mailto:') || href.startsWith('tel:')) return null;
+    if (typeof window === 'undefined') return null;
+
+    try {
+      const targetUrl = new URL(href, window.location.origin);
+      if (targetUrl.origin !== window.location.origin) {
+        return null;
+      }
+      return targetUrl.pathname;
+    } catch {
+      return null;
+    }
+  };
+
+  const maybePreloadTarget = () => {
+    const pathname = getSameOriginPathname();
+    if (pathname) {
+      void preloadRouteForPath(pathname);
+    }
+  };
+
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event);
     if (event.defaultPrevented) return;
     if (!isPlainPrimaryClick(event)) return;
-    if (target && target !== '_self') return;
-    if (download !== undefined) return;
-    if (href.startsWith('mailto:') || href.startsWith('tel:')) return;
-
-    if (typeof window !== 'undefined') {
-      const targetUrl = new URL(href, window.location.origin);
-      if (targetUrl.origin !== window.location.origin) {
-        return;
-      }
-    }
+    if (!getSameOriginPathname()) return;
 
     event.preventDefault();
     navigate(href);
   };
 
+  const handleMouseEnter = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    onMouseEnter?.(event);
+    maybePreloadTarget();
+  };
+
+  const handleFocus = (event: React.FocusEvent<HTMLAnchorElement>) => {
+    onFocus?.(event);
+    maybePreloadTarget();
+  };
+
   return (
-    <a href={href} target={target} download={download} onClick={handleClick} {...rest}>
+    <a
+      href={href}
+      target={target}
+      download={download}
+      onClick={handleClick}
+      onMouseEnter={handleMouseEnter}
+      onFocus={handleFocus}
+      {...rest}
+    >
       {children}
     </a>
   );

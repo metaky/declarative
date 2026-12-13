@@ -1,7 +1,7 @@
 import React from 'react';
 import { TextLink } from '../components/ui/TextLink';
 
-export const PRIVACY_POLICY_CONTENT = (
+export const PrivacyPolicyContent: React.FC = () => (
     <div className="prose prose-slate max-w-none text-slate-700 leading-relaxed">
         <p><strong>Last Updated:</strong> October 23, 2026</p>
 
