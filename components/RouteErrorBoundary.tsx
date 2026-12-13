@@ -5,11 +5,13 @@ interface RouteErrorBoundaryProps {
   children: ReactNode;
   resetKey?: string;
   fallback?: ReactNode;
+  onRetry?: () => void;
 }
 
 interface RouteErrorBoundaryState {
   hasError: boolean;
   prevResetKey?: string;
+  retryCount: number;
 }
 
 /**
@@ -21,6 +23,11 @@ export class RouteErrorBoundary extends Component<
   RouteErrorBoundaryState
 > {
   declare readonly props: RouteErrorBoundaryProps;
+  declare setState: (
+    updater:
+      | Partial<RouteErrorBoundaryState>
+      | ((prevState: RouteErrorBoundaryState) => Partial<RouteErrorBoundaryState> | null)
+  ) => void;
   public state: RouteErrorBoundaryState;
 
   constructor(props: RouteErrorBoundaryProps) {
@@ -28,6 +35,7 @@ export class RouteErrorBoundary extends Component<
     this.state = {
       hasError: false,
       prevResetKey: props.resetKey,
+      retryCount: 0,
     };
   }
 
@@ -43,6 +51,7 @@ export class RouteErrorBoundary extends Component<
       return {
         hasError: false,
         prevResetKey: nextProps.resetKey,
+        retryCount: 0,
       };
     }
     return null;
@@ -58,6 +67,8 @@ export class RouteErrorBoundary extends Component<
         return this.props.fallback;
       }
 
+      const canRetryInPlace = this.state.retryCount === 0;
+
       return (
         <div
           role="alert"
@@ -67,20 +78,36 @@ export class RouteErrorBoundary extends Component<
             Couldn&apos;t load this page
           </h1>
           <p className="text-sm md:text-base text-gray-600 leading-relaxed">
-            A network interruption or app update prevented this section from loading. Reloading
-            usually fixes it right away.
+            A network interruption or app update prevented this section from loading. Trying again
+            or reloading usually fixes it right away.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="w-full sm:w-auto px-6 py-2.5 bg-sky-600 text-white font-semibold rounded-full hover:bg-sky-700 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
-            >
-              Reload Page
-            </button>
+            {canRetryInPlace ? (
+              <button
+                type="button"
+                onClick={() => {
+                  this.props.onRetry?.();
+                  this.setState((prev) => ({
+                    hasError: false,
+                    retryCount: prev.retryCount + 1,
+                  }));
+                }}
+                className="w-full sm:w-auto px-6 py-2.5 bg-sky-700 text-white font-semibold rounded-full hover:bg-sky-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-600 cursor-pointer"
+              >
+                Try Again
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full sm:w-auto px-6 py-2.5 bg-sky-700 text-white font-semibold rounded-full hover:bg-sky-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-600 cursor-pointer"
+              >
+                Reload Page
+              </button>
+            )}
             <AppLink
               href="/"
-              className="w-full sm:w-auto px-6 py-2.5 bg-gray-100 text-gray-800 font-semibold rounded-full hover:bg-gray-200 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
+              className="w-full sm:w-auto px-6 py-2.5 bg-gray-100 text-gray-800 font-semibold rounded-full hover:bg-gray-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-600"
             >
               Back to Translator
             </AppLink>

@@ -15,14 +15,14 @@ import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { createLazyComponent } from '../routes/clientRoutes';
 import { scanDemand } from '../services/demandRadar';
 import { mergeWithAiSignals, useDemandRadar } from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
 
-const loadDemandRadarPanel = () =>
-  import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }));
-
-const LazyDemandRadarPanel = React.lazy(loadDemandRadarPanel);
+const demandRadarLazy = createLazyComponent(() =>
+  import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }))
+);
 
 interface TranslatorProps {
   history: HistoryItem[];
@@ -635,13 +635,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
   }, [getCommonTelemetry]);
 
-  const hasPrefetchedRadarRef = useRef(false);
   const prefetchDemandRadar = useCallback(() => {
-    if (hasPrefetchedRadarRef.current) return;
-    hasPrefetchedRadarRef.current = true;
-    void loadDemandRadarPanel().catch(() => {
-      hasPrefetchedRadarRef.current = false;
-    });
+    void demandRadarLazy.preload().catch(() => {});
   }, []);
 
   const handleTranslate = useCallback(async (trigger: 'button' | 'enter_key' | 'sticky_button' = 'button') => {
@@ -730,7 +725,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       });
       setIsLoading(false);
     }
-  }, [analyzeSubmittedText, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
+  }, [analyzeSubmittedText, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
   const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
@@ -1120,6 +1115,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             {examplePrompts.map((prompt) => (
               <button
                 key={prompt.label}
+                onPointerDown={prefetchDemandRadar}
+                onFocus={prefetchDemandRadar}
                 onClick={() => setInputValue(prompt.inputText)}
                 disabled={isLoading}
                 className="px-3 py-1 text-xs md:text-sm bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
@@ -1135,7 +1132,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               <button
                 ref={recentButtonRef}
                 type="button"
-                onClick={() => setIsHistoryModalOpen(true)}
+                onClick={() => {
+                  prefetchDemandRadar();
+                  setIsHistoryModalOpen(true);
+                }}
                 className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
                 aria-label="View History"
               >
@@ -1488,12 +1488,17 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           {submittedRadarText && (
             <RouteErrorBoundary resetKey={submittedRadarText} fallback={null}>
               <Suspense fallback={null}>
-                <LazyDemandRadarPanel
-                  result={radarResult}
-                  inputText={submittedRadarText}
-                  onIgnoreSignal={ignoreSignal}
-                  isLoadingAI={isRadarLoadingAI}
-                />
+                {(() => {
+                  const DemandRadarComponent = demandRadarLazy.getComponent();
+                  return (
+                    <DemandRadarComponent
+                      result={radarResult}
+                      inputText={submittedRadarText}
+                      onIgnoreSignal={ignoreSignal}
+                      isLoadingAI={isRadarLoadingAI}
+                    />
+                  );
+                })()}
               </Suspense>
             </RouteErrorBoundary>
           )}

@@ -251,7 +251,7 @@ test('Translator lazy-loads DemandRadarPanel, keeps static core service imports,
 
   assert.doesNotMatch(source, /import \{ DemandRadarPanel \} from '\.\/DemandRadarPanel';/);
   assert.match(source, /import\(['"]\.\/DemandRadarPanel['"]\)/);
-  assert.match(source, /React\.lazy\(/);
+  assert.match(source, /createLazyComponent\(|React\.lazy\(/);
   assert.match(source, /import \{ getDeclarativeTranslations \} from '\.\.\/services\/geminiService';/);
   assert.match(source, /from '\.\.\/services\/rephraseTelemetry';/);
   assert.doesNotMatch(source, /import\(\s*['"]\.\.?\/services\/geminiService['"]\s*\)/);

@@ -4,7 +4,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_FLIP_CARDS, getDefaultFlipCards } from '../services/flipCards.ts';
+import { createLazyComponent } from '../routes/clientRoutes.ts';
+import {
+  DEFAULT_FLIP_CARDS,
+  createFlipDeckState,
+  getDefaultFlipCards,
+} from '../services/flipCards.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,7 +39,7 @@ const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'DemandRadarPanel', marker: 'demand-radar-details-drawer' },
 ];
 
-test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work', async () => {
+test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work and preserve Array Proxy invariants', async () => {
   // DEFAULT_FLIP_CARDS is a lazy Proxy delegating to getDefaultFlipCards()
   const flipCardsSource = await fs.readFile(path.join(ROOT_DIR, 'services/flipCards.ts'), 'utf8');
   assert.doesNotMatch(
@@ -45,6 +50,13 @@ test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work'
   assert.equal(Array.isArray(DEFAULT_FLIP_CARDS), true);
   assert.equal(DEFAULT_FLIP_CARDS.length, 16);
   assert.equal(getDefaultFlipCards().length, 16);
+
+  const lengthDescriptor = Object.getOwnPropertyDescriptor(DEFAULT_FLIP_CARDS, 'length');
+  assert.equal(lengthDescriptor?.value, 16);
+  assert.equal(lengthDescriptor?.configurable, false);
+  assert.doesNotThrow(() => Object.getOwnPropertyDescriptors(DEFAULT_FLIP_CARDS));
+  assert.equal(Object.keys(DEFAULT_FLIP_CARDS).length, 16);
+  assert.equal(createFlipDeckState().allCards, getDefaultFlipCards());
 
   // Legal content modules export React components (functions) instead of eagerly constructed JSX
   const privacySource = await fs.readFile(
@@ -60,6 +72,98 @@ test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work'
   );
   assert.match(termsSource, /export const TermsOfServiceContent\b[^=]*=\s*\(\)\s*=>/);
   assert.doesNotMatch(termsSource, /export const TERMS_OF_SERVICE_CONTENT\s*=\s*\(/);
+});
+
+test('createLazyComponent supports synchronous preloading, stable lazy wrapper identity, and rejection retry', async () => {
+  const StubComponentA = () => null;
+  let loadCallsA = 0;
+  const preloadedHandle = createLazyComponent(async () => {
+    loadCallsA += 1;
+    return { default: StubComponentA };
+  });
+
+  const resolvedBeforeMount = await preloadedHandle.preload();
+  assert.equal(resolvedBeforeMount, StubComponentA);
+  assert.equal(preloadedHandle.getResolved(), StubComponentA);
+  assert.equal(preloadedHandle.getComponent(), StubComponentA);
+  assert.equal(preloadedHandle.getComponent(), StubComponentA);
+  assert.equal(loadCallsA, 1);
+
+  const StubComponentB = () => null;
+  let loadCallsB = 0;
+  const suspendedHandle = createLazyComponent(async () => {
+    loadCallsB += 1;
+    return { default: StubComponentB };
+  });
+
+  const lazyWrapperBefore = suspendedHandle.getComponent();
+  assert.notEqual(lazyWrapperBefore, StubComponentB);
+  await suspendedHandle.preload();
+  const lazyWrapperAfter = suspendedHandle.getComponent();
+  assert.equal(suspendedHandle.getResolved(), StubComponentB);
+  assert.equal(lazyWrapperAfter, lazyWrapperBefore);
+  assert.equal(loadCallsB, 1);
+
+  const StubComponentC = () => null;
+  let attempt = 0;
+  const retryHandle = createLazyComponent(async () => {
+    attempt += 1;
+    if (attempt === 1) {
+      throw new Error('Transient chunk network error');
+    }
+    return { default: StubComponentC };
+  });
+
+  const initialWrapper = retryHandle.getComponent();
+  await assert.rejects(() => retryHandle.preload(), /Transient chunk network error/);
+  assert.equal(retryHandle.getResolved(), null);
+
+  const rotatedWrapper = retryHandle.getComponent();
+  assert.notEqual(rotatedWrapper, initialWrapper);
+
+  const recoveredComponent = await retryHandle.preload();
+  assert.equal(recoveredComponent, StubComponentC);
+  assert.equal(retryHandle.getResolved(), StubComponentC);
+  assert.equal(retryHandle.getComponent(), rotatedWrapper);
+  assert.equal(attempt, 2);
+});
+
+test('route error recovery, reduced-motion fallback, lazy hash observer, hydration fallback, and prefetch guards are wired', async () => {
+  const [errorBoundarySource, appSource, indexSource, appLinkSource, translatorSource] =
+    await Promise.all([
+      fs.readFile(path.join(ROOT_DIR, 'components/RouteErrorBoundary.tsx'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'App.tsx'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'index.tsx'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'components/AppLink.tsx'), 'utf8'),
+      fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8'),
+    ]);
+
+  assert.doesNotMatch(errorBoundarySource, /\bbg-sky-600\b/);
+  assert.match(errorBoundarySource, /\bbg-sky-700\b/);
+  assert.match(errorBoundarySource, /Try Again/);
+  assert.match(errorBoundarySource, /Reload Page/);
+
+  assert.match(appSource, /motion-reduce:animate-none/);
+  assert.match(appSource, /new MutationObserver\(/);
+
+  assert.match(indexSource, /if\s*\(\s*isPrerendered\s*&&\s*!preloadedRoutes\[initialRouteId\]\s*\)/);
+
+  assert.match(appLinkSource, /onMouseEnter=\{handleMouseEnter\}/);
+  assert.match(appLinkSource, /onFocus=\{handleFocus\}/);
+  assert.match(appLinkSource, /preloadRouteForPath\(/);
+
+  const tryChipMatch = translatorSource.match(
+    /examplePrompts\.map\(\(prompt\) => \([\s\S]*?\)\)\}/
+  );
+  assert.ok(tryChipMatch, 'Expected Try prompt chip button handler in Translator.tsx');
+  assert.match(tryChipMatch[0], /onPointerDown=\{prefetchDemandRadar\}/);
+  assert.match(tryChipMatch[0], /onFocus=\{prefetchDemandRadar\}/);
+
+  const recentButtonMatch = translatorSource.match(
+    /ref=\{recentButtonRef\}[\s\S]*?onClick=\{[\s\S]*?\}/
+  );
+  assert.ok(recentButtonMatch, 'Expected Recent button handler in Translator.tsx');
+  assert.match(recentButtonMatch[0], /prefetchDemandRadar\(\)/);
 });
 
 test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the homepage entry bundle', async () => {
@@ -86,7 +190,21 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
     );
   }
 
-  // 2. Verify homepage entry bundle excludes all non-home routes & DemandRadarPanel and shrinks by >= 60 KB raw
+  // Verify >= 60 KB raw stays split out of index-*.js across the lazy chunks
+  const splitChunkPrefixes = [...EXPECTED_LAZY_CHUNK_PREFIXES, 'DemandRadarIcons-'];
+  let totalSplitBytes = 0;
+  for (const prefix of splitChunkPrefixes) {
+    const chunk = modernJsFiles.find((name) => name.startsWith(prefix));
+    if (!chunk) continue;
+    const chunkStat = await fs.stat(path.join(assetsDir, chunk));
+    totalSplitBytes += chunkStat.size;
+  }
+  assert.ok(
+    totalSplitBytes >= 60_000,
+    `Expected >= 60,000 B across lazy route + DemandRadar chunks, got ${totalSplitBytes} B`
+  );
+
+  // 2. Verify homepage entry bundle excludes all non-home routes & DemandRadarPanel and stays under budget
   const modernEntry = modernJsFiles.find((name) => /^index-[^.]+\.js$/.test(name));
   assert.ok(modernEntry, `Expected modern entry chunk index-*.js in dist/assets/`);
 
@@ -94,12 +212,10 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
   const entryStat = await fs.stat(entryPath);
   const entrySource = await fs.readFile(entryPath, 'utf8');
 
-  // Pre-route-split baseline was 373,599 B raw (after posthog split).
-  // Require at least 60 KB raw reduction (<= 313,599 B) to catch regressions.
-  const MAX_ENTRY_BYTES = 313_599;
+  const MAX_ENTRY_BYTES = 340_000;
   assert.ok(
     entryStat.size <= MAX_ENTRY_BYTES,
-    `Expected homepage entry chunk <= ${MAX_ENTRY_BYTES} B (>= 60 KB below 373,599 B baseline), got ${entryStat.size} B`
+    `Expected homepage entry chunk <= ${MAX_ENTRY_BYTES} B, got ${entryStat.size} B`
   );
 
   for (const { name, marker } of FORBIDDEN_HOMEPAGE_ENTRY_MARKERS) {

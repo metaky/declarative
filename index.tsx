@@ -36,8 +36,12 @@ function mountApp(routeComponents?: Partial<RouteComponentMap>) {
 }
 
 const initialPathname = window.location.pathname;
-if (resolveInitialRouteId(initialPathname) !== 'translator') {
+const initialRouteId = resolveInitialRouteId(initialPathname);
+if (initialRouteId !== 'translator') {
   void preloadRouteForPath(initialPathname).then((preloadedRoutes) => {
+    if (isPrerendered && !preloadedRoutes[initialRouteId]) {
+      return;
+    }
     mountApp(preloadedRoutes);
   });
 } else {

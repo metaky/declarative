@@ -165,9 +165,14 @@ export const DEFAULT_FLIP_CARDS: FlipCardData[] = new Proxy([] as FlipCardData[]
   ownKeys() {
     return Reflect.ownKeys(getDefaultFlipCards());
   },
-  getOwnPropertyDescriptor(_target, prop) {
+  getOwnPropertyDescriptor(target, prop) {
     const desc = Reflect.getOwnPropertyDescriptor(getDefaultFlipCards(), prop);
-    return desc ? { ...desc, configurable: true } : undefined;
+    if (!desc) return undefined;
+    const targetDesc = Reflect.getOwnPropertyDescriptor(target, prop);
+    return {
+      ...desc,
+      configurable: targetDesc ? targetDesc.configurable : true,
+    };
   },
 });
 
@@ -291,7 +296,8 @@ export function createFlipDeckState(
   rawCards: unknown = rawFlipCardsData,
   warnFn: (message: string) => void = console.warn
 ): FlipDeckState {
-  const allCards = validateFlipCards(rawCards, warnFn);
+  const allCards =
+    rawCards === rawFlipCardsData ? getDefaultFlipCards() : validateFlipCards(rawCards, warnFn);
   return {
     allCards,
     activeCategory: ALL_FLIP_CATEGORIES,

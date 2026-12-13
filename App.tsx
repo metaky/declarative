@@ -8,7 +8,7 @@ import { Translator } from './components/Translator';
 import { Footer } from './components/Footer';
 import { Onboarding } from './components/Onboarding';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
-import { CLIENT_LAZY_ROUTES, type RouteComponentMap } from './routes/clientRoutes';
+import { getClientRouteComponent, type RouteComponentMap } from './routes/clientRoutes';
 import {
   clearHistoryEntries,
   loadHistoryEntries,
@@ -28,10 +28,10 @@ const RouteLoadingFallback: React.FC = () => (
     role="status"
     aria-live="polite"
     aria-busy="true"
-    className="flex flex-col items-center justify-center py-16 text-gray-500 space-y-3"
+    className="flex flex-col items-center justify-center py-16 text-gray-600 space-y-3"
   >
     <svg
-      className="animate-spin h-7 w-7 text-sky-600"
+      className="animate-spin motion-reduce:animate-none h-7 w-7 text-sky-700"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"
@@ -91,20 +91,63 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
 
     if (hash && !hash.startsWith('#/')) {
       const targetId = hash.slice(1);
-      const hashTarget = targetId ? document.getElementById(targetId) : null;
-      if (hashTarget) {
-        const frameId = window.requestAnimationFrame(() => {
-          hashTarget.scrollIntoView?.({
-            behavior: prefersReducedMotion ? 'auto' : 'smooth',
-            block: 'start',
-          });
-          hashTarget.focus({ preventScroll: true });
+      if (targetId) {
+        let frameId: number | null = null;
+        let observer: MutationObserver | null = null;
+        let timeoutId: number | null = null;
 
-          if (navigationCount > 0 && document.activeElement !== hashTarget) {
-            mainRef.current?.focus({ preventScroll: true });
-          }
-        });
-        return () => window.cancelAnimationFrame(frameId);
+        const focusAndScrollToHashTarget = (hashTarget: HTMLElement) => {
+          frameId = window.requestAnimationFrame(() => {
+            hashTarget.scrollIntoView?.({
+              behavior: prefersReducedMotion ? 'auto' : 'smooth',
+              block: 'start',
+            });
+            hashTarget.focus({ preventScroll: true });
+
+            if (navigationCount > 0 && document.activeElement !== hashTarget) {
+              mainRef.current?.focus({ preventScroll: true });
+            }
+          });
+        };
+
+        const immediateTarget = document.getElementById(targetId);
+        if (immediateTarget) {
+          focusAndScrollToHashTarget(immediateTarget);
+          return () => {
+            if (frameId !== null) window.cancelAnimationFrame(frameId);
+          };
+        }
+
+        if (navigationCount > 0) {
+          mainRef.current?.focus({ preventScroll: true });
+        }
+
+        const container = mainRef.current;
+        if (container && typeof MutationObserver !== 'undefined') {
+          observer = new MutationObserver(() => {
+            const delayedTarget = document.getElementById(targetId);
+            if (delayedTarget) {
+              observer?.disconnect();
+              observer = null;
+              if (timeoutId !== null) {
+                window.clearTimeout(timeoutId);
+                timeoutId = null;
+              }
+              focusAndScrollToHashTarget(delayedTarget);
+            }
+          });
+          observer.observe(container, { childList: true, subtree: true });
+          timeoutId = window.setTimeout(() => {
+            observer?.disconnect();
+            observer = null;
+          }, 5000);
+        }
+
+        return () => {
+          if (frameId !== null) window.cancelAnimationFrame(frameId);
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          observer?.disconnect();
+        };
       }
     }
 
@@ -254,7 +297,7 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
               <Suspense fallback={<RouteLoadingFallback />}>
                 {(() => {
                   const RouteComponent =
-                    routeComponents?.[currentRoute] ?? CLIENT_LAZY_ROUTES[currentRoute];
+                    routeComponents?.[currentRoute] ?? getClientRouteComponent(currentRoute);
                   return <RouteComponent />;
                 })()}
               </Suspense>
