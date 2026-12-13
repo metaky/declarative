@@ -258,12 +258,6 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
         >
           {currentRoute === 'translator' && (
             <div className="space-y-5 md:space-y-7">
-              <Translator
-                history={history}
-                onHistorySave={handleHistorySave}
-                onClearHistory={handleClearHistory}
-                onTranslationSubmit={handleTranslationSubmit}
-              />
               {hasCheckedOnboarding && showOnboarding && (
                 <div
                   className={`grid transition-[grid-template-rows,opacity] duration-250 ease-out motion-reduce:transition-none ${
@@ -290,6 +284,12 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
                   </div>
                 </div>
               )}
+              <Translator
+                history={history}
+                onHistorySave={handleHistorySave}
+                onClearHistory={handleClearHistory}
+                onTranslationSubmit={handleTranslationSubmit}
+              />
             </div>
           )}
           {currentRoute !== 'translator' && (
