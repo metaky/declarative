@@ -85,6 +85,28 @@ export function extractModernAssetsFromHtml(html) {
   return sorted;
 }
 
+export async function discoverModernAssetChunks(distDir) {
+  const assetsDir = path.join(distDir, 'assets');
+  let entries;
+  try {
+    entries = await fs.readdir(assetsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .filter((name) => {
+      if (!name.endsWith('.js') && !name.endsWith('.css')) return false;
+      if (/legacy/i.test(name)) return false;
+      if (/posthog/i.test(name)) return false;
+      return true;
+    })
+    .map((name) => `/assets/${name}`)
+    .sort();
+}
+
 export function computeCacheName({ html, precacheUrls, templateFingerprint }) {
   const hash = crypto
     .createHash('sha256')
@@ -107,7 +129,7 @@ const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
 const KNOWN_ROUTE_PATHS = new Set(${JSON.stringify(ROUTE_PATHS, null, 2)});
 const SWR_PATHS = new Set(${JSON.stringify(STALE_WHILE_REVALIDATE_PATHS, null, 2)});
 const RELOAD_ON_INSTALL = new Set(${JSON.stringify([...ROUTE_PATHS, '/manifest.json'], null, 2)});
-const MAX_RETAINED_PRIOR_ASSETS = 24;
+const MAX_RETAINED_PRIOR_ASSETS = 48;
 
 function normalizePathname(rawPathname) {
   if (!rawPathname) return '/';
@@ -281,7 +303,9 @@ self.addEventListener('fetch', (event) => {
 export async function buildServiceWorker(distDir) {
   const indexPath = path.join(distDir, 'index.html');
   const indexHtml = await fs.readFile(indexPath, 'utf8');
-  const modernAssets = extractModernAssetsFromHtml(indexHtml);
+  const htmlModernAssets = extractModernAssetsFromHtml(indexHtml);
+  const discoveredAssetChunks = await discoverModernAssetChunks(distDir);
+  const modernAssets = [...new Set([...htmlModernAssets, ...discoveredAssetChunks])].sort();
   const precacheUrls = [...CORE_SHELL_URLS, ...modernAssets];
 
   const routeHtmlContents = [];
