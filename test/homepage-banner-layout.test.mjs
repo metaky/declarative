@@ -67,7 +67,7 @@ after(async () => {
   }
 });
 
-test('Homepage SSR keeps hero and Translator anchored at top of main without prerendered banners', async () => {
+test('Homepage SSR renders hero and Translator without prerendered banners', async () => {
   const { default: App } = await viteServer.ssrLoadModule('/App.tsx');
   const html = renderToStaticMarkup(React.createElement(App, { initialPath: '/' }));
 
@@ -84,7 +84,7 @@ test('Homepage SSR keeps hero and Translator anchored at top of main without pre
   );
 });
 
-test('App.tsx renders Onboarding and DonationBanner below Translator and gates donation mount on eligibility', async () => {
+test('App.tsx renders Onboarding and DonationBanner above Translator and gates donation mount on eligibility', async () => {
   const appSource = await fs.readFile(path.join(ROOT_DIR, 'App.tsx'), 'utf8');
 
   const mainMatch = appSource.match(/<main\b[\s\S]*?<\/main>/);
@@ -105,12 +105,12 @@ test('App.tsx renders Onboarding and DonationBanner below Translator and gates d
   assert.ok(donationIndex !== -1, 'Expected <DonationBanner> in translator route');
 
   assert.ok(
-    translatorIndex < onboardingIndex,
-    'Onboarding must render below Translator so hydration does not shift the hero'
+    onboardingIndex < translatorIndex,
+    'Onboarding must render above Translator so first-time visitors see it above the fold'
   );
   assert.ok(
-    translatorIndex < donationIndex,
-    'DonationBanner must render below Translator so hydration does not shift the hero'
+    donationIndex < translatorIndex,
+    'DonationBanner must render above Translator so returning visitors see it above the fold'
   );
 
   assert.match(
@@ -149,15 +149,15 @@ test('App.tsx renders Onboarding and DonationBanner below Translator and gates d
   );
 });
 
-test('Onboarding refers to the translator above and gates view tracking on viewport intersection', async () => {
+test('Onboarding refers to the translator below and gates view tracking on viewport intersection', async () => {
   const { Onboarding } = await viteServer.ssrLoadModule('/components/Onboarding.tsx');
   const html = renderToStaticMarkup(React.createElement(Onboarding, { onComplete: () => {} }));
 
   assert.match(
     html,
-    /New to Declarative\? Type a demand above for gentle alternatives, pick a tone, or explore the Learning Hub\./
+    /New to Declarative\? Type a demand below for gentle alternatives, pick a tone, or explore the Learning Hub\./
   );
-  assert.doesNotMatch(html, /Type a demand below/i);
+  assert.doesNotMatch(html, /Type a demand above/i);
 
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Onboarding.tsx'), 'utf8');
   assert.match(
