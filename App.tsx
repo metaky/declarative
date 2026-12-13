@@ -15,6 +15,7 @@ import {
   saveHistoryEntries,
   upsertHistoryEntry,
 } from './services/historyStorage';
+import { shouldShowDonationBanner } from './services/supporterCardStorage';
 import type { HistoryEntryInput, HistoryItem } from './types';
 
 export interface AppProps {
@@ -136,14 +137,16 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
 
     try {
       const needsOnboarding = localStorage.getItem('onboardingComplete') !== 'true';
+      const canShowDonation = !needsOnboarding && shouldShowDonationBanner();
       setShowOnboarding(needsOnboarding);
-      setIsDonationReady(!needsOnboarding);
-      setIsDonationExpanded(!needsOnboarding);
+      setIsDonationReady(canShowDonation);
+      setIsDonationExpanded(canShowDonation);
     } catch {
       console.warn('Could not access localStorage. Onboarding will be skipped.');
+      const canShowDonation = shouldShowDonationBanner();
       setShowOnboarding(false);
-      setIsDonationReady(true);
-      setIsDonationExpanded(true);
+      setIsDonationReady(canShowDonation);
+      setIsDonationExpanded(canShowDonation);
     } finally {
       setHasCheckedOnboarding(true);
     }
@@ -168,6 +171,7 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
       }, 250);
 
       const revealTimer = window.setTimeout(() => {
+        if (!shouldShowDonationBanner()) return;
         setIsDonationReady(true);
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
@@ -211,6 +215,12 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
         >
           {currentRoute === 'translator' && (
             <div className="space-y-5 md:space-y-7">
+              <Translator
+                history={history}
+                onHistorySave={handleHistorySave}
+                onClearHistory={handleClearHistory}
+                onTranslationSubmit={handleTranslationSubmit}
+              />
               {hasCheckedOnboarding && showOnboarding && (
                 <div
                   className={`grid transition-[grid-template-rows,opacity] duration-250 ease-out motion-reduce:transition-none ${
@@ -237,12 +247,6 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
                   </div>
                 </div>
               )}
-              <Translator
-                history={history}
-                onHistorySave={handleHistorySave}
-                onClearHistory={handleClearHistory}
-                onTranslationSubmit={handleTranslationSubmit}
-              />
             </div>
           )}
           {currentRoute !== 'translator' && (
