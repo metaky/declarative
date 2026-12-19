@@ -1,4 +1,5 @@
 import React from 'react';
+import { TextLink } from '../components/ui/TextLink';
 
 export const TermsOfServiceContent: React.FC = () => (
     <div className="prose prose-slate max-w-none text-slate-700 leading-relaxed">
@@ -64,7 +65,7 @@ export const TermsOfServiceContent: React.FC = () => (
 
         <h2>8. Contact Us</h2>
         <p>
-            If you have any questions about these Terms, please contact us at: <a href="mailto:declarativeapp@gmail.com" className="text-sky-600 underline">declarativeapp@gmail.com</a>
+            If you have any questions about these Terms, please contact us at: <TextLink href="mailto:declarativeapp@gmail.com">declarativeapp@gmail.com</TextLink>
         </p>
     </div>
 );

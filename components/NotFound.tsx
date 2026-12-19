@@ -1,5 +1,6 @@
 import React from 'react';
 import { AppLink } from './AppLink';
+import { PrimaryButtonLink } from './ui/PrimaryButton';
 
 export const NotFound: React.FC = () => {
   return (
@@ -15,12 +16,12 @@ export const NotFound: React.FC = () => {
           That link doesn&apos;t seem to exist anymore. You can head back to the Declarative Language Translator or explore the Learning Hub.
         </p>
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <AppLink
+          <PrimaryButtonLink
             href="/"
-            className="w-full sm:w-auto px-6 py-3 bg-sky-600 text-white font-bold rounded-full hover:bg-sky-700 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 shadow-md"
+            className="w-full sm:w-auto px-6 py-3 rounded-full shadow-md"
           >
             Go to Translator
-          </AppLink>
+          </PrimaryButtonLink>
           <AppLink
             href="/learn"
             className="w-full sm:w-auto px-6 py-3 bg-white text-sky-700 font-semibold rounded-full border border-sky-200 hover:bg-sky-50 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"

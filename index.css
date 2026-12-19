@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@theme {
+  --color-action-primary: var(--color-sky-700);
+  --color-action-primary-hover: var(--color-sky-800);
+  --color-link: var(--color-sky-700);
+  --color-status-negative: var(--color-red-700);
+  --color-status-positive: var(--color-green-700);
+  --color-text-muted: var(--color-gray-600);
+}
+
 :root {
   interpolate-size: allow-keywords;
 }
