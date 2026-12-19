@@ -265,5 +265,37 @@ test('POST /api/demand-radar rejects missing or invalid challenge token before r
     assert.equal(unauth.statusCode, 403);
     assert.equal(getCalls, getsAfterFirst);
     assert.equal(getGeminiCalls(), 1);
+
+    // Replayed/invalid token must also fail with 403 before touching Redis cache
+    const replayed = await postDemandRadar(
+      port,
+      { text: 'You must finish this' },
+      { 'x-challenge-id': token }
+    );
+    assert.equal(replayed.statusCode, 403);
+    assert.equal(getCalls, getsAfterFirst);
+    assert.equal(getGeminiCalls(), 1);
   });
+});
+
+test('POST /api/demand-radar enforces rate limits before consuming Redis challenge tokens', async () => {
+  const token = 'rate-limit-guard-token';
+  const redis = createInMemoryRedis([token]);
+  await withDemandRadarServer(
+    {
+      redis,
+      isDevChallengeBypassEnabled: false,
+      checkRateLimitFn: () => ({ limited: true, wait: 15 }),
+    },
+    async ({ port, getGeminiCalls }) => {
+      const res = await postDemandRadar(
+        port,
+        { text: 'You must finish this' },
+        { 'x-challenge-id': token }
+      );
+      assert.equal(res.statusCode, 429);
+      assert.equal(redis.deletedKeys.length, 0);
+      assert.equal(getGeminiCalls(), 0);
+    }
+  );
 });

@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildThinkingConfig, resolveGeminiModelConfig } from './services/geminiConfig.js';
 import { createGeminiTranslationHandler } from './services/geminiTranslationHandler.js';
 import { createGeminiDemandRadarHandler } from './services/geminiDemandRadarHandler.js';
+import { CHALLENGE_KEY_PREFIX } from './services/challengeVerification.js';
 import {
     applyPrecompressedStaticHeaders,
     createDynamicCompressionMiddleware,
@@ -95,7 +96,7 @@ const isDevChallengeBypassEnabled = process.env.NODE_ENV !== 'production' && pro
 const CHALLENGE_RATE_LIMIT_WINDOW_MS = 60000;
 const TRANSLATE_RATE_LIMIT_WINDOW_MS = 60000;
 const VARIATION_BURST_WINDOW_MS = 10000;
-const MAX_CHALLENGE_REQUESTS_PER_WINDOW = 30;
+const MAX_CHALLENGE_REQUESTS_PER_WINDOW = 45;
 const MAX_TRANSLATE_REQUESTS_PER_WINDOW = 10;
 const MAX_VARIATION_REQUESTS_PER_WINDOW = 12;
 const MAX_VARIATION_REQUESTS_PER_BURST = 3;
@@ -182,7 +183,7 @@ app.get('/api/challenge', async (req, res) => {
 
         // Store the challenge ID in Redis with a 15-minute TTL
         // Every hit to this endpoint creates a one-time-use token for a human session
-        await redis.set(`declarative:challenge:${challengeId}`, "valid", { ex: 900 });
+        await redis.set(`${CHALLENGE_KEY_PREFIX}${challengeId}`, "valid", { ex: 900 });
 
         return res.json({ challengeId });
     } catch (error) {
@@ -920,7 +921,7 @@ app.listen(PORT, '0.0.0.0', () => {
         pricing_verified_on: geminiModelConfig.pricingVerifiedOn,
     }));
     if (isDevChallengeBypassEnabled) {
-        console.warn('⚠️  DEV_BYPASS_CHALLENGE=true - local dev requests can call /api/translate without challenge verification.');
+        console.warn('⚠️  DEV_BYPASS_CHALLENGE=true - local dev requests can call /api/translate and /api/demand-radar without challenge verification.');
     }
     if (isMockTranslationMode) {
         console.warn('⚠️  DEV_USE_MOCK_TRANSLATIONS=true - returning local mock translations instead of calling Gemini.');

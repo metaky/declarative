@@ -1320,3 +1320,77 @@ test('useDemandRadar session analyzer - Caches signals, deduplicates, isolates i
   assert.equal(mergedProto.signals.length, 0);
   assert.deepEqual(mergedProto, protoBaseline);
 });
+
+test('useDemandRadar session analyzer - fetches and attaches X-Challenge-Id, handles bypass null, and fails cleanly', async () => {
+  const { createDemandRadarSessionAnalyzer } = await loadUseDemandRadarModule();
+  const phrase = 'It would be nice if the dishes were done before dinner';
+  assert.equal(scanDemand(phrase).signals.length, 0);
+
+  // 1. Async token attached as X-Challenge-Id
+  let capturedHeaders = null;
+  let challengeCalls = 0;
+  const asyncAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => {
+      challengeCalls += 1;
+      return 'async-token-123';
+    },
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await asyncAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(challengeCalls, 1);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], 'async-token-123');
+  assert.equal(asyncAnalyzer.sessionCache.has(phrase), true);
+
+  // 2. Sync token attached as X-Challenge-Id
+  capturedHeaders = null;
+  const syncAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: () => 'sync-token-456',
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await syncAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], 'sync-token-456');
+
+  // 3. null token (DEV_BYPASS_CHALLENGE=true) sends empty X-Challenge-Id
+  capturedHeaders = null;
+  const bypassAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => null,
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await bypassAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], '');
+
+  // 4. Rejected challenge fetch skips /api/demand-radar, does not cache, and clears loading/in-flight state
+  let demandRadarFetchCalls = 0;
+  const loadingStates = [];
+  let inFlightAtEnd = null;
+  const failingAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => {
+      throw new Error('Challenge rate limit reached');
+    },
+    fetchFn: async () => {
+      demandRadarFetchCalls += 1;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+    onLoadingChange: (isLoading) => {
+      loadingStates.push(isLoading);
+    },
+    onInFlightChange: (texts) => {
+      inFlightAtEnd = new Set(texts);
+    },
+  });
+  await failingAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(demandRadarFetchCalls, 0);
+  assert.equal(failingAnalyzer.sessionCache.has(phrase), false);
+  assert.equal(failingAnalyzer.inFlightRequests.size, 0);
+  assert.deepEqual(loadingStates, [true, false]);
+  assert.equal(inFlightAtEnd?.size, 0);
+});
