@@ -18,7 +18,6 @@ import * as bakeoffModule from '../scripts/run-model-bakeoff.mjs';
 import { scoreRowsWithCheckpoint } from '../scripts/gemini-migration-eval-utils.mjs';
 
 const CURRENT_IDS = [
-  'gemini-2.5-flash-baseline',
   'gemini-3.5-flash-lite-minimal',
   'gemini-3.6-flash-minimal',
   'gemini-3.6-flash-medium',
@@ -113,7 +112,7 @@ test('rebuild normalization removes stale candidates and their rows before lates
 
   assert.deepEqual(normalized.candidates.map((candidate) => candidate.id), CURRENT_IDS);
   assert.deepEqual(normalized.results.map((item) => item.candidateId), CURRENT_IDS);
-  assert.equal(normalized.candidates[1].model, 'gemini-3.5-flash-lite', 'latest artifact retained stale candidate metadata instead of the registry model');
+  assert.equal(normalized.candidates[0].model, 'gemini-3.5-flash-lite', 'latest artifact retained stale candidate metadata instead of the registry model');
 });
 
 test('bakeoff summaries and Markdown distinguish visible candidates, thoughts, and billed output', () => {

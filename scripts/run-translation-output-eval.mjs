@@ -32,7 +32,7 @@ if (!apiKey) {
 }
 
 const ai = new GoogleGenAI({ apiKey });
-const modelId = 'gemini-2.5-flash';
+const modelId = 'gemini-3.5-flash-lite';
 const resultsDir = path.join(repoRoot, 'evals', 'results');
 fs.mkdirSync(resultsDir, { recursive: true });
 
@@ -227,7 +227,7 @@ async function generateJsonArray(prompt) {
     contents: prompt,
     config: {
       thinkingConfig: {
-        thinkingBudget: 0,
+        thinkingLevel: 'minimal',
       },
       systemInstruction,
       responseMimeType: 'application/json',
@@ -376,7 +376,7 @@ Return JSON only with this shape:
     model: modelId,
     contents: prompt,
     config: {
-      thinkingConfig: { thinkingBudget: 0 },
+      thinkingConfig: { thinkingLevel: 'minimal' },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -550,7 +550,7 @@ Return JSON only with this shape:
     model: modelId,
     contents: prompt,
     config: {
-      thinkingConfig: { thinkingBudget: 0 },
+      thinkingConfig: { thinkingLevel: 'minimal' },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
