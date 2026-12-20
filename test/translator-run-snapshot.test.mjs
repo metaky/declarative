@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import { MAX_EXISTING_TRANSLATIONS } from '../services/geminiResponse.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+async function loadGeminiServiceModule() {
+  const vite = await createServer({
+    root: ROOT_DIR,
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+    appType: 'custom',
+  });
+
+  try {
+    return await vite.ssrLoadModule('/services/geminiService.ts');
+  } finally {
+    await vite.close();
+  }
+}
+
+test('getDeclarativeTranslations caps outbound existingTranslations to the latest MAX_EXISTING_TRANSLATIONS items', async () => {
+  const { getDeclarativeTranslations } = await loadGeminiServiceModule();
+  const capturedBodies = [];
+  const originalFetch = globalThis.fetch;
+  const originalLocalStorage = globalThis.localStorage;
+  const memoryStorage = new Map();
+
+  globalThis.localStorage = {
+    getItem: (key) => (memoryStorage.has(key) ? memoryStorage.get(key) : null),
+    setItem: (key, value) => {
+      memoryStorage.set(key, String(value));
+    },
+    removeItem: (key) => {
+      memoryStorage.delete(key);
+    },
+  };
+
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === '/api/challenge') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ challengeId: 'test-challenge-id' }),
+      };
+    }
+
+    if (url === '/api/translate') {
+      capturedBodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ translation: 'Fresh declarative idea.' }],
+      };
+    }
+
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const oversizedHistory = Array.from({ length: MAX_EXISTING_TRANSLATIONS + 15 }, (_, index) => ({
+      id: `t-${index + 1}`,
+      translation: `Idea ${index + 1}.`,
+    }));
+
+    const results = await getDeclarativeTranslations({
+      imperativeText: 'Please put the blocks away.',
+      mode: 'moreIdeas',
+      existingTranslations: oversizedHistory,
+      tone: 'Default',
+      useFewerWords: false,
+    });
+
+    assert.equal(results.length, 1);
+    assert.equal(capturedBodies.length, 1);
+    assert.equal(capturedBodies[0].existingTranslations.length, MAX_EXISTING_TRANSLATIONS);
+    assert.equal(capturedBodies[0].existingTranslations[0].translation, 'Idea 16.');
+    assert.equal(
+      capturedBodies[0].existingTranslations[MAX_EXISTING_TRANSLATIONS - 1].translation,
+      `Idea ${MAX_EXISTING_TRANSLATIONS + 15}.`
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalLocalStorage === undefined) {
+      delete globalThis.localStorage;
+    } else {
+      globalThis.localStorage = originalLocalStorage;
+    }
+  }
+});
+
+test('Translator binds follow-ups, variations, copy telemetry, and variation controls consistently to activeRunSnapshot', async () => {
+  const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
+
+  // Redundant activeRunTelemetry should be removed in favor of activeRunSnapshot
+  assert.doesNotMatch(source, /\bactiveRunTelemetry\b/);
+
+  // handleGenerateMore must bind to activeRunSnapshot, abort on run switches, and cap existingTranslations
+  const generateMoreBlock = source.match(/const handleGenerateMore = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
+  assert.ok(generateMoreBlock, 'Expected handleGenerateMore callback');
+  assert.match(generateMoreBlock[0], /const runSnapshot = activeRunSnapshot;/);
+  assert.match(generateMoreBlock[0], /new AbortController\(\)/);
+  assert.match(generateMoreBlock[0], /existingTranslations:\s*translations\.slice\(-MAX_EXISTING_TRANSLATIONS\)/);
+  assert.match(generateMoreBlock[0], /activeRunIdRef\.current !== runSnapshot\.runId/);
+  assert.match(generateMoreBlock[0], /signal:\s*controller\.signal/);
+
+  // handleVariationSelect must bind requests, telemetry, and persistence to activeRunSnapshot (never live form state)
+  const variationBlock = source.match(/const handleVariationSelect = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
+  assert.ok(variationBlock, 'Expected handleVariationSelect callback');
+  assert.match(variationBlock[0], /const runSnapshot = activeRunSnapshot;/);
+  assert.match(variationBlock[0], /imperativeText:\s*runSnapshot\.imperativeText/);
+  assert.match(variationBlock[0], /tone:\s*runSnapshot\.tone/);
+  assert.match(variationBlock[0], /interest:\s*runSnapshot\.interest/);
+  assert.match(variationBlock[0], /useFewerWords:\s*runSnapshot\.useFewerWords/);
+  assert.match(variationBlock[0], /activeRunIdRef\.current !== runSnapshot\.runId/);
+  assert.match(variationBlock[0], /saveRunState\(runSnapshot,\s*translationsRef\.current,/);
+  assert.doesNotMatch(variationBlock[0], /getCurrentRequestText\(/);
+  assert.doesNotMatch(variationBlock[0], /getCurrentInterest\(/);
+  assert.doesNotMatch(variationBlock[0], /isInterestBasedMissingInterest/);
+
+  // Card variation chips and disabled controls must derive from activeRunSnapshot
+  assert.match(source, /const variationKinds = getVariationKinds\(activeRunSnapshot\?\.useFewerWords \?\? useFewerWords\);/);
+  assert.match(source, /disableVariationControls=\{isActiveRunInterestMissing\}/);
+
+  // Live form edits must not reset active-run variation UI
+  assert.doesNotMatch(source, /resetVariationUi\(false\)/);
+
+  // Restoring history must not leak prior-draft ignoredKeysRef into restored demandSignals
+  const selectHistoryBlock = source.match(/const handleSelectHistory = \(item: HistoryItem\) => \{[\s\S]*?\n  \};/);
+  assert.ok(selectHistoryBlock, 'Expected handleSelectHistory handler');
+  assert.match(selectHistoryBlock[0], /scanDemand\(trimmedText\)\.signals/);
+  assert.doesNotMatch(selectHistoryBlock[0], /scanDemand\(trimmedText,\s*ignoredKeysRef\.current\)/);
+  assert.match(selectHistoryBlock[0], /cancelActiveMoreIdeasRequest\(\)/);
+});

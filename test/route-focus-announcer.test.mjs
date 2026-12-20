@@ -20,8 +20,13 @@ async function renderAppMarkup(initialPath = '/') {
   });
 
   try {
-    const { default: App } = await vite.ssrLoadModule('/App.tsx');
-    return renderToStaticMarkup(React.createElement(App, { initialPath }));
+    const [{ default: App }, { SSR_ROUTE_COMPONENTS }] = await Promise.all([
+      vite.ssrLoadModule('/App.tsx'),
+      vite.ssrLoadModule('/entry-server.tsx'),
+    ]);
+    return renderToStaticMarkup(
+      React.createElement(App, { initialPath, routeComponents: SSR_ROUTE_COMPONENTS })
+    );
   } finally {
     await vite.close();
   }

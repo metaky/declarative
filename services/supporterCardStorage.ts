@@ -19,7 +19,23 @@ export const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 export const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 export const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
 
-export function getSnoozedUntil(storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null): number {
+function getDefaultLocalStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultSessionStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSnoozedUntil(storage: Pick<Storage, 'getItem'> | null = getDefaultLocalStorage()): number {
   try {
     if (!storage) return 0;
     const value = storage.getItem(SNOOZE_KEY);
@@ -32,7 +48,7 @@ export function getSnoozedUntil(storage: Pick<Storage, 'getItem'> | null = typeo
 
 export function isSupporterCardSnoozed(
   currentTime: number = Date.now(),
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultLocalStorage()
 ): boolean {
   const snoozedUntil = getSnoozedUntil(storage);
   if (snoozedUntil > 0 && currentTime < snoozedUntil) {
@@ -44,7 +60,7 @@ export function isSupporterCardSnoozed(
 export function snoozeSupporterCard(
   durationMs: number = FOURTEEN_DAYS_MS,
   currentTime: number = Date.now(),
-  storage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'setItem'> | null = getDefaultLocalStorage()
 ): number {
   const targetTime = currentTime + durationMs;
   try {
@@ -58,7 +74,7 @@ export function snoozeSupporterCard(
 }
 
 export function isShownThisSession(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultSessionStorage()
 ): boolean {
   try {
     if (!storage) return false;
@@ -72,7 +88,7 @@ export function isShownThisSession(
 }
 
 export function markShownThisSession(
-  storage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  storage: Pick<Storage, 'setItem'> | null = getDefaultSessionStorage()
 ): void {
   try {
     if (storage) {
@@ -84,7 +100,7 @@ export function markShownThisSession(
 }
 
 export function getLifetimeTranslationCount(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultLocalStorage()
 ): number {
   try {
     if (!storage) return 0;
@@ -97,7 +113,7 @@ export function getLifetimeTranslationCount(
 }
 
 export function incrementLifetimeTranslationCount(
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = getDefaultLocalStorage()
 ): number {
   const current = getLifetimeTranslationCount(storage);
   const next = current + 1;
@@ -113,8 +129,8 @@ export function incrementLifetimeTranslationCount(
 
 export function shouldShowSupporterCard({
   currentTime = Date.now(),
-  localStorage = typeof window !== 'undefined' ? window.localStorage : null,
-  sessionStorage = typeof window !== 'undefined' ? window.sessionStorage : null,
+  localStorage = getDefaultLocalStorage(),
+  sessionStorage = getDefaultSessionStorage(),
 }: {
   currentTime?: number;
   localStorage?: Pick<Storage, 'getItem'> | null;
@@ -133,7 +149,7 @@ export function shouldShowSupporterCard({
 }
 
 export function getBannerSnoozedUntil(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultLocalStorage()
 ): number {
   try {
     if (!storage) return 0;
@@ -147,14 +163,14 @@ export function getBannerSnoozedUntil(
 
 export function isDonationBannerSnoozed(
   currentTime: number = Date.now(),
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultLocalStorage()
 ): boolean {
   const snoozedUntil = getBannerSnoozedUntil(storage);
   return snoozedUntil > 0 && currentTime < snoozedUntil;
 }
 
 export function isBannerDismissedThisSession(
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  storage: Pick<Storage, 'getItem'> | null = getDefaultSessionStorage()
 ): boolean {
   try {
     if (!storage) return false;
@@ -165,7 +181,7 @@ export function isBannerDismissedThisSession(
 }
 
 export function dismissDonationBannerForSession(
-  sessionStorage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  sessionStorage: Pick<Storage, 'setItem'> | null = getDefaultSessionStorage()
 ): void {
   try {
     if (sessionStorage) {
@@ -180,8 +196,8 @@ export function dismissDonationBannerForSession(
 export function snoozeDonationBanner(
   durationMs: number = THIRTY_DAYS_MS,
   currentTime: number = Date.now(),
-  localStorage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
-  sessionStorage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  localStorage: Pick<Storage, 'setItem'> | null = getDefaultLocalStorage(),
+  sessionStorage: Pick<Storage, 'setItem'> | null = getDefaultSessionStorage()
 ): number {
   const targetTime = currentTime + durationMs;
   try {
@@ -204,7 +220,7 @@ export function snoozeDonationBanner(
 }
 
 export function restoreDonationBannerSession(
-  sessionStorage: Pick<Storage, 'removeItem'> | null = typeof window !== 'undefined' ? window.sessionStorage : null
+  sessionStorage: Pick<Storage, 'removeItem'> | null = getDefaultSessionStorage()
 ): void {
   try {
     if (sessionStorage) {
@@ -217,8 +233,8 @@ export function restoreDonationBannerSession(
 
 export function shouldShowDonationBanner({
   currentTime = Date.now(),
-  localStorage = typeof window !== 'undefined' ? window.localStorage : null,
-  sessionStorage = typeof window !== 'undefined' ? window.sessionStorage : null,
+  localStorage = getDefaultLocalStorage(),
+  sessionStorage = getDefaultSessionStorage(),
 }: {
   currentTime?: number;
   localStorage?: Pick<Storage, 'getItem'> | null;

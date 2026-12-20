@@ -43,6 +43,14 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '32kb' }));
 app.set('trust proxy', 1); // Trust the single proxy hop (Cloud Run) so clients cannot spoof X-Forwarded-For
 
+function isApiPath(reqPath) {
+    return typeof reqPath === 'string' && reqPath.toLowerCase().startsWith('/api/');
+}
+
+function isApiHealthzPath(reqPath) {
+    return typeof reqPath === 'string' && reqPath.toLowerCase() === '/api/healthz';
+}
+
 // --- Security & Resource Isolation Headers ---
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -56,7 +64,7 @@ app.use((req, res, next) => {
         res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
-    if (req.path.startsWith('/api/') && req.path !== '/api/healthz') {
+    if (isApiPath(req.path) && !isApiHealthzPath(req.path)) {
         res.setHeader('Vary', 'Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site');
         const site = req.get('Sec-Fetch-Site');
         if (site && !['same-origin', 'same-site', 'none'].includes(site)) {
@@ -822,7 +830,7 @@ const DISCOVERY_TEXT_FILES = new Set([
 ]);
 
 function resolveCanonicalRedirect(reqPath, originalUrl) {
-    if (reqPath.startsWith('/api/')) return null;
+    if (isApiPath(reqPath)) return null;
 
     const qIdx = originalUrl.indexOf('?');
     const query = qIdx === -1 ? '' : originalUrl.slice(qIdx);
@@ -890,7 +898,7 @@ for (const route of ROUTES) {
 
 // 404 fallback — return real HTTP 404 for unknown routes and missing assets
 app.get('{*path}', (req, res) => {
-    if (req.path.startsWith('/api/')) {
+    if (isApiPath(req.path)) {
         return res.status(404).json({ error: 'Not Found' });
     }
     if (req.path.includes('.')) {
