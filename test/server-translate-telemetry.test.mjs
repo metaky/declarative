@@ -417,32 +417,60 @@ test('includes allowlisted request metadata with null avg_output_word_count on f
   });
 });
 
-test('logs null demand_signals for variation requests while preserving tone, brevity, interest, and output word counts', async () => {
+test('passes allowlisted demand_signals to variation prompts and telemetry while logging [] when omitted', async () => {
   const variationText = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is waiting."}]';
+  const capturedPrompts = [];
   await withTranslationServer({
-    createGeminiClient: () => ({ models: { generateContent: () => Promise.resolve(successfulSdkResponse({ text: variationText })) } }),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: (params) => {
+          capturedPrompts.push(params.contents);
+          return Promise.resolve(successfulSdkResponse({ text: variationText }));
+        },
+      },
+    }),
   }, async ({ events, port }) => {
-    const response = await postJson(port, {
+    const withSignalsResponse = await postJson(port, {
       mode: 'variation',
       text: 'Please put the blocks away right now.',
       tone: 'Equalizing',
       useFewerWords: true,
       sourceTranslation: { translation: 'The blocks can head to the shelf.' },
       variationKind: 'shorter',
+      demandSignals: ['imperative', 'urgency', 'injected_secret_signal', 'imperative'],
     }, '203.0.113.45');
 
-    assert.equal(response.statusCode, 200);
+    assert.equal(withSignalsResponse.statusCode, 200);
     assert.equal(events.length, 1);
-    const built = buildGeminiCompletionEvent(events[0]);
-    assert.equal(built.mode, 'variation');
-    assert.equal(built.variation_kind, 'shorter');
-    assert.equal(built.tone, 'Equalizing');
-    assert.equal(built.use_fewer_words, true);
-    assert.equal(built.has_interest, false);
-    assert.equal(built.demand_signals, null);
-    assert.equal(built.input_word_count_bucket, '6_15');
-    assert.equal(built.avg_output_word_count, 6);
-    assert.doesNotMatch(JSON.stringify(built), /blocks|shelf|waiting/i);
+    const builtWithSignals = buildGeminiCompletionEvent(events[0]);
+    assert.equal(builtWithSignals.mode, 'variation');
+    assert.equal(builtWithSignals.variation_kind, 'shorter');
+    assert.equal(builtWithSignals.tone, 'Equalizing');
+    assert.equal(builtWithSignals.use_fewer_words, true);
+    assert.equal(builtWithSignals.has_interest, false);
+    assert.deepEqual(builtWithSignals.demand_signals, ['imperative', 'urgency']);
+    assert.equal(builtWithSignals.input_word_count_bucket, '6_15');
+    assert.equal(builtWithSignals.avg_output_word_count, 6);
+    assert.doesNotMatch(JSON.stringify(builtWithSignals), /blocks|shelf|waiting|injected_secret/i);
+    assert.match(capturedPrompts[0], /Detected demand patterns: imperative, urgency\./);
+    assert.doesNotMatch(capturedPrompts[0], /injected_secret_signal/);
+
+    const withoutSignalsResponse = await postJson(port, {
+      mode: 'variation',
+      text: 'Please put the blocks away right now.',
+      tone: 'Equalizing',
+      useFewerWords: true,
+      sourceTranslation: { translation: 'The blocks can head to the shelf.' },
+      variationKind: 'warmer',
+    }, '203.0.113.45');
+
+    assert.equal(withoutSignalsResponse.statusCode, 200);
+    assert.equal(events.length, 2);
+    const builtWithoutSignals = buildGeminiCompletionEvent(events[1]);
+    assert.equal(builtWithoutSignals.mode, 'variation');
+    assert.equal(builtWithoutSignals.variation_kind, 'warmer');
+    assert.deepEqual(builtWithoutSignals.demand_signals, []);
+    assert.doesNotMatch(capturedPrompts[1], /Detected demand patterns:/);
   });
 });
 

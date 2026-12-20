@@ -17,7 +17,13 @@ import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } fro
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { createLazyComponent } from '../routes/clientRoutes';
 import { scanDemand } from '../services/demandRadar';
-import { mergeWithAiSignals, useDemandRadar } from '../hooks/useDemandRadar';
+import {
+  computeMergedDemandSignalCategories,
+  isEligibleForAiDemandRadar,
+  mergeWithAiSignals,
+  useDemandRadar,
+  waitForAiDemandSignals,
+} from '../hooks/useDemandRadar';
 import { ModalDialog } from './ModalDialog';
 
 const demandRadarLazy = createLazyComponent(() =>
@@ -482,6 +488,33 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
   }, []);
 
+  useEffect(() => {
+    setActiveRunSnapshot((current) => {
+      if (!current || !current.imperativeText) {
+        return current;
+      }
+      const activeText = current.imperativeText.trim();
+      if (!Object.hasOwn(aiSignalsByText, activeText)) {
+        return current;
+      }
+      const nextCategories = computeMergedDemandSignalCategories(
+        activeText,
+        aiSignalsByText,
+        ignoredKeysRef.current
+      );
+      const unchanged =
+        nextCategories.length === current.demandSignals.length &&
+        nextCategories.every((category, index) => current.demandSignals[index] === category);
+      if (unchanged) {
+        return current;
+      }
+      return Object.freeze({
+        ...current,
+        demandSignals: Object.freeze(nextCategories),
+      });
+    });
+  }, [aiSignalsByText]);
+
   const cancelActiveMoreIdeasRequest = useCallback(() => {
     if (activeMoreIdeasRequestRef.current.controller) {
       activeMoreIdeasRequestRef.current.controller.abort();
@@ -615,7 +648,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
     const effectiveIgnoredKeys = resetIgnoredForPrompt ? new Set<string>() : ignoredKeysRef.current;
-    const signals = !resetIgnoredForPrompt && debouncedTextRef.current.trim() === requestText
+    const hasFreshAiSignals =
+      Object.hasOwn(aiSignalsByTextRef.current, requestText) &&
+      aiSignalsByTextRef.current[requestText].length > 0 &&
+      radarSignalsRef.current.length === 0;
+    const signals = !resetIgnoredForPrompt && !hasFreshAiSignals && debouncedTextRef.current.trim() === requestText
       ? radarSignalsRef.current
       : mergeWithAiSignals(
           scanDemand(requestText, effectiveIgnoredKeys),
@@ -658,7 +695,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setRecentInterests((previous) => recordRecentInterest(currentInterest, previous));
     }
     setSubmittedRadarText(requestText);
-    void analyzeSubmittedText(requestText);
     const nextRunId = createEntityId('history');
     cancelActiveMoreIdeasRequest();
     setIsGeneratingMore(false);
@@ -670,6 +706,20 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTranslations([]);
     resetVariationUi(true);
     shouldScrollToResults.current = true;
+
+    const baselineDemand = scanDemand(requestText);
+    if (
+      isEligibleForAiDemandRadar(baselineDemand) &&
+      !Object.hasOwn(aiSignalsByTextRef.current, requestText)
+    ) {
+      const resolvedAiSignals = await waitForAiDemandSignals(analyzeSubmittedText(requestText));
+      if (resolvedAiSignals.length > 0) {
+        aiSignalsByTextRef.current = {
+          ...aiSignalsByTextRef.current,
+          [requestText]: resolvedAiSignals,
+        };
+      }
+    }
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
@@ -696,13 +746,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         demandSignals: baseTelemetry.demandSignalCategories,
       });
       setPreviousSubmission(currentSubmission);
+      const snapshotDemandSignals = computeMergedDemandSignalCategories(
+        requestText,
+        aiSignalsByTextRef.current,
+        ignoredKeysRef.current
+      );
       const nextSnapshot: ActiveRunSnapshot = Object.freeze({
         runId: nextRunId,
         imperativeText: requestText,
         tone,
         interest: currentInterest,
         useFewerWords,
-        demandSignals: Object.freeze([...baseTelemetry.demandSignalCategories]),
+        demandSignals: Object.freeze(snapshotDemandSignals),
       });
       activeRunIdRef.current = nextSnapshot.runId;
       setTranslations(results);
@@ -838,7 +893,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       ignoredKeysRef.current = new Set();
     }
     const restoredDemandSignals = Array.from(
-      new Set(scanDemand(trimmedText).signals.map((s) => s.category))
+      new Set(
+        mergeWithAiSignals(
+          scanDemand(trimmedText),
+          trimmedText,
+          aiSignalsByTextRef.current,
+          new Set()
+        ).signals.map((s) => s.category)
+      )
     );
     const restoredSnapshot: ActiveRunSnapshot = Object.freeze({
       runId: item.id,
@@ -986,6 +1048,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         useFewerWords: runSnapshot.useFewerWords,
         sourceTranslation: item,
         variationKind,
+        demandSignals: [...runSnapshot.demandSignals],
         signal: controller.signal,
       });
 

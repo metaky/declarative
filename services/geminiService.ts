@@ -160,6 +160,7 @@ const buildRequestBody = (options: TranslateRequestOptions) => {
       useFewerWords: options.useFewerWords,
       sourceTranslation: options.sourceTranslation,
       variationKind: options.variationKind,
+      demandSignals: options.demandSignals,
     };
   }
 
