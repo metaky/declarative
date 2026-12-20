@@ -11,6 +11,10 @@ import {
   hasAllPositiveDeclarativeClauses,
 } from '../services/demandRadar.ts';
 import {
+  AUTONOMY_CLAUSE_REGEX,
+  POSITIVE_DECLARATIVE_REGEX,
+} from '../services/demandRadarDeclarativeGuard.js';
+import {
   buildDemandRadarCacheKey,
   createGeminiDemandRadarHandler,
 } from '../services/geminiDemandRadarHandler.js';
@@ -1303,4 +1307,62 @@ test('useDemandRadar session analyzer - Caches signals, deduplicates, isolates i
   const mergedProto = mergeWithAiSignals(protoBaseline, 'constructor', {}, new Set());
   assert.equal(mergedProto.signals.length, 0);
   assert.deepEqual(mergedProto, protoBaseline);
+});
+
+test('Demand Radar - standalone autonomy tail resists ReDoS and preserves edge-case matching', () => {
+  const triggerInputs = [
+    `if you want${' '.repeat(988)}a`,
+    `if you'd like${' '.repeat(986)}a`,
+    `if you want${' '.repeat(494)})${' '.repeat(493)}a`,
+  ];
+
+  for (const input of triggerInputs) {
+    const startGuard = performance.now();
+    assert.equal(hasAllPositiveDeclarativeClauses(input), false);
+    const guardElapsedMs = performance.now() - startGuard;
+    assert.ok(
+      guardElapsedMs < 50,
+      `Expected hasAllPositiveDeclarativeClauses to complete in < 50 ms, took ${guardElapsedMs.toFixed(2)} ms`
+    );
+
+    const startPositive = performance.now();
+    assert.equal(POSITIVE_DECLARATIVE_REGEX.test(input), false);
+    const positiveElapsedMs = performance.now() - startPositive;
+    assert.ok(
+      positiveElapsedMs < 50,
+      `Expected POSITIVE_DECLARATIVE_REGEX.test to complete in < 50 ms, took ${positiveElapsedMs.toFixed(2)} ms`
+    );
+
+    const startAutonomy = performance.now();
+    assert.equal(AUTONOMY_CLAUSE_REGEX.test(input), false);
+    const autonomyElapsedMs = performance.now() - startAutonomy;
+    assert.ok(
+      autonomyElapsedMs < 50,
+      `Expected AUTONOMY_CLAUSE_REGEX.test to complete in < 50 ms, took ${autonomyElapsedMs.toFixed(2)} ms`
+    );
+  }
+
+  const standaloneMatches = [
+    'if you want.',
+    "if you'd like)",
+    "if you would like \u2014 that's fine",
+    'if you want -- we can wait',
+    'if you want',
+  ];
+
+  for (const phrase of standaloneMatches) {
+    assert.equal(
+      POSITIVE_DECLARATIVE_REGEX.test(phrase),
+      true,
+      `Expected POSITIVE_DECLARATIVE_REGEX to match "${phrase}"`
+    );
+    assert.equal(
+      AUTONOMY_CLAUSE_REGEX.test(phrase),
+      true,
+      `Expected AUTONOMY_CLAUSE_REGEX to match "${phrase}"`
+    );
+  }
+
+  assert.equal(POSITIVE_DECLARATIVE_REGEX.test('if you want to go now'), false);
+  assert.equal(AUTONOMY_CLAUSE_REGEX.test('if you want to go now'), false);
 });
