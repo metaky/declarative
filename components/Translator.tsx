@@ -1101,7 +1101,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
               data-ph-mask="true"
               maxLength={1000}
-              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500"
+              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500"
               rows={3}
               disabled={isLoading}
             />
@@ -1157,7 +1157,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       onClick={() => handleToneSelect(name)}
                       disabled={isLoading}
                       className={`relative flex w-full min-h-[88px] flex-col items-center justify-center rounded-2xl border-2 p-3 transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${tone === name
-                        ? 'bg-sky-50/70 border-sky-500 shadow-sm'
+                        ? 'bg-sky-50/70 control-tone-selected shadow-sm'
                         : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                         }`}
                     >
@@ -1210,7 +1210,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                           }}
                           className={`flex h-8 w-8 items-center justify-center rounded-full border transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 md:h-8 md:w-8 ${isHelpOpen
                             ? 'border-sky-200 bg-white text-sky-700 shadow-sm shadow-sky-100/70'
-                            : 'border-transparent bg-transparent text-sky-500 hover:bg-sky-50/90 hover:text-sky-700'
+                            : 'border-transparent bg-transparent control-icon-btn-sky hover:bg-sky-50/90'
                             }`}
                         >
                           <QuestionMarkCircleIcon className="h-4 w-4" />
@@ -1257,7 +1257,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     aria-describedby={interestGuidanceId}
                     maxLength={120}
                     data-ph-mask="true"
-                    className={`ph-no-capture w-full rounded-xl border border-gray-300 bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                    className={`ph-no-capture w-full rounded-xl border control-input-border bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
                   />
                   {interest.length > 0 && (
                     <button
@@ -1265,7 +1265,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       onClick={handleClearInterest}
                       disabled={isLoading}
                       aria-label="Clear interest"
-                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full text-text-muted hover:bg-gray-100 hover:text-gray-800 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full control-icon-btn-neutral hover:bg-gray-100 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       ×
                     </button>
@@ -1273,7 +1273,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 </div>
 
                 {recentInterests.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent interests">
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Recent interests">
                     <span className="text-xs font-medium text-gray-500 mr-0.5">Recent:</span>
                     {recentInterests.map((recentItem) => {
                       const isActive = interest.trim().toLowerCase() === recentItem.toLowerCase();
@@ -1296,7 +1296,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5" aria-label="Starter interests">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Starter interests">
                   <span className="text-xs font-medium text-gray-500 mr-0.5">Try:</span>
                   {STARTER_INTEREST_CHIPS.map((starterChip) => {
                     const isActive = interest.trim().toLowerCase() === starterChip.toLowerCase();
@@ -1341,9 +1341,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   setUseFewerWords(nextUseFewerWords);
                   trackEvent('fewer_words_toggled', getCommonTelemetry(tone, nextUseFewerWords));
                 }}
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-action-primary' : 'bg-gray-300'}`}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full border border-transparent forced-colors:border-[ButtonText] transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-action-primary' : 'control-switch-off'}`}
               >
-                <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
+                <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full border border-transparent bg-white forced-colors:border-[ButtonText] forced-colors:bg-[ButtonText] transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </div>
 
@@ -1385,7 +1385,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             type="button"
             onClick={() => setIsHistoryModalOpen(false)}
             aria-label="Close Recent Translations"
-            className="text-text-muted hover:text-gray-800 transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
+            className="control-icon-btn-neutral transition-colors p-1 rounded-full shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2"
           >
             <CloseIcon className="w-6 h-6" aria-hidden="true" />
           </button>

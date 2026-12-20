@@ -80,7 +80,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         type="button"
         onClick={handleDismiss}
         aria-label="Dismiss welcome hint"
-        className="text-slate-400 hover:text-slate-600 hover:bg-sky-100/70 p-1.5 rounded-full transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-sky-50"
+        className="control-icon-btn-slate hover:bg-sky-100/70 p-1.5 rounded-full transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-sky-50"
       >
         <CloseIcon className="w-4 h-4" aria-hidden="true" />
       </button>
