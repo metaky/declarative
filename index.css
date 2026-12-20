@@ -65,7 +65,7 @@
     }
 
     .control-switch-off {
-      border: 1px solid ButtonText;
+      border-color: ButtonText;
     }
 
     .control-icon-btn-neutral,

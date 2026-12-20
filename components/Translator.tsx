@@ -1340,9 +1340,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   setUseFewerWords(nextUseFewerWords);
                   trackEvent('fewer_words_toggled', getCommonTelemetry(tone, nextUseFewerWords));
                 }}
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-sky-600' : 'control-switch-off'}`}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full border border-transparent forced-colors:border-[ButtonText] transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-sky-600' : 'control-switch-off'}`}
               >
-                <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
+                <span aria-hidden="true" className={`inline-block h-5 w-5 transform rounded-full border border-transparent bg-white forced-colors:border-[ButtonText] forced-colors:bg-[ButtonText] transition-transform duration-200 ease-in-out ${useFewerWords ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </div>
 

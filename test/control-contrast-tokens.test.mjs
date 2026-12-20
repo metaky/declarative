@@ -86,12 +86,14 @@ function contrastRatio(srgbA, srgbB) {
 }
 
 function parseThemeTokens(css) {
-  const themeMatch = css.match(/@theme\s*\{([\s\S]*?)\}/);
-  assert.ok(themeMatch, 'Expected an @theme block in index.css');
+  const themeMatches = [...css.matchAll(/@theme\s*\{([\s\S]*?)\}/g)];
+  assert.ok(themeMatches.length > 0, 'Expected at least one @theme block in index.css');
 
   const tokens = new Map();
-  for (const match of themeMatch[1].matchAll(/(--color-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
-    tokens.set(match[1], match[2].trim());
+  for (const themeMatch of themeMatches) {
+    for (const match of themeMatch[1].matchAll(/(--color-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+      tokens.set(match[1], match[2].trim());
+    }
   }
   return tokens;
 }
@@ -235,4 +237,13 @@ test('target components use shared control classes and remove translucent amber 
       );
     }
   }
+
+  const switchButtons = translator.match(/<button\b(?:(?!<\/button>)[\s\S])*?role="switch"(?:(?!<\/button>)[\s\S])*?<\/button>/g) || [];
+  assert.equal(switchButtons.length, 1, 'Expected Fewer Words role="switch" button in Translator.tsx');
+  assert.match(switchButtons[0], /\bborder\s+border-transparent\b/, 'Expected switch button to reserve a 1px transparent border');
+  assert.match(switchButtons[0], /forced-colors:border-\[ButtonText\]/, 'Expected switch button to render a ButtonText border in forced-colors mode');
+  const switchThumbMatch = switchButtons[0].match(/<span\b[^>]*>/);
+  assert.ok(switchThumbMatch, 'Expected switch thumb span inside role="switch" button');
+  assert.match(switchThumbMatch[0], /forced-colors:border-\[ButtonText\]/, 'Expected switch thumb to render a ButtonText border in forced-colors mode');
+  assert.match(switchThumbMatch[0], /forced-colors:bg-\[ButtonText\]/, 'Expected switch thumb to render a ButtonText background in forced-colors mode');
 });
