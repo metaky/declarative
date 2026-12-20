@@ -3,6 +3,11 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  preloadRouteForPath,
+  resolveInitialRouteId,
+  type RouteComponentMap,
+} from './routes/clientRoutes';
 import { scheduleAnalyticsInit } from './services/analytics';
 import { initServiceWorker } from './services/swRegistration';
 
@@ -11,21 +16,36 @@ if (!rootElement) {
   throw new Error("Could not find root element to mount to");
 }
 
-const appTree = (
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-);
-
 const rootMarkup = rootElement.innerHTML.trim();
 const isPrerendered = Boolean(rootMarkup && rootMarkup !== '<!-- SSR_OUTLET -->');
 
-if (isPrerendered) {
-  ReactDOM.hydrateRoot(rootElement, appTree);
+function mountApp(routeComponents?: Partial<RouteComponentMap>) {
+  const appTree = (
+    <React.StrictMode>
+      <ErrorBoundary>
+        <App routeComponents={routeComponents} />
+      </ErrorBoundary>
+    </React.StrictMode>
+  );
+
+  if (isPrerendered) {
+    ReactDOM.hydrateRoot(rootElement!, appTree);
+  } else {
+    ReactDOM.createRoot(rootElement!).render(appTree);
+  }
+}
+
+const initialPathname = window.location.pathname;
+const initialRouteId = resolveInitialRouteId(initialPathname);
+if (initialRouteId !== 'translator') {
+  void preloadRouteForPath(initialPathname).then((preloadedRoutes) => {
+    if (isPrerendered && !preloadedRoutes[initialRouteId]) {
+      return;
+    }
+    mountApp(preloadedRoutes);
+  });
 } else {
-  ReactDOM.createRoot(rootElement).render(appTree);
+  mountApp();
 }
 
 scheduleAnalyticsInit();

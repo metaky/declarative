@@ -1,31 +1,61 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
 import { Header } from './components/Header';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
 import { Translator } from './components/Translator';
-import { LearningHub } from './components/LearningHub';
-import { OtherTools } from './components/OtherTools';
 import { Footer } from './components/Footer';
 import { Onboarding } from './components/Onboarding';
-import { PrivacyPolicy } from './components/PrivacyPolicy';
-import { TermsOfService } from './components/TermsOfService';
-import { CoffeePage } from './components/CoffeePage';
-import { NotFound } from './components/NotFound';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
+import { getClientRouteComponent, type RouteComponentMap } from './routes/clientRoutes';
 import {
   clearHistoryEntries,
   loadHistoryEntries,
   saveHistoryEntries,
   upsertHistoryEntry,
 } from './services/historyStorage';
+import { shouldShowDonationBanner } from './services/supporterCardStorage';
 import type { HistoryEntryInput, HistoryItem } from './types';
 
 export interface AppProps {
   initialPath?: string;
+  routeComponents?: Partial<RouteComponentMap>;
 }
 
-const App: React.FC<AppProps> = ({ initialPath }) => {
+const RouteLoadingFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    aria-busy="true"
+    className="flex flex-col items-center justify-center py-16 text-gray-600 space-y-3"
+  >
+    <svg
+      className="animate-spin motion-reduce:animate-none h-7 w-7 text-sky-700"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      />
+    </svg>
+    <span className="text-sm font-medium">Loading page...</span>
+  </div>
+);
+
+const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
   const router = useRouter({ initialPath });
   const { currentRoute, hash, navigationCount } = router;
   const mainRef = useRef<HTMLElement>(null);
@@ -61,20 +91,63 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
 
     if (hash && !hash.startsWith('#/')) {
       const targetId = hash.slice(1);
-      const hashTarget = targetId ? document.getElementById(targetId) : null;
-      if (hashTarget) {
-        const frameId = window.requestAnimationFrame(() => {
-          hashTarget.scrollIntoView?.({
-            behavior: prefersReducedMotion ? 'auto' : 'smooth',
-            block: 'start',
-          });
-          hashTarget.focus({ preventScroll: true });
+      if (targetId) {
+        let frameId: number | null = null;
+        let observer: MutationObserver | null = null;
+        let timeoutId: number | null = null;
 
-          if (navigationCount > 0 && document.activeElement !== hashTarget) {
-            mainRef.current?.focus({ preventScroll: true });
-          }
-        });
-        return () => window.cancelAnimationFrame(frameId);
+        const focusAndScrollToHashTarget = (hashTarget: HTMLElement) => {
+          frameId = window.requestAnimationFrame(() => {
+            hashTarget.scrollIntoView?.({
+              behavior: prefersReducedMotion ? 'auto' : 'smooth',
+              block: 'start',
+            });
+            hashTarget.focus({ preventScroll: true });
+
+            if (navigationCount > 0 && document.activeElement !== hashTarget) {
+              mainRef.current?.focus({ preventScroll: true });
+            }
+          });
+        };
+
+        const immediateTarget = document.getElementById(targetId);
+        if (immediateTarget) {
+          focusAndScrollToHashTarget(immediateTarget);
+          return () => {
+            if (frameId !== null) window.cancelAnimationFrame(frameId);
+          };
+        }
+
+        if (navigationCount > 0) {
+          mainRef.current?.focus({ preventScroll: true });
+        }
+
+        const container = mainRef.current;
+        if (container && typeof MutationObserver !== 'undefined') {
+          observer = new MutationObserver(() => {
+            const delayedTarget = document.getElementById(targetId);
+            if (delayedTarget) {
+              observer?.disconnect();
+              observer = null;
+              if (timeoutId !== null) {
+                window.clearTimeout(timeoutId);
+                timeoutId = null;
+              }
+              focusAndScrollToHashTarget(delayedTarget);
+            }
+          });
+          observer.observe(container, { childList: true, subtree: true });
+          timeoutId = window.setTimeout(() => {
+            observer?.disconnect();
+            observer = null;
+          }, 5000);
+        }
+
+        return () => {
+          if (frameId !== null) window.cancelAnimationFrame(frameId);
+          if (timeoutId !== null) window.clearTimeout(timeoutId);
+          observer?.disconnect();
+        };
       }
     }
 
@@ -107,14 +180,16 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
 
     try {
       const needsOnboarding = localStorage.getItem('onboardingComplete') !== 'true';
+      const canShowDonation = !needsOnboarding && shouldShowDonationBanner();
       setShowOnboarding(needsOnboarding);
-      setIsDonationReady(!needsOnboarding);
-      setIsDonationExpanded(!needsOnboarding);
+      setIsDonationReady(canShowDonation);
+      setIsDonationExpanded(canShowDonation);
     } catch {
       console.warn('Could not access localStorage. Onboarding will be skipped.');
+      const canShowDonation = shouldShowDonationBanner();
       setShowOnboarding(false);
-      setIsDonationReady(true);
-      setIsDonationExpanded(true);
+      setIsDonationReady(canShowDonation);
+      setIsDonationExpanded(canShowDonation);
     } finally {
       setHasCheckedOnboarding(true);
     }
@@ -139,6 +214,7 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
       }, 250);
 
       const revealTimer = window.setTimeout(() => {
+        if (!shouldShowDonationBanner()) return;
         setIsDonationReady(true);
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
@@ -216,12 +292,17 @@ const App: React.FC<AppProps> = ({ initialPath }) => {
               />
             </div>
           )}
-          {currentRoute === 'learn' && <LearningHub />}
-          {currentRoute === 'other-tools' && <OtherTools />}
-          {currentRoute === 'support' && <CoffeePage />}
-          {currentRoute === 'privacy' && <PrivacyPolicy />}
-          {currentRoute === 'terms' && <TermsOfService />}
-          {currentRoute === 'not-found' && <NotFound />}
+          {currentRoute !== 'translator' && (
+            <RouteErrorBoundary resetKey={currentRoute}>
+              <Suspense fallback={<RouteLoadingFallback />}>
+                {(() => {
+                  const RouteComponent =
+                    routeComponents?.[currentRoute] ?? getClientRouteComponent(currentRoute);
+                  return <RouteComponent />;
+                })()}
+              </Suspense>
+            </RouteErrorBoundary>
+          )}
         </main>
         <Footer />
       </div>
