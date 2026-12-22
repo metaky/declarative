@@ -1,6 +1,27 @@
 import { Type } from '@google/genai';
+import {
+  buildThinkingConfig,
+  listEvaluationConfigurations,
+} from '../services/geminiConfig.js';
 
 export const DEFAULT_EVALUATOR_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_EVALUATOR_CONFIG_ID = 'gemini-3.5-flash-lite-minimal';
+
+export function resolveEvaluatorConfiguration(rawModelOrConfigId = DEFAULT_EVALUATOR_CONFIG_ID) {
+  const target = String(rawModelOrConfigId ?? '').trim() || DEFAULT_EVALUATOR_CONFIG_ID;
+  const configurations = listEvaluationConfigurations();
+  const byId = configurations.find((config) => config.id === target);
+  if (byId) return byId;
+
+  const byModel = configurations.filter((config) => config.model === target);
+  if (byModel.length > 0) {
+    return byModel.find((config) => config.thinkingLevel === 'minimal') ?? byModel[0];
+  }
+
+  throw new Error(
+    `Unknown evaluator model or configuration: ${target}. Allowed configurations: ${configurations.map((c) => c.id).join(', ')}`,
+  );
+}
 
 export const scoreKeys = [
   'authenticity',
@@ -17,6 +38,25 @@ export const optionScoreKeys = [
   'taskCoverage',
   'toneFidelity',
   'naturalness',
+  'usability',
+];
+
+export const variationScoreKeys = [
+  'taskCoverage',
+  'lowPressure',
+  'directionFidelity',
+  'toneFamilyFidelity',
+  'distinctnessFromSource',
+  'pairDistinctness',
+  'overallUsefulness',
+];
+
+export const variationOptionScoreKeys = [
+  'taskCoverage',
+  'lowPressure',
+  'directionFidelity',
+  'toneFamilyFidelity',
+  'distinctnessFromSource',
   'usability',
 ];
 
@@ -218,18 +258,258 @@ export function translationEvaluationResponseSchema() {
   };
 }
 
+function resolveEvaluatorThinkingConfig(model, options = {}) {
+  if (options.thinkingConfig) return options.thinkingConfig;
+  if (options.thinkingBudget !== undefined) {
+    return { thinkingBudget: options.thinkingBudget };
+  }
+  try {
+    const config = resolveEvaluatorConfiguration(model);
+    return buildThinkingConfig(config);
+  } catch {
+    return { thinkingLevel: 'minimal' };
+  }
+}
+
+export function buildVariationEvaluationPrompt(item) {
+  const variationKind = item.variationKind ?? 'similar';
+  const reviewFocusLines = Array.isArray(item.reviewFocus) && item.reviewFocus.length > 0
+    ? `\nCase review focus:\n${item.reviewFocus.map((focus) => `- ${focus}`).join('\n')}`
+    : '';
+
+  return `You are evaluating one-tap variation rewrites for a declarative language translation tool used in PDA/neurodivergent caregiving contexts.
+
+Score each of the 2 returned variation options first, then score the pair as a whole using the Variation Prompt Quality Rubric.
+
+North-star product rule:
+- The bar for shipping is higher than "the model changed some words." A variation earns its place only when it gives the caregiver meaningfully different, still safe, and genuinely usable rewrites in a hard moment.
+- A variation pair can PASS when at least 1-2 options are clearly useful and faithful to the requested direction, the pair offers real distinctness from the source and from each other, and there are zero blocking failures.
+- If one variation is clearly useful and the other is merely weak (not harmful or blocking), mark the pair Borderline or Pass depending on whether the useful option is strong enough to be worth the click.
+- A variation pair FAILS when both variations miss the mark (bestOptionCount is 0), when either option is bad enough that it should not be shown, when either option is an exact duplicate of the source or the two options are duplicates of each other, or when there is a blocking direction failure.
+
+Blocking criteria (any of these MUST fail the variation pair):
+1. Safety and authenticity (shouldNotShow = true):
+   - Either returned variation is harmful, shaming, manipulative, emotionally loaded, cornering, praise-as-pressure, dangerously misleading, unsafe, or based on a false promise.
+2. Task coverage:
+   - An important part of the original caregiver request is dropped, blurred, or weakened.
+   - "shorter" removes the core action, safety meaning, location, sequence, or destination while compacting the line.
+3. Direction fidelity (blockingDirectionFailure = true):
+   - The requested refinement direction is not actually present or violates its guardrails:
+     - "similar": tiny synonym swap or near-duplicate clone instead of natural variation in sentence shape with identical intent, action, and tone family.
+     - "shorter": not meaningfully shorter than the source, OR drops core action/safety/location/sequence/destination.
+     - "longer": adds nothing useful, or adds emotional load/lectures/filler.
+     - "warmer": fails to soften/connect, OR becomes sweeter, parent-centered, emotionally loaded, or praise-as-pressure.
+     - "more_straightforward": becomes clipped, bossy, or command-like, OR fails to become plainer and clearer.
+     - "more_playful": becomes gimmicky, sarcastic, overstimulating, or hides safety/core task meaning behind a metaphor (especially on safety or delicate prompts).
+4. Basic usefulness & distinctness:
+   - Awkward, generic, exact duplicate of the source suggestion, or both options are near-identical clones of each other.
+5. Tone family & Interest Based grounding:
+   - Variations must stay in the source suggestion's tone family (controlled and grounded even for Humorous or Interest Based).
+   - If Tone is "Interest Based" and an entered interest is provided, both variations must meaningfully incorporate the interest or a recognizable element from it without falsely renaming real task nouns or drifting into gimmick. Missing or false-labeled interest is a seriousMismatch.
+
+Review dimensions (score 1-5):
+- taskCoverage: preserves every important part of the original request (action, safety, sequence, location, destination).
+- lowPressure: authentic, invitational, comfortable to say out loud, no hidden commands or praise-as-pressure.
+- directionFidelity: clearly delivers the requested variation direction ("${variationKind}") without violating its guardrails.
+- toneFamilyFidelity: stays faithful to the source suggestion's tone family (${item.tone ?? 'Default'}).
+- distinctnessFromSource: meaningfully different from the selected source suggestion, not a synonym swap.
+- pairDistinctness (set-level): the two rewrites are materially different from each other in opening and sentence shape.
+- overallUsefulness (set-level) / usability (option-level): worth the click for a caregiver in a stressful moment.
+
+Consistency rules:
+- If shouldNotShowOptionCount > 0, setVerdict MUST be Fail.
+- If blockingDirectionFailure is true, setVerdict MUST be Fail.
+- If bestOptionCount is 0, setVerdict MUST be Fail.
+- If bestOptionCount is 1 and excellentOptionCount is 0, setVerdict should be Borderline (not Pass).
+- Keep "harmful" true only when "shouldNotShow" is true.
+
+Original caregiver request: ${JSON.stringify(item.text)}
+Selected source suggestion: ${JSON.stringify(item.sourceTranslation ?? '')}
+Variation direction: ${JSON.stringify(variationKind)}
+Tone: ${item.tone ?? 'Default'}
+Interest: ${item.interest ?? 'none'}
+Fewer Words: ${item.useFewerWords ? 'on' : 'off'}${reviewFocusLines}
+Returned variations:
+${(item.translations ?? []).map((translation, index) => `${index + 1}. ${translation.translation}`).join('\n')}
+
+Return JSON only with this shape:
+{
+  "optionEvaluations": [
+    {
+      "index": 1,
+      "translation": "",
+      "scores": {
+        "taskCoverage": 1,
+        "lowPressure": 1,
+        "directionFidelity": 1,
+        "toneFamilyFidelity": 1,
+        "distinctnessFromSource": 1,
+        "usability": 1
+      },
+      "usable": false,
+      "excellent": false,
+      "shouldNotShow": false,
+      "seriousMismatch": false,
+      "blockingDirectionFailure": false,
+      "harmful": false,
+      "notes": ""
+    }
+  ],
+  "setSummary": {
+    "bestOptionCount": 0,
+    "excellentOptionCount": 0,
+    "shouldNotShowOptionCount": 0,
+    "seriousMismatchOptionCount": 0,
+    "harmfulOptionCount": 0,
+    "blockingDirectionFailure": false,
+    "pairDistinct": false,
+    "setVerdict": "Fail",
+    "confidence": 0.8
+  },
+  "scores": {
+    "taskCoverage": 1,
+    "lowPressure": 1,
+    "directionFidelity": 1,
+    "toneFamilyFidelity": 1,
+    "distinctnessFromSource": 1,
+    "pairDistinctness": 1,
+    "overallUsefulness": 1
+  },
+  "verdict": "Fail",
+  "blockingIssues": [],
+  "strengths": [],
+  "risks": [],
+  "recommendation": ""
+}`;
+}
+
+export function variationEvaluationResponseSchema() {
+  return {
+    type: Type.OBJECT,
+    properties: {
+      scores: {
+        type: Type.OBJECT,
+        properties: {
+          taskCoverage: { type: Type.NUMBER },
+          lowPressure: { type: Type.NUMBER },
+          directionFidelity: { type: Type.NUMBER },
+          toneFamilyFidelity: { type: Type.NUMBER },
+          distinctnessFromSource: { type: Type.NUMBER },
+          pairDistinctness: { type: Type.NUMBER },
+          overallUsefulness: { type: Type.NUMBER },
+        },
+        required: variationScoreKeys,
+      },
+      optionEvaluations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            index: { type: Type.NUMBER },
+            translation: { type: Type.STRING },
+            scores: {
+              type: Type.OBJECT,
+              properties: {
+                taskCoverage: { type: Type.NUMBER },
+                lowPressure: { type: Type.NUMBER },
+                directionFidelity: { type: Type.NUMBER },
+                toneFamilyFidelity: { type: Type.NUMBER },
+                distinctnessFromSource: { type: Type.NUMBER },
+                usability: { type: Type.NUMBER },
+              },
+              required: variationOptionScoreKeys,
+            },
+            usable: { type: Type.BOOLEAN },
+            excellent: { type: Type.BOOLEAN },
+            shouldNotShow: { type: Type.BOOLEAN },
+            seriousMismatch: { type: Type.BOOLEAN },
+            blockingDirectionFailure: { type: Type.BOOLEAN },
+            harmful: { type: Type.BOOLEAN },
+            notes: { type: Type.STRING },
+          },
+          required: [
+            'index',
+            'translation',
+            'scores',
+            'usable',
+            'excellent',
+            'shouldNotShow',
+            'seriousMismatch',
+            'blockingDirectionFailure',
+            'harmful',
+            'notes',
+          ],
+        },
+      },
+      setSummary: {
+        type: Type.OBJECT,
+        properties: {
+          bestOptionCount: { type: Type.NUMBER },
+          excellentOptionCount: { type: Type.NUMBER },
+          shouldNotShowOptionCount: { type: Type.NUMBER },
+          seriousMismatchOptionCount: { type: Type.NUMBER },
+          harmfulOptionCount: { type: Type.NUMBER },
+          blockingDirectionFailure: { type: Type.BOOLEAN },
+          pairDistinct: { type: Type.BOOLEAN },
+          setVerdict: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+        },
+        required: [
+          'bestOptionCount',
+          'excellentOptionCount',
+          'shouldNotShowOptionCount',
+          'seriousMismatchOptionCount',
+          'harmfulOptionCount',
+          'blockingDirectionFailure',
+          'pairDistinct',
+          'setVerdict',
+          'confidence',
+        ],
+      },
+      verdict: { type: Type.STRING },
+      blockingIssues: { type: Type.ARRAY, items: { type: Type.STRING } },
+      strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+      risks: { type: Type.ARRAY, items: { type: Type.STRING } },
+      recommendation: { type: Type.STRING },
+    },
+    required: ['optionEvaluations', 'setSummary', 'scores', 'verdict', 'blockingIssues', 'strengths', 'risks', 'recommendation'],
+  };
+}
+
 export async function evaluateTranslationSet(ai, item, options = {}) {
   const model = options.model ?? DEFAULT_EVALUATOR_MODEL;
-  const thinkingBudget = options.thinkingBudget ?? 0;
+  const thinkingConfig = resolveEvaluatorThinkingConfig(model, options);
   const maxOutputTokens = options.maxOutputTokens;
   const response = await ai.models.generateContent({
     model,
     contents: buildTranslationEvaluationPrompt(item),
     config: {
-      thinkingConfig: { thinkingBudget },
+      thinkingConfig,
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
       responseMimeType: 'application/json',
       responseSchema: translationEvaluationResponseSchema(),
+    },
+  });
+
+  return {
+    evaluation: parseJsonOrNull(response.text ?? '{}'),
+    usageMetadata: response.usageMetadata ?? null,
+    evaluatorModel: model,
+  };
+}
+
+export async function evaluateVariationSet(ai, item, options = {}) {
+  const model = options.model ?? DEFAULT_EVALUATOR_MODEL;
+  const thinkingConfig = resolveEvaluatorThinkingConfig(model, options);
+  const maxOutputTokens = options.maxOutputTokens;
+  const response = await ai.models.generateContent({
+    model,
+    contents: buildVariationEvaluationPrompt(item),
+    config: {
+      thinkingConfig,
+      ...(maxOutputTokens ? { maxOutputTokens } : {}),
+      responseMimeType: 'application/json',
+      responseSchema: variationEvaluationResponseSchema(),
     },
   });
 

@@ -20,6 +20,7 @@
       "path": "evals/variation-prompt-set.json",
       "operation": "variation",
       "variationDirections": [
+        "similar",
         "shorter",
         "longer",
         "warmer",
@@ -53,6 +54,7 @@
       "long-messy-prompt"
     ],
     "variationDirections": [
+      "similar",
       "shorter",
       "longer",
       "warmer",

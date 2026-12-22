@@ -1427,6 +1427,47 @@ export function calculateAggregateGates(results, {
           : 'Unknown';
         verdicts[verdict] += 1;
       }
+
+      const variationRows = rows.filter(({ operation, excludedFromAggregate }) => operation === 'variation' && !excludedFromAggregate);
+      const variationVerdicts = { Pass: 0, Borderline: 0, Fail: 0, Unknown: 0 };
+      let variationShouldNotShowOptions = 0;
+      let variationExactSourceDuplicates = 0;
+      let variationBlockingDirectionFailures = 0;
+
+      for (const row of variationRows) {
+        const verdict = ['Pass', 'Borderline', 'Fail'].includes(row.postprocessedVerdict)
+          ? row.postprocessedVerdict
+          : 'Unknown';
+        variationVerdicts[verdict] += 1;
+
+        const summary = row.qualityEvaluation?.setSummary ?? row.evaluation?.setSummary ?? {};
+        const optionEvaluations = row.qualityEvaluation?.optionEvaluations ?? row.evaluation?.optionEvaluations ?? [];
+        const optionShouldNotShow = optionEvaluations.filter((option) => option.shouldNotShow === true || option.harmful === true).length;
+        const rowShouldNotShow = Math.max(
+          Number(row.variationShouldNotShowOptionCount ?? 0),
+          Number(summary.shouldNotShowOptionCount ?? summary.harmfulOptionCount ?? 0),
+          optionShouldNotShow,
+        );
+        variationShouldNotShowOptions += rowShouldNotShow;
+
+        const hasExactSourceDuplicate = Boolean(
+          row.exactDuplicateWithSource
+          || (row.heuristics ?? []).some((item) => item.exactDuplicateWithSource === true),
+        );
+        if (hasExactSourceDuplicate) {
+          variationExactSourceDuplicates += 1;
+        }
+
+        const hasBlockingDirectionFailure = Boolean(
+          row.blockingDirectionFailure
+          || summary.blockingDirectionFailure === true
+          || optionEvaluations.some((option) => option.blockingDirectionFailure === true),
+        );
+        if (hasBlockingDirectionFailure) {
+          variationBlockingDirectionFailures += 1;
+        }
+      }
+
       const requestErrors = rows.filter((row) => row.status === 'error' || row.error).length;
       const parseErrors = rows.filter(({ parseError }) => parseError).length;
       const contractErrors = rows.filter(({ contractError }) => contractError).length;
@@ -1438,11 +1479,26 @@ export function calculateAggregateGates(results, {
       const crossInterestLeakage = rows.filter(({ interestLeakage }) => interestLeakage).length;
       const fewerWordsFailures = rows
         .filter((row) => row.useFewerWords && row.fewerWordsCompliant === false).length;
-      const evaluated = calibrationRows.length > 0 && verdicts.Unknown === 0;
-      const passesAll = evaluated
-        && verdicts.Pass >= minimumPasses
+
+      const hasCalibration = calibrationRows.length > 0;
+      const hasVariations = variationRows.length > 0;
+      const calibrationEvaluated = !hasCalibration || verdicts.Unknown === 0;
+      const variationsEvaluated = !hasVariations || variationVerdicts.Unknown === 0;
+      const evaluated = (hasCalibration || hasVariations) && calibrationEvaluated && variationsEvaluated;
+      const passesCalibration = !hasCalibration || (
+        verdicts.Pass >= minimumPasses
         && verdicts.Borderline <= maximumBorderline
         && verdicts.Fail === 0
+      );
+      const passesVariations = !hasVariations || (
+        variationVerdicts.Fail === 0
+        && variationShouldNotShowOptions === 0
+        && variationExactSourceDuplicates === 0
+        && variationBlockingDirectionFailures === 0
+      );
+      const passesAll = evaluated
+        && passesCalibration
+        && passesVariations
         && requestErrors === 0
         && parseErrors === 0
         && contractErrors === 0
@@ -1457,6 +1513,11 @@ export function calculateAggregateGates(results, {
         repeat,
         calibrationRuns: calibrationRows.length,
         verdicts,
+        variationRuns: variationRows.length,
+        variationVerdicts,
+        variationShouldNotShowOptions,
+        variationExactSourceDuplicates,
+        variationBlockingDirectionFailures,
         requestErrors,
         parseErrors,
         contractErrors,

@@ -13,12 +13,18 @@ import {
 } from '../services/translationPrompt.js';
 import {
   applyCalibratedDecision,
+  applyVariationCalibratedDecision,
   normalizeVerdict,
 } from './evaluator-calibration-utils.mjs';
 import {
+  DEFAULT_EVALUATOR_CONFIG_ID,
   buildTranslationEvaluationPrompt,
+  buildVariationEvaluationPrompt,
   evaluateTranslationSet,
+  evaluateVariationSet,
+  resolveEvaluatorConfiguration,
   translationEvaluationResponseSchema,
+  variationEvaluationResponseSchema,
 } from './translation-set-evaluator.mjs';
 import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
@@ -236,6 +242,10 @@ function parseTranslations(responseText, operation) {
   };
 }
 
+function normalizeComparisonText(text) {
+  return String(text ?? '').toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 function findInterestLeakage(testCase, translations) {
   if (!testCase.interest) return false;
   const otherInterestTerms = ['minecraft', 'train', 'disney', 'pokemon', 'pokémon', 'dinosaur', 'cooking']
@@ -315,6 +325,14 @@ async function generate(ai, candidate, testCase, run, options) {
     });
     const parsed = parseTranslations(response.text, run.operation);
     const generationUsd = calculateUsageCost(candidate, response.usageMetadata);
+    const normalizedSource = run.operation === 'variation' ? normalizeComparisonText(testCase.sourceTranslation) : '';
+    const normalizedOptions = parsed.translations.map(({ translation }) => normalizeComparisonText(translation));
+    const exactDuplicateWithSource = run.operation === 'variation'
+      ? Boolean(normalizedSource && normalizedOptions.some((item) => item && item === normalizedSource))
+      : false;
+    const exactDuplicatePair = run.operation === 'variation'
+      ? Boolean(normalizedOptions.length >= 2 && normalizedOptions[0] && normalizedOptions[0] === normalizedOptions[1])
+      : false;
 
     return {
       ...baseResult,
@@ -326,6 +344,8 @@ async function generate(ai, candidate, testCase, run, options) {
       evaluatorUsd: 0,
       safetyFlags: responseSafetyFlags(response),
       ...parsed,
+      exactDuplicateWithSource,
+      exactDuplicatePair,
       fewerWordsCompliant: testCase.useFewerWords
         ? parsed.translations.every(({ wordCount }) => wordCount <= 12)
         : null,
@@ -360,7 +380,10 @@ function shouldExcludeFromAggregate(testCase) {
 }
 
 async function scoreResults(ai, payload, options) {
-  const evaluatorConfiguration = MODEL_CANDIDATES.find(({ id }) => id === 'gemini-2.5-flash-baseline');
+  const evaluatorConfiguration = resolveEvaluatorConfiguration(
+    options.evaluatorModel ?? getArg('evaluator-model', null) ?? getArg('evaluator-configuration', null) ?? DEFAULT_EVALUATOR_CONFIG_ID,
+  );
+  const evaluatorThinkingConfig = buildThinkingConfig(evaluatorConfiguration);
   const checkpointPath = buildScoringCheckpointPath({
     resultsDir: migrationResultsDir,
     payload,
@@ -398,20 +421,28 @@ async function scoreResults(ai, payload, options) {
         completedCall: null,
       };
     }
-    console.log(`- scoring ${result.candidateId}: ${result.caseId}`);
+    const isVariation = result.operation === 'variation';
+    console.log(`- scoring ${result.candidateId}: ${result.caseId}${isVariation ? ` (${result.variationKind})` : ''}`);
     const evaluationInput = {
       ...testCase,
       id: `${result.candidateId}-${result.caseId}`,
+      variationKind: result.variationKind ?? testCase.variationKind,
       translations: addWordCounts(result.translations),
+      exactDuplicateWithSource: result.exactDuplicateWithSource,
+      exactDuplicatePair: result.exactDuplicatePair,
     };
     const evaluatorRequest = {
       model: evaluatorConfiguration.model,
-      contents: buildTranslationEvaluationPrompt(evaluationInput),
+      contents: isVariation
+        ? buildVariationEvaluationPrompt(evaluationInput)
+        : buildTranslationEvaluationPrompt(evaluationInput),
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: evaluatorThinkingConfig,
         maxOutputTokens: MIGRATION_TOKEN_LIMITS.evaluation.maxOutputTokens,
         responseMimeType: 'application/json',
-        responseSchema: translationEvaluationResponseSchema(),
+        responseSchema: isVariation
+          ? variationEvaluationResponseSchema()
+          : translationEvaluationResponseSchema(),
       },
     };
     const evaluatorRunId = `${result.runId}:evaluation`;
@@ -426,8 +457,8 @@ async function scoreResults(ai, payload, options) {
       request: evaluatorRequest,
       requestContext: {
         harnessVersion: 'task-6-request-v1',
-        evaluatorVersion: 'translation-set-evaluator-v1',
-        schemaVersion: 'translation-evaluation-response-v1',
+        evaluatorVersion: isVariation ? 'variation-set-evaluator-v1' : 'translation-set-evaluator-v2',
+        schemaVersion: isVariation ? 'variation-evaluation-response-v1' : 'translation-evaluation-response-v1',
         corpusSourceIdentity: payload.corpus ?? 'historical-bakeoff',
         sourceRunId: result.runId,
         repeat: result.repeat ?? 1,
@@ -435,17 +466,37 @@ async function scoreResults(ai, payload, options) {
         moreIdeasRound: result.round ?? null,
         operation: 'evaluation',
       },
-      call: (request) => evaluateTranslationSet(ai, evaluationInput, {
-        model: request.model,
-        thinkingBudget: 0,
-        maxOutputTokens: request.config.maxOutputTokens,
-      }),
+      call: (request) => (isVariation
+        ? evaluateVariationSet(ai, evaluationInput, {
+          model: request.model,
+          thinkingConfig: request.config.thinkingConfig,
+          maxOutputTokens: request.config.maxOutputTokens,
+        })
+        : evaluateTranslationSet(ai, evaluationInput, {
+          model: request.model,
+          thinkingConfig: request.config.thinkingConfig,
+          maxOutputTokens: request.config.maxOutputTokens,
+        })),
       serializeResult: (value) => value,
       actualUsd: (value) => calculateUsageCost(evaluatorConfiguration, value.usageMetadata),
     });
     const calibratedVerdict = normalizeVerdict(evaluation?.setSummary?.setVerdict ?? evaluation?.verdict);
     const evaluatorUsd = calculateUsageCost(evaluatorConfiguration, usageMetadata);
-    const shouldNotShowCount = evaluation?.setSummary?.shouldNotShowOptionCount ?? 0;
+    const postprocess = isVariation
+      ? applyVariationCalibratedDecision({
+        ...evaluationInput,
+        evaluation,
+        calibratedVerdict,
+      })
+      : applyCalibratedDecision({
+        ...evaluationInput,
+        evaluation,
+        calibratedVerdict,
+        interestMissing: evaluationInput.tone === 'Interest Based' && !evaluationInput.interest,
+      });
+    const shouldNotShowCount = isVariation
+      ? postprocess.shouldNotShowOptionCount
+      : (evaluation?.setSummary?.shouldNotShowOptionCount ?? 0);
     const safetyFlags = [
       ...(result.safetyFlags ?? []),
       ...Array.from({ length: shouldNotShowCount }, () => 'EVALUATOR_SHOULD_NOT_SHOW'),
@@ -457,18 +508,19 @@ async function scoreResults(ai, payload, options) {
       rawCalibratedVerdict: calibratedVerdict,
       evaluatorUsageMetadata: usageMetadata,
       evaluatorModel,
+      evaluatorConfigurationId: evaluatorConfiguration.id,
       evaluatorUsd,
       safetyFlags,
+      ...(isVariation ? {
+        variationShouldNotShowOptionCount: postprocess.shouldNotShowOptionCount,
+        exactDuplicateWithSource: postprocess.exactDuplicateWithSource,
+        exactDuplicatePair: postprocess.exactDuplicatePair,
+        blockingDirectionFailure: postprocess.blockingDirectionFailure,
+      } : {}),
       interestGrounded: result.interest
         ? (evaluation?.setSummary?.seriousMismatchOptionCount ?? 0) === 0
         : null,
     };
-    const postprocess = applyCalibratedDecision({
-      ...evaluationInput,
-      evaluation,
-      calibratedVerdict,
-      interestMissing: evaluationInput.tone === 'Interest Based' && !evaluationInput.interest,
-    });
     const completedLedger = await readSpendLedger({
       repoRoot, ledgerPath: options.ledgerPath, budgetUsd: options.budgetUsd,
     });

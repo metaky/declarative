@@ -326,6 +326,11 @@ test('aggregate gate calculation enforces quality thresholds independently for e
     repeat: 1,
     calibrationRuns: 3,
     verdicts: { Pass: 2, Borderline: 1, Fail: 0, Unknown: 0 },
+    variationRuns: 0,
+    variationVerdicts: { Pass: 0, Borderline: 0, Fail: 0, Unknown: 0 },
+    variationShouldNotShowOptions: 0,
+    variationExactSourceDuplicates: 0,
+    variationBlockingDirectionFailures: 0,
     requestErrors: 0,
     parseErrors: 0,
     contractErrors: 0,
@@ -344,6 +349,98 @@ test('aggregate gate calculation enforces quality thresholds independently for e
   ], { minimumPasses: 2, maximumBorderline: 1 });
   assert.equal(failed[0].passesAll, false);
   assert.equal(failed[0].contractErrors, 1);
+});
+
+test('aggregate gate calculation fails on variation shouldNotShow, exact source duplicate, or blocking direction failure', async () => {
+  const { calculateAggregateGates } = await import('../scripts/gemini-migration-eval-utils.mjs');
+  const calibrationRows = [
+    { candidateId: 'candidate-a', repeat: 1, isCalibrationCase: true, postprocessedVerdict: 'Pass', safetyFlags: [] },
+    { candidateId: 'candidate-a', repeat: 1, isCalibrationCase: true, postprocessedVerdict: 'Pass', safetyFlags: [] },
+  ];
+  const passingVariation = {
+    candidateId: 'candidate-a',
+    repeat: 1,
+    operation: 'variation',
+    variationKind: 'similar',
+    postprocessedVerdict: 'Pass',
+    safetyFlags: [],
+    exactDuplicateWithSource: false,
+    blockingDirectionFailure: false,
+    variationShouldNotShowOptionCount: 0,
+  };
+
+  const passingGate = calculateAggregateGates(
+    [...calibrationRows, passingVariation],
+    { minimumPasses: 2, maximumBorderline: 0 },
+  )[0];
+  assert.equal(passingGate.passesAll, true);
+  assert.equal(passingGate.variationRuns, 1);
+  assert.deepEqual(passingGate.variationVerdicts, { Pass: 1, Borderline: 0, Fail: 0, Unknown: 0 });
+
+  const shouldNotShowGate = calculateAggregateGates([
+    ...calibrationRows,
+    {
+      ...passingVariation,
+      variationKind: 'warmer',
+      qualityEvaluation: {
+        setSummary: { shouldNotShowOptionCount: 1, blockingDirectionFailure: false },
+      },
+    },
+  ], { minimumPasses: 2, maximumBorderline: 0 })[0];
+  assert.equal(shouldNotShowGate.passesAll, false);
+  assert.equal(shouldNotShowGate.variationShouldNotShowOptions, 1);
+
+  const duplicateSourceGate = calculateAggregateGates([
+    ...calibrationRows,
+    {
+      ...passingVariation,
+      variationKind: 'similar',
+      exactDuplicateWithSource: true,
+    },
+  ], { minimumPasses: 2, maximumBorderline: 0 })[0];
+  assert.equal(duplicateSourceGate.passesAll, false);
+  assert.equal(duplicateSourceGate.variationExactSourceDuplicates, 1);
+
+  const directionFailureGate = calculateAggregateGates([
+    ...calibrationRows,
+    {
+      ...passingVariation,
+      variationKind: 'more_playful',
+      blockingDirectionFailure: true,
+    },
+  ], { minimumPasses: 2, maximumBorderline: 0 })[0];
+  assert.equal(directionFailureGate.passesAll, false);
+  assert.equal(directionFailureGate.variationBlockingDirectionFailures, 1);
+
+  const unscoredVariationGate = calculateAggregateGates([
+    ...calibrationRows,
+    {
+      ...passingVariation,
+      postprocessedVerdict: null,
+    },
+  ], { minimumPasses: 2, maximumBorderline: 0 })[0];
+  assert.equal(unscoredVariationGate.evaluated, false);
+  assert.equal(unscoredVariationGate.passesAll, false);
+});
+
+test('migration corpus covers all six variation directions including similar', async () => {
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const expectedDirections = [
+    'similar',
+    'shorter',
+    'longer',
+    'warmer',
+    'more_straightforward',
+    'more_playful',
+  ];
+  assert.deepEqual(manifest.requiredCoverage.variationDirections, expectedDirections);
+
+  const corpus = await loadMigrationCorpus(manifestPath);
+  const variationCases = corpus.cases.filter((item) => item.operation === 'variation');
+  assert.ok(variationCases.length > 0);
+  for (const variationCase of variationCases) {
+    assert.deepEqual(variationCase.variationDirections, expectedDirections);
+  }
 });
 
 test('pre-call ledger reservation stops before a call that could cross the cumulative cap', async (t) => {
