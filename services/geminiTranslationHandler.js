@@ -216,6 +216,7 @@ export function createGeminiTranslationHandler({
         tone,
         interest: normalizedInterest,
         useFewerWords,
+        demandSignals: sanitizedDemandSignals,
       })
       : buildTranslationPrompt({
         text,
@@ -231,7 +232,7 @@ export function createGeminiTranslationHandler({
       tone: effectiveTone,
       useFewerWords: Boolean(useFewerWords),
       hasInterest: effectiveTone === 'Interest Based' && Boolean(normalizedInterest),
-      demandSignals: mode === 'variation' ? null : sanitizedDemandSignals,
+      demandSignals: sanitizedDemandSignals,
       inputWordCountBucket: getInputWordCountBucket(text),
     };
 

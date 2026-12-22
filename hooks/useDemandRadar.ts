@@ -4,6 +4,36 @@ import { scanDemand, calculateDemandScore, CATEGORY_METADATA } from '../services
 import { fetchChallengeToken } from '../services/geminiService';
 
 const DEFAULT_MAX_SESSION_CACHE_ENTRIES = 200;
+export const SUBMIT_AI_RADAR_TIMEOUT_MS = 1200;
+
+export function isEligibleForAiDemandRadar(baseline: DemandRadarResult): boolean {
+  return (
+    !baseline.isEmpty &&
+    baseline.signals.length === 0 &&
+    !baseline.hasPositiveDeclarativeMarkers &&
+    !baseline.isNonEnglish
+  );
+}
+
+export function waitForAiDemandSignals(
+  signalsPromise: Promise<DemandSignal[]>,
+  timeoutMs: number = SUBMIT_AI_RADAR_TIMEOUT_MS
+): Promise<DemandSignal[]> {
+  return new Promise<DemandSignal[]>((resolve) => {
+    let settled = false;
+    const finish = (signals: DemandSignal[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(signals);
+    };
+    const timer = setTimeout(() => finish([]), timeoutMs);
+    signalsPromise.then(
+      (signals) => finish(Array.isArray(signals) ? signals : []),
+      () => finish([])
+    );
+  });
+}
 
 export interface DemandRadarSessionAnalyzerOptions {
   fetchFn?: typeof fetch;
@@ -26,21 +56,21 @@ export function createDemandRadarSessionAnalyzer({
   const resolvedFetchChallengeToken =
     fetchChallengeTokenFn ?? (fetchFn ? undefined : () => fetchChallengeToken());
   const sessionCache = new Map<string, DemandSignal[]>();
-  const inFlightRequests = new Map<string, Promise<void>>();
+  const inFlightRequests = new Map<string, Promise<DemandSignal[]>>();
 
-  const analyzeSubmittedText = async (targetText: string): Promise<void> => {
+  const analyzeSubmittedText = async (targetText: string): Promise<DemandSignal[]> => {
     const trimmed = targetText.trim();
-    if (!trimmed) return;
+    if (!trimmed) return [];
 
     // Only invoke the AI fallback when the deterministic syntactic engine found no flags
     // and not every clause already has positive declarative markers.
     const baseline = scanDemand(trimmed);
-    if (baseline.signals.length > 0 || baseline.hasPositiveDeclarativeMarkers || baseline.isNonEnglish) {
-      return;
+    if (!isEligibleForAiDemandRadar(baseline)) {
+      return [];
     }
 
     if (sessionCache.has(trimmed)) {
-      return;
+      return [...(sessionCache.get(trimmed) ?? [])];
     }
 
     const existingRequest = inFlightRequests.get(trimmed);
@@ -48,12 +78,13 @@ export function createDemandRadarSessionAnalyzer({
       return existingRequest;
     }
 
-    let resolveInFlight!: () => void;
-    const inFlightPromise = new Promise<void>((resolve) => {
+    let resolveInFlight!: (signals: DemandSignal[]) => void;
+    const inFlightPromise = new Promise<DemandSignal[]>((resolve) => {
       resolveInFlight = resolve;
     });
 
     inFlightRequests.set(trimmed, inFlightPromise);
+    let resolvedSignals: DemandSignal[] = [];
 
     try {
       onInFlightChange?.(new Set(inFlightRequests.keys()));
@@ -81,6 +112,7 @@ export function createDemandRadarSessionAnalyzer({
       if (response.ok && !shouldBypassCache) {
         const data = await response.json();
         if (Array.isArray(data?.signals)) {
+          resolvedSignals = data.signals;
           if (maxSessionCacheEntries > 0) {
             if (sessionCache.has(trimmed)) {
               sessionCache.delete(trimmed);
@@ -103,9 +135,11 @@ export function createDemandRadarSessionAnalyzer({
         onInFlightChange?.(new Set(inFlightRequests.keys()));
         onLoadingChange?.(inFlightRequests.size > 0);
       } finally {
-        resolveInFlight();
+        resolveInFlight(resolvedSignals);
       }
     }
+
+    return resolvedSignals;
   };
 
   return {
@@ -156,6 +190,20 @@ export function mergeWithAiSignals(
   };
 }
 
+export function computeMergedDemandSignalCategories(
+  text: string,
+  aiSignalsByText: Record<string, DemandSignal[]>,
+  ignoredKeys: Set<string> = new Set()
+): string[] {
+  const merged = mergeWithAiSignals(
+    scanDemand(text, ignoredKeys),
+    text,
+    aiSignalsByText,
+    ignoredKeys
+  );
+  return Array.from(new Set(merged.signals.map((signal) => signal.category)));
+}
+
 export function useDemandRadar(
   inputText: string,
   submittedText: string = '',
@@ -193,8 +241,8 @@ export function useDemandRadar(
     }
   }, [inputText]);
 
-  const analyzeSubmittedText = useCallback(async (targetText: string) => {
-    await analyzerRef.current?.analyzeSubmittedText(targetText);
+  const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
+    return (await analyzerRef.current?.analyzeSubmittedText(targetText)) ?? [];
   }, []);
 
   const liveRadarResult: DemandRadarResult = useMemo(() => {
