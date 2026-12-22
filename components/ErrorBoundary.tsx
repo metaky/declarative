@@ -1,4 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { PrimaryButton } from './ui/PrimaryButton';
 
 interface Props {
     children: ReactNode;
@@ -30,12 +31,12 @@ export class ErrorBoundary extends Component<Props, State> {
                         <p className="text-gray-600 mb-6 leading-relaxed">
                             The app ran into an unexpected error. This has been logged and we'll look into it.
                         </p>
-                        <button
+                        <PrimaryButton
                             onClick={() => window.location.reload()}
-                            className="px-6 py-3 bg-sky-600 text-white font-bold rounded-full hover:bg-sky-700 transition-colors focus:outline-none focus:ring-4 focus:ring-sky-500/50"
+                            className="px-6 py-3 rounded-full"
                         >
                             Reload App
-                        </button>
+                        </PrimaryButton>
                     </div>
                 </div>
             );

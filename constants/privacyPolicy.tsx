@@ -1,6 +1,7 @@
 import React from 'react';
+import { TextLink } from '../components/ui/TextLink';
 
-export const PRIVACY_POLICY_CONTENT = (
+export const PrivacyPolicyContent: React.FC = () => (
     <div className="prose prose-slate max-w-none text-slate-700 leading-relaxed">
         <p><strong>Last Updated:</strong> October 23, 2026</p>
 
@@ -14,7 +15,7 @@ export const PRIVACY_POLICY_CONTENT = (
         </p>
         <h3>AI Translation (Google Gemini)</h3>
         <p>
-            The text you enter into the input box is sent to Google's Gemini API to generate declarative translation suggestions and optional demand-signal coaching notes. For details on how Google processes and protects this data, please see the <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer" className="text-sky-600 underline">Google Gemini API Terms of Service</a>.
+            The text you enter into the input box is sent to Google's Gemini API to generate declarative translation suggestions and optional demand-signal coaching notes. For details on how Google processes and protects this data, please see the <TextLink href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google Gemini API Terms of Service</TextLink>.
         </p>
         <h3>Analytics and Session Recordings (PostHog)</h3>
         <p>
@@ -45,7 +46,7 @@ export const PRIVACY_POLICY_CONTENT = (
             <li>
                 <strong>Third-Party Service Providers:</strong> We share information with third-party service providers that enable core application functionality and analytics:
                 <ul className="list-disc list-inside mt-2 space-y-1">
-                    <li><strong>Google Gemini API:</strong> The text you enter into the input box is sent to Google's Gemini API to generate translation suggestions. Please see the <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer" className="text-sky-600 underline">Google Gemini API Terms of Service</a> for data-use details.</li>
+                    <li><strong>Google Gemini API:</strong> The text you enter into the input box is sent to Google's Gemini API to generate translation suggestions. Please see the <TextLink href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google Gemini API Terms of Service</TextLink> for data-use details.</li>
                     <li><strong>PostHog:</strong> We share anonymous usage analytics and session recordings with PostHog to analyze how the app is used. PostHog's use of your information is governed by their privacy policy.</li>
                 </ul>
             </li>
@@ -81,7 +82,7 @@ export const PRIVACY_POLICY_CONTENT = (
 
         <h2>7. Contact Us</h2>
         <p>
-            If you have questions or comments about this Privacy Policy, please contact us at: <a href="mailto:declarativeapp@gmail.com" className="text-sky-600 underline">declarativeapp@gmail.com</a>
+            If you have questions or comments about this Privacy Policy, please contact us at: <TextLink href="mailto:declarativeapp@gmail.com">declarativeapp@gmail.com</TextLink>
         </p>
     </div>
 );
