@@ -208,7 +208,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     };
   }, []);
 
-  const analyzeSubmittedText = useCallback(async (targetText: string) => {
+  const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
     if (!analyzerRef.current) {
       analyzerRef.current = createDemandRadarSessionAnalyzer({
         onResult: (trimmed, signals) => {
@@ -220,7 +220,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
         onInFlightChange: setInFlightTexts,
       });
     }
-    await analyzerRef.current.analyzeSubmittedText(targetText);
+    return analyzerRef.current.analyzeSubmittedText(targetText);
   }, []);
 
   const ignoreSignal = useCallback((signal: DemandSignal) => {

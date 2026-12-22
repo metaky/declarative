@@ -95,6 +95,72 @@ test('getDeclarativeTranslations caps outbound existingTranslations to the lates
   }
 });
 
+test('getDeclarativeTranslations forwards demandSignals in variation mode requests', async () => {
+  const { getDeclarativeTranslations } = await loadGeminiServiceModule();
+  const capturedBodies = [];
+  const originalFetch = globalThis.fetch;
+  const originalLocalStorage = globalThis.localStorage;
+  const memoryStorage = new Map();
+
+  globalThis.localStorage = {
+    getItem: (key) => (memoryStorage.has(key) ? memoryStorage.get(key) : null),
+    setItem: (key, value) => {
+      memoryStorage.set(key, String(value));
+    },
+    removeItem: (key) => {
+      memoryStorage.delete(key);
+    },
+  };
+
+  globalThis.fetch = async (url, init = {}) => {
+    if (url === '/api/challenge') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ challengeId: 'test-challenge-id' }),
+      };
+    }
+
+    if (url === '/api/translate') {
+      capturedBodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { translation: 'The blocks have a spot on the shelf.' },
+          { translation: 'The shelf is ready for the blocks.' },
+        ],
+      };
+    }
+
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const results = await getDeclarativeTranslations({
+      imperativeText: 'Please put the blocks away right now.',
+      mode: 'variation',
+      tone: 'Equalizing',
+      useFewerWords: true,
+      sourceTranslation: { id: 't-1', translation: 'The blocks can head to the shelf.' },
+      variationKind: 'shorter',
+      demandSignals: ['imperative', 'urgency'],
+    });
+
+    assert.equal(results.length, 2);
+    assert.equal(capturedBodies.length, 1);
+    assert.equal(capturedBodies[0].mode, 'variation');
+    assert.deepEqual(capturedBodies[0].demandSignals, ['imperative', 'urgency']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalLocalStorage === undefined) {
+      delete globalThis.localStorage;
+    } else {
+      globalThis.localStorage = originalLocalStorage;
+    }
+  }
+});
+
 test('Translator binds follow-ups, variations, copy telemetry, and variation controls consistently to activeRunSnapshot', async () => {
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
 
@@ -118,6 +184,7 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   assert.match(variationBlock[0], /tone:\s*runSnapshot\.tone/);
   assert.match(variationBlock[0], /interest:\s*runSnapshot\.interest/);
   assert.match(variationBlock[0], /useFewerWords:\s*runSnapshot\.useFewerWords/);
+  assert.match(variationBlock[0], /demandSignals:\s*\[\.\.\.runSnapshot\.demandSignals\]/);
   assert.match(variationBlock[0], /activeRunIdRef\.current !== runSnapshot\.runId/);
   assert.match(variationBlock[0], /saveRunState\(runSnapshot,\s*translationsRef\.current,/);
   assert.doesNotMatch(variationBlock[0], /getCurrentRequestText\(/);
@@ -131,10 +198,19 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   // Live form edits must not reset active-run variation UI
   assert.doesNotMatch(source, /resetVariationUi\(false\)/);
 
-  // Restoring history must not leak prior-draft ignoredKeysRef into restored demandSignals
+  // Late AI Demand Radar results refresh activeRunSnapshot.demandSignals for the active run text only
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{\s*setActiveRunSnapshot\(\(current\) => \{[\s\S]*?Object\.hasOwn\(aiSignalsByText, activeText\)[\s\S]*?const effectiveIgnoredKeys =\s*debouncedTextRef\.current\.trim\(\) === activeText \? ignoredKeysRef\.current : new Set<string>\(\);[\s\S]*?computeMergedDemandSignalCategories\(\s*activeText,\s*aiSignalsByText,\s*effectiveIgnoredKeys\s*\)[\s\S]*?\}\);\s*\}, \[aiSignalsByText\]\);/
+  );
+
+  // Restoring history must merge cached AI signals with scanDemand without leaking prior-draft ignoredKeysRef
   const selectHistoryBlock = source.match(/const handleSelectHistory = \(item: HistoryItem\) => \{[\s\S]*?\n  \};/);
   assert.ok(selectHistoryBlock, 'Expected handleSelectHistory handler');
-  assert.match(selectHistoryBlock[0], /scanDemand\(trimmedText\)\.signals/);
+  assert.match(
+    selectHistoryBlock[0],
+    /mergeWithAiSignals\(\s*scanDemand\(trimmedText\),\s*trimmedText,\s*aiSignalsByTextRef\.current,\s*new Set\(\)\s*\)\.signals/
+  );
   assert.doesNotMatch(selectHistoryBlock[0], /scanDemand\(trimmedText,\s*ignoredKeysRef\.current\)/);
   assert.match(selectHistoryBlock[0], /cancelActiveMoreIdeasRequest\(\)/);
 });
