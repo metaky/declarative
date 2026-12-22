@@ -57,7 +57,7 @@ async function withTranslationServer(options, run) {
   app.post('/api/translate', createGeminiTranslationHandler({
     geminiApiKey: 'test-key',
     geminiModelConfig: MODEL_CONFIG,
-    geminiThinkingConfig: { thinkingBudget: 0 },
+    geminiThinkingConfig: { thinkingLevel: 'minimal' },
     isDevChallengeBypassEnabled: true,
     completionLogger: (details) => events.push(details),
     ...options,

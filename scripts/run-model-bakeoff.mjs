@@ -89,7 +89,6 @@ Options:
   --help                  Show this help without loading credentials or calling Gemini
 
 Approved IDs:
-  gemini-2.5-flash-baseline
   gemini-3.5-flash-lite-minimal
   gemini-3.6-flash-minimal
   gemini-3.6-flash-medium
@@ -360,7 +359,7 @@ function shouldExcludeFromAggregate(testCase) {
 }
 
 async function scoreResults(ai, payload, options) {
-  const evaluatorConfiguration = MODEL_CANDIDATES.find(({ id }) => id === 'gemini-2.5-flash-baseline');
+  const evaluatorConfiguration = MODEL_CANDIDATES.find(({ id }) => id === 'gemini-3.5-flash-lite-minimal');
   const checkpointPath = buildScoringCheckpointPath({
     resultsDir: migrationResultsDir,
     payload,
@@ -408,7 +407,7 @@ async function scoreResults(ai, payload, options) {
       model: evaluatorConfiguration.model,
       contents: buildTranslationEvaluationPrompt(evaluationInput),
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: buildThinkingConfig(evaluatorConfiguration),
         maxOutputTokens: MIGRATION_TOKEN_LIMITS.evaluation.maxOutputTokens,
         responseMimeType: 'application/json',
         responseSchema: translationEvaluationResponseSchema(),
@@ -437,7 +436,7 @@ async function scoreResults(ai, payload, options) {
       },
       call: (request) => evaluateTranslationSet(ai, evaluationInput, {
         model: request.model,
-        thinkingBudget: 0,
+        thinkingLevel: evaluatorConfiguration.thinkingLevel,
         maxOutputTokens: request.config.maxOutputTokens,
       }),
       serializeResult: (value) => value,

@@ -19,7 +19,7 @@ const {
   selectConfigurations,
 } = migrationUtils;
 
-const configuration = selectConfigurations('gemini-2.5-flash-baseline')[0];
+const configuration = selectConfigurations('gemini-3.5-flash-lite-minimal')[0];
 const tokenLimits = { maxInputTokens: 64, maxOutputTokens: 2 };
 
 function committedSchema4ZeroLedger() {
@@ -60,7 +60,7 @@ function callOptions(context, overrides = {}) {
     request: {
       model: configuration.model,
       contents: 'local-only request',
-      config: { thinkingConfig: { thinkingBudget: 0 }, maxOutputTokens: tokenLimits.maxOutputTokens },
+      config: { thinkingConfig: { thinkingLevel: 'minimal' }, maxOutputTokens: tokenLimits.maxOutputTokens },
     },
     requestContext: {
       harnessVersion: 'task-6-fail-closed-v1',
