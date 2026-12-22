@@ -260,8 +260,8 @@ export function translationEvaluationResponseSchema() {
 
 function resolveEvaluatorThinkingConfig(model, options = {}) {
   if (options.thinkingConfig) return options.thinkingConfig;
-  if (options.thinkingBudget !== undefined) {
-    return { thinkingBudget: options.thinkingBudget };
+  if (options.thinkingLevel) {
+    return { thinkingLevel: options.thinkingLevel };
   }
   try {
     const config = resolveEvaluatorConfiguration(model);

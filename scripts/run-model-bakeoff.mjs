@@ -95,7 +95,6 @@ Options:
   --help                  Show this help without loading credentials or calling Gemini
 
 Approved IDs:
-  gemini-2.5-flash-baseline
   gemini-3.5-flash-lite-minimal
   gemini-3.6-flash-minimal
   gemini-3.6-flash-medium

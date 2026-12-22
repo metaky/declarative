@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
+import { verifyChallengeToken } from './challengeVerification.js';
 import { isNonEnglishText } from './languageGuard.js';
 import { hasAllPositiveDeclarativeClauses } from './demandRadarDeclarativeGuard.js';
 
@@ -218,6 +219,7 @@ export function createGeminiDemandRadarHandler({
   geminiThinkingConfig,
   redis = null,
   isMockTranslationMode = false,
+  isDevChallengeBypassEnabled = false,
   translateRequestLog = new Map(),
   checkRateLimitFn = null,
   logRateLimitHit = noOpRateLimitLog,
@@ -329,6 +331,15 @@ export function createGeminiDemandRadarHandler({
         });
         return res.status(429).json({ signals: [] });
       }
+    }
+
+    const challengeResult = await verifyChallengeToken({
+      req,
+      redis,
+      isDevChallengeBypassEnabled,
+    });
+    if (!challengeResult.ok) {
+      return res.status(challengeResult.status).json({ error: challengeResult.error });
     }
 
     // Server-side guard: skip AI call for non-English or inputs where every clause is clearly declarative

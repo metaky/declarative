@@ -45,7 +45,7 @@ function completedCall({ runId, type, spendNanoUsd }) {
     callId,
     runId,
     type,
-    configurationId: 'gemini-2.5-flash-baseline',
+    configurationId: 'gemini-3.5-flash-lite-minimal',
     requestHash: 'a'.repeat(64),
     liabilityNanoUsd: spendNanoUsd,
     spendNanoUsd,
@@ -71,7 +71,7 @@ async function ledgerFixture(t, ledger = zeroLedger()) {
 }
 
 function budgetedOptions(context, type, runId, actualUsd) {
-  const configuration = selectConfigurations('gemini-2.5-flash-baseline')[0];
+  const configuration = selectConfigurations('gemini-3.5-flash-lite-minimal')[0];
   const tokenLimits = MIGRATION_TOKEN_LIMITS[type];
   return {
     ...context,
@@ -100,19 +100,18 @@ function budgetedOptions(context, type, runId, actualUsd) {
 }
 
 test('CLI configuration selection accepts only explicit allow-listed IDs in requested order', () => {
-  const selected = selectConfigurations('gemini-3.6-flash-medium,gemini-2.5-flash-baseline');
+  const selected = selectConfigurations('gemini-3.6-flash-medium,gemini-3.5-flash-lite-minimal');
 
   assert.deepEqual(selected.map(({ id }) => id), [
     'gemini-3.6-flash-medium',
-    'gemini-2.5-flash-baseline',
+    'gemini-3.5-flash-lite-minimal',
   ]);
   assert.throws(() => selectConfigurations(''), /explicit.*configuration/i);
   assert.throws(() => selectConfigurations('gemini-unlisted'), /unknown.*configuration/i);
 });
 
-test('all expands to exactly the four migration configurations', () => {
+test('all expands to exactly the three migration configurations', () => {
   assert.deepEqual(ALL_CONFIGURATION_IDS, [
-    'gemini-2.5-flash-baseline',
     'gemini-3.5-flash-lite-minimal',
     'gemini-3.6-flash-minimal',
     'gemini-3.6-flash-medium',
@@ -153,7 +152,7 @@ test('evaluation plan honors repeat count for every selected configuration and r
       { id: 'case-a', operation: 'translation' },
       { id: 'case-b', operation: 'translation' },
     ],
-    configurations: selectConfigurations('gemini-2.5-flash-baseline,gemini-3.6-flash-medium'),
+    configurations: selectConfigurations('gemini-3.5-flash-lite-minimal,gemini-3.6-flash-medium'),
     repeats: 3,
     seed: 17,
   });
@@ -168,7 +167,7 @@ test('evaluation plan honors repeat count for every selected configuration and r
 test('evaluation plan ordering is deterministic for a seed and changes with a different seed', () => {
   const input = {
     cases: ['a', 'b', 'c', 'd'].map((id) => ({ id, operation: 'translation' })),
-    configurations: selectConfigurations('gemini-2.5-flash-baseline'),
+    configurations: selectConfigurations('gemini-3.5-flash-lite-minimal'),
     repeats: 2,
   };
   const runKeys = (seed) => buildEvaluationPlan({ ...input, seed }).calls.map(({ runId }) => runId);
@@ -188,7 +187,7 @@ test('local-only cases are excluded from every model call', () => {
     seed: 1,
   });
 
-  assert.equal(plan.calls.length, 12);
+  assert.equal(plan.calls.length, 9);
   assert.ok(plan.calls.every(({ caseId }) => caseId === 'remote'));
   assert.deepEqual(plan.localChecks.map(({ caseId }) => caseId), ['interest-based-missing-interest-fallback']);
 });
@@ -240,7 +239,7 @@ test('generation and evaluator calls accumulate separately in one persistent led
     ...budgetedOptions(context, 'generation', 'generation-1', 1.55),
     call: async () => ({ usageMetadata: { promptTokenCount: 1_000_000, candidatesTokenCount: 200_000, thoughtsTokenCount: 300_000 } }),
     tokenLimits: { maxInputTokens: 1_000_000, maxOutputTokens: 500_000 },
-    request: { model: 'gemini-2.5-flash', contents: 'x', config: { maxOutputTokens: 500_000 } },
+    request: { model: 'gemini-3.5-flash-lite', contents: 'x', config: { maxOutputTokens: 500_000 } },
   });
   await runBudgetedCall({
     ...budgetedOptions(context, 'evaluation', 'evaluation-1', 0.02),

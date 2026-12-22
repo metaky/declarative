@@ -19,7 +19,6 @@ import {
 } from '../services/geminiConfig.js';
 
 export const ALL_CONFIGURATION_IDS = Object.freeze([
-  'gemini-2.5-flash-baseline',
   'gemini-3.5-flash-lite-minimal',
   'gemini-3.6-flash-minimal',
   'gemini-3.6-flash-medium',
@@ -54,7 +53,7 @@ const registryById = new Map(registry.map((configuration) => [configuration.id, 
 
 if (registry.length !== ALL_CONFIGURATION_IDS.length
   || ALL_CONFIGURATION_IDS.some((id, index) => registry[index]?.id !== id)) {
-  throw new Error('Gemini migration evaluation registry must contain exactly the four approved configurations.');
+  throw new Error('Gemini migration evaluation registry must contain exactly the three approved configurations.');
 }
 
 function roundUsd(value) {
@@ -1223,9 +1222,7 @@ export async function runBudgetedCall({
   const promptTokens = response?.usageMetadata?.promptTokenCount;
   const visibleCandidateTokens = response?.usageMetadata?.candidatesTokenCount;
   const rawThoughtTokens = response?.usageMetadata?.thoughtsTokenCount;
-  const thoughtTokens = Number.isInteger(rawThoughtTokens)
-    ? rawThoughtTokens
-    : (request.config?.thinkingConfig?.thinkingBudget === 0 ? 0 : null);
+  const thoughtTokens = Number.isInteger(rawThoughtTokens) ? rawThoughtTokens : null;
   if (!Number.isInteger(promptTokens) || promptTokens < 0
     || !Number.isInteger(visibleCandidateTokens) || visibleCandidateTokens < 0
     || !Number.isInteger(thoughtTokens) || thoughtTokens < 0) {
