@@ -1,7 +1,18 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { DemandRadarResult, DemandSignal } from '../services/demandRadar';
 import { scanDemand, calculateDemandScore, CATEGORY_METADATA } from '../services/demandRadar';
 import { fetchChallengeToken } from '../services/geminiService';
+
+export interface DemandRadarContextValue {
+  ignoredKeys: Set<string>;
+  aiSignalsByText: Record<string, DemandSignal[]>;
+  inFlightTexts: ReadonlySet<string>;
+  ignoreSignal: (signal: DemandSignal) => void;
+  clearIgnored: () => void;
+  analyzeSubmittedText: (targetText: string) => Promise<DemandSignal[]>;
+}
+
+export const DemandRadarContext = createContext<DemandRadarContextValue | null>(null);
 
 const DEFAULT_MAX_SESSION_CACHE_ENTRIES = 200;
 export const SUBMIT_AI_RADAR_TIMEOUT_MS = 1200;
@@ -209,23 +220,13 @@ export function useDemandRadar(
   submittedText: string = '',
   debounceMs: number = 300
 ) {
+  const liftedContext = useContext(DemandRadarContext);
   const [debouncedText, setDebouncedText] = useState(inputText);
-  const [ignoredKeys, setIgnoredKeys] = useState<Set<string>>(() => new Set());
-  const [aiSignalsByText, setAiSignalsByText] = useState<Record<string, DemandSignal[]>>({});
-  const [inFlightTexts, setInFlightTexts] = useState<ReadonlySet<string>>(() => new Set());
+  const [localIgnoredKeys, setLocalIgnoredKeys] = useState<Set<string>>(() => new Set());
+  const [localAiSignalsByText, setLocalAiSignalsByText] = useState<Record<string, DemandSignal[]>>({});
+  const [localInFlightTexts, setLocalInFlightTexts] = useState<ReadonlySet<string>>(() => new Set());
 
   const analyzerRef = useRef<ReturnType<typeof createDemandRadarSessionAnalyzer> | null>(null);
-  if (!analyzerRef.current) {
-    analyzerRef.current = createDemandRadarSessionAnalyzer({
-      onResult: (trimmed, signals) => {
-        setAiSignalsByText((prev) => ({
-          ...prev,
-          [trimmed]: signals,
-        }));
-      },
-      onInFlightChange: setInFlightTexts,
-    });
-  }
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -241,9 +242,40 @@ export function useDemandRadar(
     }
   }, [inputText]);
 
-  const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
-    return (await analyzerRef.current?.analyzeSubmittedText(targetText)) ?? [];
+  const localAnalyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
+    if (!analyzerRef.current) {
+      analyzerRef.current = createDemandRadarSessionAnalyzer({
+        onResult: (trimmed, signals) => {
+          setLocalAiSignalsByText((prev) => ({
+            ...prev,
+            [trimmed]: signals,
+          }));
+        },
+        onInFlightChange: setLocalInFlightTexts,
+      });
+    }
+    return analyzerRef.current.analyzeSubmittedText(targetText);
   }, []);
+
+  const localIgnoreSignal = useCallback((signal: DemandSignal) => {
+    const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
+    setLocalIgnoredKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  const localClearIgnored = useCallback(() => {
+    setLocalIgnoredKeys((prev) => (prev.size === 0 ? prev : new Set()));
+  }, []);
+
+  const ignoredKeys = liftedContext ? liftedContext.ignoredKeys : localIgnoredKeys;
+  const aiSignalsByText = liftedContext ? liftedContext.aiSignalsByText : localAiSignalsByText;
+  const inFlightTexts = liftedContext ? liftedContext.inFlightTexts : localInFlightTexts;
+  const ignoreSignal = liftedContext ? liftedContext.ignoreSignal : localIgnoreSignal;
+  const clearIgnored = liftedContext ? liftedContext.clearIgnored : localClearIgnored;
+  const analyzeSubmittedText = liftedContext ? liftedContext.analyzeSubmittedText : localAnalyzeSubmittedText;
 
   const liveRadarResult: DemandRadarResult = useMemo(() => {
     const base = scanDemand(debouncedText, ignoredKeys);
@@ -258,19 +290,6 @@ export function useDemandRadar(
 
   const activeRadarText = (submittedText || debouncedText).trim();
   const isLoadingAI = activeRadarText.length > 0 && inFlightTexts.has(activeRadarText);
-
-  const ignoreSignal = useCallback((signal: DemandSignal) => {
-    const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
-    setIgnoredKeys((prev) => {
-      const next = new Set(prev);
-      next.add(key);
-      return next;
-    });
-  }, []);
-
-  const clearIgnored = useCallback(() => {
-    setIgnoredKeys((prev) => (prev.size === 0 ? prev : new Set()));
-  }, []);
 
   return {
     radarResult: submittedRadarResult,

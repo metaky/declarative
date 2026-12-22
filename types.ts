@@ -27,6 +27,30 @@ export interface VariationHistoryUpdate {
   translations: Translation[];
 }
 
+export interface VariationPanelState {
+  selectedKind?: VariationKind;
+  displayKind?: VariationKind;
+  pendingKind?: VariationKind;
+  isLoading: boolean;
+  error: string | null;
+}
+
+export interface ActiveVariationRequest {
+  controller: AbortController | null;
+  requestId: number;
+  sourceId: string | null;
+  variationKind: VariationKind | null;
+}
+
+export interface ActiveRunSnapshot {
+  readonly runId: string;
+  readonly imperativeText: string;
+  readonly tone: string;
+  readonly interest?: string;
+  readonly useFewerWords: boolean;
+  readonly demandSignals: readonly string[];
+}
+
 export interface HistoryEntryInput {
   runId: string;
   imperativeText: string;

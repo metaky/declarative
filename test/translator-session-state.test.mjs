@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+async function withViteSsr(fn) {
+  const vite = await createServer({
+    root: ROOT_DIR,
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+    appType: 'custom',
+  });
+
+  try {
+    return await fn(vite);
+  } finally {
+    await vite.close();
+  }
+}
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+    removeItem(key) {
+      map.delete(key);
+    },
+    clear() {
+      map.clear();
+    },
+    _map: map,
+  };
+}
+
+async function withMockSessionStorage(mockStorage, fn) {
+  const hadOwn = Object.prototype.hasOwnProperty.call(globalThis, 'sessionStorage');
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    value: mockStorage,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    return await fn();
+  } finally {
+    if (hadOwn && originalDescriptor) {
+      Object.defineProperty(globalThis, 'sessionStorage', originalDescriptor);
+    } else {
+      delete globalThis.sessionStorage;
+    }
+  }
+}
+
+test('translatorSessionStorage saves, loads, and normalizes active workspace state cleanly', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      const sampleState = {
+        inputValue: 'Put your shoes on now',
+        translations: [
+          { id: 't-1', translation: 'Your shoes are waiting by the door.' },
+          { id: 't-2', translation: 'I am heading to the door to put my shoes on.' },
+        ],
+        tone: 'Interest Based',
+        interest: 'Minecraft',
+        useFewerWords: true,
+        activeRunSnapshot: {
+          runId: 'run-123',
+          imperativeText: 'Put your shoes on now',
+          tone: 'Interest Based',
+          interest: 'Minecraft',
+          useFewerWords: true,
+          demandSignals: ['imperative', 'urgency', 'imperative'],
+        },
+        variationCache: {
+          't-1': {
+            warmer: [{ id: 'v-1', translation: 'Whenever you are ready, your shoes are by the door.' }],
+            invalid_kind: [{ id: 'v-bad', translation: 'Should be dropped.' }],
+          },
+        },
+        variationStates: {
+          't-1': {
+            selectedKind: 'warmer',
+            displayKind: 'warmer',
+            pendingKind: 'shorter',
+            isLoading: true,
+            error: 'Transient error that should not persist',
+          },
+          't-2': {
+            selectedKind: 'longer',
+            displayKind: undefined,
+            pendingKind: 'longer',
+            isLoading: true,
+            error: null,
+          },
+          'missing-id': {
+            selectedKind: 'warmer',
+            displayKind: 'warmer',
+            isLoading: false,
+            error: null,
+          },
+        },
+        submittedRadarText: 'Put your shoes on now',
+        ignoredKeys: ['urgency:now', 'urgency:now', '  ', 'imperative:put your shoes on'],
+        aiSignalsByText: {
+          'It would help if we left soon': [
+            {
+              id: 'ai-1',
+              start: 0,
+              end: 29,
+              phrase: 'It would help if we left soon',
+              category: 'urgency',
+              severity: 'mild',
+              note: 'Implied time pressure.',
+            },
+            {
+              id: 'ai-invalid',
+              start: 10,
+              end: 5,
+              phrase: 'invalid range',
+              category: 'urgency',
+              severity: 'mild',
+              note: 'Should be dropped',
+            },
+          ],
+        },
+      };
+
+      storageMod.saveTranslatorSessionState(sampleState);
+
+      const raw = mockStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY);
+      assert.ok(raw, 'Expected payload to be saved in sessionStorage');
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.version, storageMod.TRANSLATOR_SESSION_STORAGE_VERSION);
+
+      const restored = storageMod.loadTranslatorSessionState();
+      assert.ok(restored, 'Expected normalized state to load from sessionStorage');
+      assert.equal(restored.inputValue, 'Put your shoes on now');
+      assert.equal(restored.translations.length, 2);
+      assert.equal(restored.tone, 'Interest Based');
+      assert.equal(restored.interest, 'Minecraft');
+      assert.equal(restored.useFewerWords, true);
+      assert.equal(restored.activeRunSnapshot?.runId, 'run-123');
+      assert.deepEqual([...restored.activeRunSnapshot.demandSignals], ['imperative', 'urgency']);
+      assert.equal(restored.submittedRadarText, 'Put your shoes on now');
+      assert.deepEqual(restored.ignoredKeys, ['urgency:now', 'imperative:put your shoes on']);
+
+      // Invalid variation kind is stripped
+      assert.equal(restored.variationCache['t-1']?.warmer?.length, 1);
+      assert.equal(Object.hasOwn(restored.variationCache['t-1'], 'invalid_kind'), false);
+
+      // Open variation panel is restored cleanly without transient loading/pending/error flags
+      assert.deepEqual(restored.variationStates['t-1'], {
+        selectedKind: 'warmer',
+        displayKind: 'warmer',
+        pendingKind: undefined,
+        isLoading: false,
+        error: null,
+      });
+      // In-flight panel with no cached displayKind and panel for missing translation ID are dropped
+      assert.equal(Object.hasOwn(restored.variationStates, 't-2'), false);
+      assert.equal(Object.hasOwn(restored.variationStates, 'missing-id'), false);
+
+      // Valid AI signal is restored; invalid range signal is dropped
+      assert.equal(restored.aiSignalsByText['It would help if we left soon']?.length, 1);
+      assert.equal(restored.aiSignalsByText['It would help if we left soon'][0].id, 'ai-1');
+    });
+  });
+});
+
+test('translatorSessionStorage falls back safely on version mismatch, malformed JSON, and invalid tone/keys', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      // Version mismatch returns null
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION + 1,
+          state: { inputValue: 'Old draft' },
+        })
+      );
+      assert.equal(storageMod.loadTranslatorSessionState(), null);
+
+      // Malformed JSON returns null without throwing
+      mockStorage.setItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY, '{not-valid-json');
+      assert.equal(storageMod.loadTranslatorSessionState(), null);
+
+      // Unknown tone normalizes to Default and prototype keys are ignored
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION,
+          state: {
+            inputValue: 'Draft text',
+            tone: 'UnknownTone',
+            aiSignalsByText: JSON.parse('{"__proto__":[],"constructor":[],"Valid text":[]}'),
+          },
+        })
+      );
+      const restored = storageMod.loadTranslatorSessionState();
+      assert.ok(restored);
+      assert.equal(restored.inputValue, 'Draft text');
+      assert.equal(restored.tone, 'Default');
+      assert.equal(Object.hasOwn(restored.aiSignalsByText, '__proto__'), false);
+      assert.equal(Object.hasOwn(restored.aiSignalsByText, 'constructor'), false);
+      assert.equal(Object.hasOwn(restored.aiSignalsByText, 'Valid text'), true);
+    });
+  });
+});
+
+test('translatorSessionStorage removes storage entry when state is cleared to defaults', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        inputValue: 'Temporary draft',
+      });
+      assert.ok(mockStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY));
+
+      storageMod.saveTranslatorSessionState(storageMod.createDefaultTranslatorSessionState());
+      assert.equal(mockStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY), null);
+    });
+  });
+});
+
+test('translatorSessionStorage guards SecurityError and QuotaExceededError without throwing', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const throwingStorage = {
+      getItem() {
+        throw new DOMException('Blocked by privacy mode', 'SecurityError');
+      },
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+      removeItem() {
+        throw new DOMException('Blocked by privacy mode', 'SecurityError');
+      },
+    };
+
+    await withMockSessionStorage(throwingStorage, async () => {
+      assert.equal(storageMod.loadTranslatorSessionState(), null);
+      assert.doesNotThrow(() => {
+        storageMod.saveTranslatorSessionState({
+          ...storageMod.createDefaultTranslatorSessionState(),
+          inputValue: 'Still preserved in memory',
+        });
+      });
+      assert.doesNotThrow(() => {
+        storageMod.clearTranslatorSessionState();
+      });
+    });
+  });
+});
+
+test('SSR prerendering remains deterministic with single h1 per route and no Translator mount on secondary routes', async () => {
+  await withViteSsr(async (vite) => {
+    const { renderRoute } = await vite.ssrLoadModule('/entry-server.tsx');
+
+    // Simulate throwing sessionStorage getter during SSR to prove render never touches it
+    const throwingStorage = {
+      getItem() {
+        throw new Error('sessionStorage must not be read during SSR render');
+      },
+      setItem() {
+        throw new Error('sessionStorage must not be written during SSR render');
+      },
+      removeItem() {
+        throw new Error('sessionStorage must not be cleared during SSR render');
+      },
+    };
+
+    await withMockSessionStorage(throwingStorage, async () => {
+      const secondaryRoutes = ['/learn', '/other-tools', '/support', '/privacy', '/terms'];
+      for (const routePath of secondaryRoutes) {
+        const html = renderRoute(routePath);
+        const h1Matches = html.match(/<h1\b/g) || [];
+        assert.equal(h1Matches.length, 1, `Expected exactly 1 <h1> on ${routePath}, got ${h1Matches.length}`);
+        assert.doesNotMatch(
+          html,
+          /id="demand-statement-input"/,
+          `Translator must remain unmounted on ${routePath}`
+        );
+      }
+
+      const homeHtml = renderRoute('/');
+      const homeH1Matches = homeHtml.match(/<h1\b/g) || [];
+      assert.equal(homeH1Matches.length, 1, 'Expected exactly 1 <h1> on /');
+      assert.match(homeHtml, /id="demand-statement-input"/);
+    });
+  });
+});
+
+test('App mounts TranslatorStateProvider and Translator does not abort in-flight requests on unmount', async () => {
+  const [appSource, translatorSource, providerSource] = await Promise.all([
+    fs.readFile(path.join(ROOT_DIR, 'App.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'hooks/useTranslatorState.tsx'), 'utf8'),
+  ]);
+
+  assert.match(appSource, /<TranslatorStateProvider>/);
+  assert.match(translatorSource, /useTranslatorState\(\)/);
+  assert.doesNotMatch(
+    translatorSource,
+    /return \(\) => \{\s*activeMoreIdeasRequestRef\.current\.controller\?\.abort\(\);/,
+    'Translator must not abort in-flight requests when unmounted by route changes'
+  );
+  assert.match(
+    providerSource,
+    /activeMoreIdeasRequestRef\.current\.controller\?\.abort\(\)/,
+    'TranslatorStateProvider must own unmount cleanup for active requests'
+  );
+  assert.match(
+    providerSource,
+    /loadTranslatorSessionState\(\)/,
+    'TranslatorStateProvider must restore sessionStorage state inside client useEffect'
+  );
+});

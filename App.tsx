@@ -1,6 +1,7 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
+import { TranslatorStateProvider } from './hooks/useTranslatorState';
 import { Header } from './components/Header';
 import { LiveAnnouncerProvider } from './components/LiveAnnouncer';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
@@ -238,78 +239,80 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
     completeOnboardingWithHandoff(1400);
   }, [completeOnboardingWithHandoff]);
 
-  const handleHistorySave = (entry: HistoryEntryInput) => {
+  const handleHistorySave = useCallback((entry: HistoryEntryInput) => {
     setHistory((prevHistory) => upsertHistoryEntry(prevHistory, entry));
-  };
+  }, []);
 
-  const handleClearHistory = () => {
+  const handleClearHistory = useCallback(() => {
     setHistory([]);
     clearHistoryEntries();
-  };
+  }, []);
 
   return (
     <LiveAnnouncerProvider>
       <RouterContext.Provider value={router}>
-        <div className="min-h-screen bg-transparent font-sans text-gray-800 flex flex-col relative">
-          <RouteAnnouncer currentRoute={currentRoute} navigationCount={navigationCount} />
-          <Header />
-          <main
-            id="main-content"
-            ref={mainRef}
-            tabIndex={-1}
-            className="flex-grow container mx-auto p-4 md:p-8 lg:p-10 w-full max-w-4xl focus:outline-none"
-          >
-            {currentRoute === 'translator' && (
-              <div className="space-y-5 md:space-y-7">
-                {hasCheckedOnboarding && showOnboarding && (
-                  <div
-                    className={`grid transition-[grid-template-rows,opacity] duration-250 ease-out motion-reduce:transition-none ${
-                      isOnboardingDismissing
-                        ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                        : 'grid-rows-[1fr] opacity-100'
-                    }`}
-                  >
-                    <div className="overflow-hidden min-h-0">
-                      <Onboarding onComplete={handleOnboardingDismiss} />
+        <TranslatorStateProvider>
+          <div className="min-h-screen bg-transparent font-sans text-gray-800 flex flex-col relative">
+            <RouteAnnouncer currentRoute={currentRoute} navigationCount={navigationCount} />
+            <Header />
+            <main
+              id="main-content"
+              ref={mainRef}
+              tabIndex={-1}
+              className="flex-grow container mx-auto p-4 md:p-8 lg:p-10 w-full max-w-4xl focus:outline-none"
+            >
+              {currentRoute === 'translator' && (
+                <div className="space-y-5 md:space-y-7">
+                  {hasCheckedOnboarding && showOnboarding && (
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-250 ease-out motion-reduce:transition-none ${
+                        isOnboardingDismissing
+                          ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                          : 'grid-rows-[1fr] opacity-100'
+                      }`}
+                    >
+                      <div className="overflow-hidden min-h-0">
+                        <Onboarding onComplete={handleOnboardingDismiss} />
+                      </div>
                     </div>
-                  </div>
-                )}
-                {hasCheckedOnboarding && !showOnboarding && isDonationReady && (
-                  <div
-                    className={`grid transition-[grid-template-rows,opacity] duration-350 ease-out motion-reduce:transition-none ${
-                      isDonationExpanded
-                        ? 'grid-rows-[1fr] opacity-100'
-                        : 'grid-rows-[0fr] opacity-0'
-                    }`}
-                  >
-                    <div className="overflow-hidden min-h-0">
-                      <DonationBanner />
+                  )}
+                  {hasCheckedOnboarding && !showOnboarding && isDonationReady && (
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-350 ease-out motion-reduce:transition-none ${
+                        isDonationExpanded
+                          ? 'grid-rows-[1fr] opacity-100'
+                          : 'grid-rows-[0fr] opacity-0'
+                      }`}
+                    >
+                      <div className="overflow-hidden min-h-0">
+                        <DonationBanner />
+                      </div>
                     </div>
-                  </div>
-                )}
-                <Translator
-                  history={history}
-                  onHistorySave={handleHistorySave}
-                  onClearHistory={handleClearHistory}
-                  onTranslationSubmit={handleTranslationSubmit}
-                />
-                <HomepageGuide />
-              </div>
-            )}
-            {currentRoute !== 'translator' && (
-              <RouteErrorBoundary resetKey={currentRoute}>
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  {(() => {
-                    const RouteComponent =
-                      routeComponents?.[currentRoute] ?? getClientRouteComponent(currentRoute);
-                    return <RouteComponent />;
-                  })()}
-                </Suspense>
-              </RouteErrorBoundary>
-            )}
-          </main>
-          <Footer />
-        </div>
+                  )}
+                  <Translator
+                    history={history}
+                    onHistorySave={handleHistorySave}
+                    onClearHistory={handleClearHistory}
+                    onTranslationSubmit={handleTranslationSubmit}
+                  />
+                  <HomepageGuide />
+                </div>
+              )}
+              {currentRoute !== 'translator' && (
+                <RouteErrorBoundary resetKey={currentRoute}>
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    {(() => {
+                      const RouteComponent =
+                        routeComponents?.[currentRoute] ?? getClientRouteComponent(currentRoute);
+                      return <RouteComponent />;
+                    })()}
+                  </Suspense>
+                </RouteErrorBoundary>
+              )}
+            </main>
+            <Footer />
+          </div>
+        </TranslatorStateProvider>
       </RouterContext.Provider>
     </LiveAnnouncerProvider>
   );

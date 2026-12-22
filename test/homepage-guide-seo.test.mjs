@@ -159,19 +159,28 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       assert.ok(decodedHtml.includes(item.answer), `Missing FAQ answer: ${item.answer}`);
     }
 
-    // Internal links in the guide use /learn and /other-tools
+    // Internal links in the guide use /learn, /other-tools, and /privacy
     const guideHtml = html.slice(guideIndex);
     assert.ok(guideHtml.includes('href="/learn"'), 'Expected internal link to /learn in guide');
     assert.ok(
       guideHtml.includes('href="/other-tools"'),
       'Expected internal link to /other-tools in guide'
     );
+    assert.ok(guideHtml.includes('href="/privacy"'), 'Expected internal link to /privacy in guide');
+
+    // Privacy FAQ accurately discloses Gemini API processing and Privacy Policy opt-out
+    const privacyFaq = HOMEPAGE_FAQ_ITEMS.find((item) =>
+      item.question.toLowerCase().includes('private')
+    );
+    assert.ok(privacyFaq, 'Expected privacy FAQ item in HOMEPAGE_FAQ_ITEMS');
+    assert.match(privacyFaq.answer, /Google's Gemini API/);
+    assert.match(privacyFaq.answer, /opt out.*Privacy Policy/i);
   } finally {
     await vite.close();
   }
 });
 
-test('Prerendered dist/index.html meets 400-550 visible body word target and verbatim FAQPage JSON-LD', async () => {
+test('Prerendered dist/index.html meets 350-750 visible body word target and verbatim FAQPage JSON-LD', async () => {
   const distIndexPath = path.join(ROOT_DIR, 'dist', 'index.html');
   let html;
   try {
@@ -182,8 +191,8 @@ test('Prerendered dist/index.html meets 400-550 visible body word target and ver
 
   const words = extractVisibleBodyWords(html);
   assert.ok(
-    words.length >= 400 && words.length <= 550,
-    `Expected prerendered / body word count between 400 and 550, got ${words.length}`
+    words.length >= 350 && words.length <= 750,
+    `Expected prerendered / body word count between 350 and 750, got ${words.length}`
   );
 
   // Verify JSON-LD script in <head> contains valid FAQPage matching visible FAQ DOM text

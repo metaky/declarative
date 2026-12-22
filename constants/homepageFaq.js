@@ -1,18 +1,18 @@
 export const HOMEPAGE_FAQ_ITEMS = [
   {
-    question: 'What is the difference between declarative and imperative language?',
+    question: 'What makes a statement declarative instead of a hidden demand?',
     answer:
-      'Imperative language tells someone what to do, which can feel like pressure. Declarative language states what you notice or think, leaving space for autonomy and problem-solving.',
+      'A declarative statement shares what you notice, know, or plan to do without expecting a specific response. Even gentle requests or leading questions can feel like pressure, while plain observations leave room for autonomy and problem-solving.',
   },
   {
-    question: 'How does declarative language help with PDA?',
+    question: 'Can I adjust a suggestion if it feels too wordy or playful?',
     answer:
-      'For many people with Pathological Demand Avoidance (PDA), direct commands trigger a threat response. Sharing calm observations removes the demand and helps keep connection intact.',
+      'Yes. After getting ideas, you can refine any suggestion to be shorter, longer, warmer, more straightforward, or more playful—or switch tones and turn on Fewer Words before translating again.',
   },
   {
     question: 'Is the Declarative Language Translator free and private?',
     answer:
-      "Yes. The translator is free with no account required. Your recent translation history stays in your browser's local storage, and you can clear it anytime.",
+      "Yes, the translator is free with no account required. Statements you submit are sent to Google's Gemini API to generate suggestions, while your recent translation history stays in your browser and can be cleared anytime. We use anonymous, masked analytics that you can opt out of in the Privacy Policy.",
   },
   {
     question: 'When should I use the Fewer Words toggle?',

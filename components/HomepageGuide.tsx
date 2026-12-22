@@ -2,7 +2,6 @@ import React from 'react';
 import { HOMEPAGE_EXAMPLES } from '../constants/homepageExamples';
 import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
 import { NAMED_TONE_GUIDES, type ToneName } from '../constants/tones';
-import { AppLink } from './AppLink';
 import {
   AlignLeftIcon,
   BalanceScaleIcon,
@@ -11,7 +10,7 @@ import {
   StarIcon,
 } from './icons/Icons';
 import { StatusLabel } from './ui/StatusLabel';
-import { TEXT_LINK_BASE_CLASS } from './ui/TextLink';
+import { TextLink } from './ui/TextLink';
 
 const TONE_GUIDE_ICONS: Record<Exclude<ToneName, 'Default'>, React.FC<{ className?: string }>> = {
   Straightforward: AlignLeftIcon,
@@ -52,13 +51,13 @@ export const HomepageGuide: React.FC = () => {
           </p>
           <p className="text-sm sm:text-base text-gray-600">
             Explore the{' '}
-            <AppLink href="/learn" className={`${TEXT_LINK_BASE_CLASS} font-medium`}>
+            <TextLink href="/learn" className="font-medium">
               Learning Hub
-            </AppLink>{' '}
+            </TextLink>{' '}
             for deeper guides and practice cards, or browse{' '}
-            <AppLink href="/other-tools" className={`${TEXT_LINK_BASE_CLASS} font-medium`}>
+            <TextLink href="/other-tools" className="font-medium">
               Other Tools
-            </AppLink>{' '}
+            </TextLink>{' '}
             built for the community.
           </p>
         </div>
@@ -111,6 +110,11 @@ export const HomepageGuide: React.FC = () => {
             </article>
           ))}
         </div>
+        <p className="mt-5 text-sm sm:text-base text-gray-600">
+          <TextLink href="/learn" className="font-medium">
+            Practice with 16 interactive Before &amp; After cards in the Learning Hub →
+          </TextLink>
+        </p>
       </section>
 
       {/* Tone Guide */}
@@ -162,6 +166,13 @@ export const HomepageGuide: React.FC = () => {
             </div>
           ))}
         </div>
+        <p className="mt-5 pt-4 border-t border-gray-200 text-sm text-gray-600">
+          Want more details? Read the{' '}
+          <TextLink href="/privacy" className="font-medium">
+            Privacy Policy
+          </TextLink>{' '}
+          to review data practices or opt out of analytics.
+        </p>
       </section>
     </div>
   );
