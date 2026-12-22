@@ -9,6 +9,9 @@ import {
   BrainIcon,
   SpeechBubbleIcon
 } from './icons/Icons';
+import { PrimaryButtonLink } from './ui/PrimaryButton';
+import { TextLink } from './ui/TextLink';
+import { StatusLabel } from './ui/StatusLabel';
 
 export const OtherTools: React.FC = () => {
   return (
@@ -128,14 +131,14 @@ export const OtherTools: React.FC = () => {
             </div>
 
             <div className="relative z-10">
-                <a 
+                <PrimaryButtonLink
                     href="https://pdayouriep.org/behavior-report"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full py-3 px-4 bg-sky-600 text-white font-bold rounded-xl hover:bg-sky-700 transition-all duration-300 flex items-center justify-center shadow-lg shadow-sky-200 transform group-hover:scale-[1.02]"
+                    className="w-full py-3 px-4 rounded-xl shadow-lg shadow-sky-200 transform group-hover:scale-[1.02]"
                 >
                     Analyze Behavior Report
-                </a>
+                </PrimaryButtonLink>
             </div>
         </div>
       </div>
@@ -144,16 +147,18 @@ export const OtherTools: React.FC = () => {
       <div className="w-full max-w-2xl bg-gray-50 rounded-3xl border border-dashed border-gray-300 p-12 flex flex-col items-center justify-center text-center relative overflow-hidden mt-6">
            <div className="absolute inset-0 bg-white/50 backdrop-blur-[1px]"></div>
            <div className="relative z-10 flex flex-col items-center max-w-sm">
-              <div className="p-4 bg-white rounded-full shadow-sm mb-6 text-gray-400">
+              <div className="p-4 bg-white rounded-full shadow-sm mb-6 text-text-muted" aria-hidden="true">
                   <HeartIcon className="w-10 h-10" />
               </div>
-              <h3 className="text-xl font-bold text-gray-500 mb-3">More Tools Coming Soon</h3>
-              <p className="text-gray-400 leading-relaxed mb-6">
+              <StatusLabel as="h3" tone="muted" className="text-xl font-bold mb-3">
+                  More Tools Coming Soon
+              </StatusLabel>
+              <StatusLabel as="p" tone="muted" className="leading-relaxed mb-6">
                   I'm constantly working on new ideas to support the neurodivergent community and bridge the gap between school and home.
-              </p>
-              <div className="text-sm text-gray-400 font-medium">
-                  Have an idea for a tool? <a href="mailto:declarativeapp@gmail.com" className="underline hover:text-gray-600">Let me know</a>.
-              </div>
+              </StatusLabel>
+              <StatusLabel as="div" tone="muted" className="text-sm font-medium">
+                  Have an idea for a tool? <TextLink href="mailto:declarativeapp@gmail.com">Let me know</TextLink>.
+              </StatusLabel>
            </div>
       </div>
     </div>

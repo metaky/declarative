@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 @theme {
+  --color-action-primary: var(--color-sky-700);
+  --color-action-primary-hover: var(--color-sky-800);
+  --color-link: var(--color-sky-700);
+  --color-status-negative: var(--color-red-700);
+  --color-status-positive: var(--color-green-700);
+  --color-text-muted: var(--color-gray-600);
   --color-control-border: oklch(55.1% 0.027 264.364);
   --color-control-border-selected: oklch(58.8% 0.158 241.966);
   --color-control-icon-sky: oklch(58.8% 0.158 241.966);
