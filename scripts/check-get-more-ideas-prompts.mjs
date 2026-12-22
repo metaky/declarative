@@ -38,7 +38,7 @@ const resultsDir = path.join(repoRoot, 'evals', 'results');
 fs.mkdirSync(resultsDir, { recursive: true });
 
 const ai = new GoogleGenAI({ apiKey });
-const modelId = 'gemini-2.5-flash';
+const modelId = 'gemini-3.5-flash-lite';
 
 function buildProposedFollowUpAddition(existingTranslations) {
   const shownTranslations = existingTranslations.map((item) => item.translation).join(', ');

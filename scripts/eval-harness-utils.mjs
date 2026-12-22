@@ -14,7 +14,7 @@ export const TRANSLATION_ARRAY_RESPONSE_SCHEMA = Object.freeze({
 
 export function buildTranslationGenerationConfig({
   systemInstruction,
-  thinkingConfig = { thinkingBudget: 0 },
+  thinkingConfig = { thinkingLevel: 'minimal' },
   maxOutputTokens,
   responseSchema = TRANSLATION_ARRAY_RESPONSE_SCHEMA,
 } = {}) {
@@ -31,7 +31,7 @@ export function buildTranslationGenerationRequest({
   model,
   contents,
   systemInstruction,
-  thinkingConfig = { thinkingBudget: 0 },
+  thinkingConfig = { thinkingLevel: 'minimal' },
   maxOutputTokens,
   responseSchema = TRANSLATION_ARRAY_RESPONSE_SCHEMA,
 }) {

@@ -46,15 +46,15 @@ test('TRANSLATION_ARRAY_RESPONSE_SCHEMA matches expected Gemini translation arra
 
 test('buildTranslationGenerationConfig and buildTranslationGenerationRequest preserve budgeted and unbudgeted shapes', () => {
   const unbudgeted = buildTranslationGenerationRequest({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     contents: 'Stop running in the house',
     systemInstruction: 'sys',
   });
   assert.deepEqual(unbudgeted, {
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     contents: 'Stop running in the house',
     config: {
-      thinkingConfig: { thinkingBudget: 0 },
+      thinkingConfig: { thinkingLevel: 'minimal' },
       systemInstruction: 'sys',
       responseMimeType: 'application/json',
       responseSchema: TRANSLATION_ARRAY_RESPONSE_SCHEMA,

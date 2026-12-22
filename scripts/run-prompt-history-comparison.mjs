@@ -122,7 +122,7 @@ async function maybeGenerate(ai, variant, testCase, prompt) {
 
   const startedAt = Date.now();
   const response = await ai.models.generateContent(buildTranslationGenerationRequest({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     contents: prompt,
     systemInstruction: variant.systemInstruction,
   }));
