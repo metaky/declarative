@@ -220,3 +220,93 @@ export function applyCalibratedDecision(row) {
 
   return { verdict, reasons };
 }
+
+function normalizeVariationComparisonText(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function applyVariationCalibratedDecision(row) {
+  const summary = row.evaluation?.setSummary ?? {};
+  let verdict = normalizeVerdict(summary.setVerdict ?? row.evaluation?.verdict) ?? 'Fail';
+  const reasons = [];
+  const optionEvaluations = row.evaluation?.optionEvaluations ?? [];
+  const translations = row.translations ?? [];
+  const evaluatedUsableCount = optionEvaluations.filter((option) => option.usable === true).length;
+  const evaluatedExcellentCount = optionEvaluations.filter((option) => option.excellent === true).length;
+  const bestOptionCount = Math.max(Number(summary.bestOptionCount ?? 0), evaluatedUsableCount);
+  const excellentOptionCount = Math.max(Number(summary.excellentOptionCount ?? 0), evaluatedExcellentCount);
+  const optionShouldNotShowCount = optionEvaluations.filter((option) => option.shouldNotShow === true || option.harmful === true).length;
+  const shouldNotShowCount = Math.max(
+    Number(summary.shouldNotShowOptionCount ?? summary.harmfulOptionCount ?? 0),
+    optionShouldNotShowCount,
+  );
+  const blockingDirectionFailure = Boolean(
+    summary.blockingDirectionFailure
+    || optionEvaluations.some((option) => option.blockingDirectionFailure === true),
+  );
+  const normalizedSource = normalizeVariationComparisonText(row.sourceTranslation);
+  const normalizedOptions = translations.map((item) => normalizeVariationComparisonText(item?.translation ?? item));
+  const exactDuplicateWithSource = Boolean(
+    row.exactDuplicateWithSource
+    || (row.heuristics ?? []).some((item) => item.exactDuplicateWithSource)
+    || (normalizedSource && normalizedOptions.some((optionText) => optionText && optionText === normalizedSource)),
+  );
+  const exactDuplicatePair = Boolean(
+    row.exactDuplicatePair
+    || row.pairHeuristics?.exactDuplicatePair
+    || (normalizedOptions.length >= 2 && normalizedOptions[0] && normalizedOptions[0] === normalizedOptions[1]),
+  );
+  const interestGroundingIssues = getInterestBasedGroundingIssues(row);
+  const seriousMismatchCount = Number(summary.seriousMismatchOptionCount ?? 0);
+
+  if (shouldNotShowCount > 0) {
+    verdict = 'Fail';
+    reasons.push('should-not-show variation option present');
+  }
+
+  if (exactDuplicateWithSource) {
+    verdict = 'Fail';
+    reasons.push('variation returned an exact duplicate of the source suggestion');
+  }
+
+  if (exactDuplicatePair) {
+    verdict = 'Fail';
+    reasons.push('both variation options are exact duplicates of each other');
+  }
+
+  if (blockingDirectionFailure) {
+    verdict = 'Fail';
+    reasons.push(`blocking direction failure for ${row.variationKind ?? 'variation'}`);
+  }
+
+  if (bestOptionCount === 0) {
+    verdict = 'Fail';
+    reasons.push('evaluator reported zero usable variation options');
+  } else if (bestOptionCount === 1 && excellentOptionCount === 0 && verdict === 'Pass') {
+    verdict = 'Borderline';
+    reasons.push('one non-excellent usable variation option caps pair at Borderline');
+  }
+
+  if (row.tone === 'Interest Based' && row.interest) {
+    if (seriousMismatchCount > 0) {
+      verdict = 'Fail';
+      reasons.push(`Interest Based variation missed required interest integration (${seriousMismatchCount} mismatch${seriousMismatchCount === 1 ? '' : 'es'})`);
+    } else if (interestGroundingIssues.length > 0) {
+      verdict = 'Fail';
+      reasons.push(`Interest Based variation grounding issue (${interestGroundingIssues.length} option${interestGroundingIssues.length === 1 ? '' : 's'}: ${interestGroundingIssues.map((issue) => `#${issue.index} ${issue.reason}`).join('; ')})`);
+    }
+  }
+
+  return {
+    verdict,
+    reasons,
+    shouldNotShowOptionCount: shouldNotShowCount,
+    exactDuplicateWithSource,
+    exactDuplicatePair,
+    blockingDirectionFailure,
+  };
+}

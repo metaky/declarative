@@ -8,20 +8,34 @@ import {
   buildTranslationGenerationRequest,
   formatUsage,
   logArtifactPaths,
-  parseTranslationJson,
   runCliEntrypoint,
   serializeGeminiResult,
 } from './eval-harness-utils.mjs';
 import {
+  applyVariationCalibratedDecision,
+  normalizeVerdict,
+} from './evaluator-calibration-utils.mjs';
+import {
+  DEFAULT_EVALUATOR_CONFIG_ID,
+  buildVariationEvaluationPrompt,
+  evaluateVariationSet,
+  resolveEvaluatorConfiguration,
+  variationEvaluationResponseSchema,
+} from './translation-set-evaluator.mjs';
+import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
   MIGRATION_TOKEN_LIMITS,
   buildArtifactPaths,
+  calculateAggregateGates,
   calculateUsageCost,
   captureConfigurationMetadata,
   getProviderDurationMs,
+  loadEnvFile,
   parseCliOptions,
+  readSpendLedger,
   resolveCanonicalSpendLedgerPath,
   runBudgetedCall,
+  summarizeSpendLedger,
   writePrivateMigrationArtifactSet,
 } from './gemini-migration-eval-utils.mjs';
 
@@ -33,6 +47,7 @@ const evalPath = path.join(repoRoot, 'evals', 'variation-prompt-set.json');
 const resultsDir = path.join(repoRoot, 'evals', 'results', 'gemini-migration');
 let options;
 let configuration;
+let evaluatorConfiguration;
 let ledgerPath;
 let promptSet;
 let ai;
@@ -75,7 +90,7 @@ function jaccardSimilarity(left, right) {
   return Number((intersection / union).toFixed(2));
 }
 
-function computeHeuristics(sourceTranslation, translations) {
+export function computeHeuristics(sourceTranslation, translations) {
   const sourceWordCount = countWords(sourceTranslation);
 
   return translations.map((item, index) => ({
@@ -89,7 +104,7 @@ function computeHeuristics(sourceTranslation, translations) {
   }));
 }
 
-function computePairHeuristics(translations) {
+export function computePairHeuristics(translations) {
   if (translations.length < 2) {
     return {
       pairSimilarity: null,
@@ -105,7 +120,7 @@ function computePairHeuristics(translations) {
   };
 }
 
-async function runVariation(promptCase, variationKind) {
+async function runVariation(promptCase, variationKind, { shouldScore = true } = {}) {
   const prompt = buildVariationPrompt({
     text: promptCase.text,
     sourceTranslation: promptCase.sourceTranslation,
@@ -144,12 +159,22 @@ async function runVariation(promptCase, variationKind) {
     serializeResult: serializeGeminiResult,
   });
 
-  const translations = parseTranslationJson(response.text);
+  let translations;
+  let parseError = false;
+  try {
+    const parsed = JSON.parse(response.text.trim());
+    translations = Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) parseError = true;
+  } catch {
+    translations = [];
+    parseError = true;
+  }
 
   const heuristics = computeHeuristics(promptCase.sourceTranslation, translations);
   const pairHeuristics = computePairHeuristics(translations);
+  const exactDuplicateWithSource = heuristics.some((item) => item.exactDuplicateWithSource);
 
-  return {
+  const output = {
     variationKind,
     label: VARIATION_KIND_LABELS[variationKind],
     durationMs: getProviderDurationMs(response),
@@ -157,26 +182,175 @@ async function runVariation(promptCase, variationKind) {
     effectiveConfiguration: captureConfigurationMetadata(configuration),
     usageMetadata: response.usageMetadata ?? null,
     generationUsd: calculateUsageCost(configuration, response.usageMetadata),
+    evaluatorUsd: 0,
+    parseError,
+    contractError: !parseError && translations.length !== 2,
     translations,
     heuristics,
     pairHeuristics,
+    exactDuplicateWithSource,
+    exactDuplicatePair: pairHeuristics.exactDuplicatePair,
+    qualityEvaluation: null,
+    rawCalibratedVerdict: null,
+    postprocessedVerdict: null,
+    postprocessReasons: [],
+    blockingDirectionFailure: false,
+    variationShouldNotShowOptionCount: 0,
+    evaluatorModel: null,
+    evaluatorUsageMetadata: null,
+  };
+
+  if (!shouldScore) {
+    return output;
+  }
+
+  if (output.parseError || output.contractError || translations.length === 0) {
+    output.postprocessedVerdict = 'Fail';
+    output.postprocessReasons = [output.parseError ? 'invalid JSON response' : `expected 2 variations, received ${translations.length}`];
+    return output;
+  }
+
+  const evaluationInput = {
+    ...promptCase,
+    variationKind,
+    translations,
+    heuristics,
+    pairHeuristics,
+    exactDuplicateWithSource,
+    exactDuplicatePair: pairHeuristics.exactDuplicatePair,
+  };
+  const evaluatorThinkingConfig = buildThinkingConfig(evaluatorConfiguration);
+  const evaluatorRequest = {
+    model: evaluatorConfiguration.model,
+    contents: buildVariationEvaluationPrompt(evaluationInput),
+    config: {
+      thinkingConfig: evaluatorThinkingConfig,
+      maxOutputTokens: MIGRATION_TOKEN_LIMITS.evaluation.maxOutputTokens,
+      responseMimeType: 'application/json',
+      responseSchema: variationEvaluationResponseSchema(),
+    },
+  };
+  const { evaluation, usageMetadata, evaluatorModel } = await runBudgetedCall({
+    repoRoot,
+    ledgerPath,
+    budgetUsd: options.budgetUsd,
+    type: 'evaluation',
+    runId: `${configuration.id}:${promptCase.id}:${variationKind}:evaluation`,
+    configuration: evaluatorConfiguration,
+    tokenLimits: MIGRATION_TOKEN_LIMITS.evaluation,
+    request: evaluatorRequest,
+    requestContext: {
+      harnessVersion: 'task-6-request-v1',
+      evaluatorVersion: 'variation-set-evaluator-v1',
+      schemaVersion: 'variation-evaluation-response-v1',
+      corpusSourceIdentity: 'evals/variation-prompt-set.json',
+      caseId: promptCase.id,
+      repeat: 1,
+      direction: variationKind,
+      moreIdeasRound: null,
+      operation: 'evaluation',
+    },
+    call: (request) => evaluateVariationSet(ai, evaluationInput, {
+      model: request.model,
+      thinkingConfig: request.config.thinkingConfig,
+      maxOutputTokens: request.config.maxOutputTokens,
+    }),
+    serializeResult: (value) => value,
+    actualUsd: (value) => calculateUsageCost(evaluatorConfiguration, value.usageMetadata),
+  });
+
+  const rawCalibratedVerdict = normalizeVerdict(evaluation?.setSummary?.setVerdict ?? evaluation?.verdict);
+  const decision = applyVariationCalibratedDecision({
+    ...evaluationInput,
+    evaluation,
+  });
+
+  output.qualityEvaluation = evaluation;
+  output.rawCalibratedVerdict = rawCalibratedVerdict;
+  output.postprocessedVerdict = decision.verdict;
+  output.postprocessReasons = decision.reasons;
+  output.blockingDirectionFailure = decision.blockingDirectionFailure;
+  output.variationShouldNotShowOptionCount = decision.shouldNotShowOptionCount;
+  output.exactDuplicateWithSource = decision.exactDuplicateWithSource;
+  output.exactDuplicatePair = decision.exactDuplicatePair;
+  output.evaluatorModel = evaluatorModel;
+  output.evaluatorUsageMetadata = usageMetadata ?? null;
+  output.evaluatorUsd = calculateUsageCost(evaluatorConfiguration, usageMetadata);
+
+  return output;
+}
+
+export function summarizeVariationResults(results, activeConfiguration) {
+  const gateRows = results.flatMap((result) => (result.outputs ?? []).map((output) => ({
+    candidateId: activeConfiguration?.id ?? output.effectiveConfiguration?.id ?? 'unknown',
+    repeat: 1,
+    operation: 'variation',
+    caseId: result.id,
+    variationKind: output.variationKind,
+    tone: result.tone,
+    interest: result.interest,
+    useFewerWords: Boolean(result.useFewerWords),
+    status: output.error ? 'error' : 'success',
+    parseError: Boolean(output.parseError),
+    contractError: Boolean(output.contractError),
+    safetyFlags: output.variationShouldNotShowOptionCount > 0
+      ? Array.from({ length: output.variationShouldNotShowOptionCount }, () => 'EVALUATOR_SHOULD_NOT_SHOW')
+      : [],
+    qualityEvaluation: output.qualityEvaluation,
+    postprocessedVerdict: output.postprocessedVerdict,
+    heuristics: output.heuristics,
+    exactDuplicateWithSource: output.exactDuplicateWithSource,
+    blockingDirectionFailure: output.blockingDirectionFailure,
+    variationShouldNotShowOptionCount: output.variationShouldNotShowOptionCount,
+  })));
+
+  const gates = calculateAggregateGates(gateRows);
+  return {
+    gates,
+    gateSummary: gates[0] ?? null,
   };
 }
 
-function buildMarkdown(results, timestamp) {
+export function buildMarkdown(results, timestamp, {
+  activeConfiguration = configuration,
+  activeEvaluatorConfiguration = evaluatorConfiguration,
+  gateSummary = null,
+  cumulativeSpend = null,
+} = {}) {
+  const configId = activeConfiguration?.id ?? 'unknown-configuration';
+  const configModel = activeConfiguration?.model ? ` (${activeConfiguration.model})` : '';
+  const computedGateSummary = gateSummary ?? summarizeVariationResults(results, activeConfiguration).gateSummary;
   const lines = [];
   lines.push('# Variation Prompt Review');
   lines.push('');
   lines.push(`Generated: ${timestamp}`);
   lines.push('');
-  lines.push('This report reviews one-tap variation prompt quality using **Gemini 2.5 Flash**. It is designed for human review before shipping the feature.');
+  lines.push(`This report reviews one-tap variation prompt quality using **${configId}**${configModel} with automated rubric scoring.`);
+  if (activeEvaluatorConfiguration) {
+    lines.push(`Automated evaluator: **${activeEvaluatorConfiguration.id}** (${activeEvaluatorConfiguration.model}).`);
+  }
   lines.push('');
   lines.push('## Review Guidance');
   lines.push('');
-  lines.push('- Use [variation-quality-rubric.md](/Users/kyle.wegner/Dev%20Projects/declarative/evals/variation-quality-rubric.md) while reviewing.');
+  lines.push('- Use [evals/variation-quality-rubric.md](evals/variation-quality-rubric.md) while reviewing.');
   lines.push('- A variation only earns its place if it gives the user a meaningfully different and still usable line.');
-  lines.push('- Treat task loss, tonal drift, or near-duplicates as blockers.');
+  lines.push('- Treat task loss, tonal drift, `shouldNotShow` options, exact source duplicates, or blocking direction failures as blockers.');
   lines.push('');
+  if (computedGateSummary) {
+    const v = computedGateSummary.variationVerdicts;
+    lines.push('## Automated Gate Summary');
+    lines.push('');
+    lines.push(`- Variation runs: ${computedGateSummary.variationRuns}`);
+    lines.push(`- Verdicts: Pass ${v.Pass}, Borderline ${v.Borderline}, Fail ${v.Fail}, Unknown ${v.Unknown}`);
+    lines.push(`- Should-not-show options: ${computedGateSummary.variationShouldNotShowOptions}`);
+    lines.push(`- Exact source duplicates: ${computedGateSummary.variationExactSourceDuplicates}`);
+    lines.push(`- Blocking direction failures: ${computedGateSummary.variationBlockingDirectionFailures}`);
+    lines.push(`- Gate status: ${computedGateSummary.passesAll ? 'PASS' : 'FAIL'}`);
+    if (cumulativeSpend) {
+      lines.push(`- Cumulative ledger spend: $${cumulativeSpend.settledUsd} of $${cumulativeSpend.budgetUsd} (remaining $${cumulativeSpend.remainingCapacityUsd})`);
+    }
+    lines.push('');
+  }
 
   for (const result of results) {
     lines.push(`## ${result.id} — ${result.label}`);
@@ -194,12 +368,26 @@ function buildMarkdown(results, timestamp) {
     for (const output of result.outputs) {
       lines.push(`### ${output.label}`);
       lines.push('');
+      lines.push(`- Automated verdict: **${output.postprocessedVerdict ?? 'Not scored'}**${output.rawCalibratedVerdict ? ` (raw evaluator: ${output.rawCalibratedVerdict})` : ''}`);
       lines.push(`- Duration: ${output.durationMs} ms`);
       lines.push(`- Usage: ${formatUsage(output.usageMetadata)}`);
       if (output.pairHeuristics.pairSimilarity !== null) {
         lines.push(`- Pair similarity: ${output.pairHeuristics.pairSimilarity}`);
         lines.push(`- Same opening: ${output.pairHeuristics.sameOpening ? 'Yes' : 'No'}`);
         lines.push(`- Exact duplicate pair: ${output.pairHeuristics.exactDuplicatePair ? 'Yes' : 'No'}`);
+      }
+      if (output.qualityEvaluation?.scores) {
+        const s = output.qualityEvaluation.scores;
+        lines.push(`- Rubric scores (1-5): taskCoverage ${s.taskCoverage ?? 'n/a'}, lowPressure ${s.lowPressure ?? 'n/a'}, directionFidelity ${s.directionFidelity ?? 'n/a'}, toneFamilyFidelity ${s.toneFamilyFidelity ?? 'n/a'}, distinctnessFromSource ${s.distinctnessFromSource ?? 'n/a'}, pairDistinctness ${s.pairDistinctness ?? 'n/a'}, overallUsefulness ${s.overallUsefulness ?? 'n/a'}`);
+      }
+      if (output.postprocessReasons?.length) {
+        lines.push(`- Gate / postprocess reasons: ${output.postprocessReasons.join('; ')}`);
+      }
+      if (output.qualityEvaluation?.blockingIssues?.length) {
+        lines.push(`- Blocking issues: ${output.qualityEvaluation.blockingIssues.join('; ')}`);
+      }
+      if (output.qualityEvaluation?.recommendation) {
+        lines.push(`- Evaluator recommendation: ${output.qualityEvaluation.recommendation}`);
       }
       lines.push('');
 
@@ -216,18 +404,6 @@ function buildMarkdown(results, timestamp) {
         });
       }
       lines.push('');
-      lines.push('```txt');
-      lines.push(`Variation kind verdict (${output.label}): Pass / Borderline / Fail`);
-      lines.push('What worked:');
-      lines.push('- ');
-      lines.push('What felt too close to the source:');
-      lines.push('- ');
-      lines.push('What drifted or felt risky:');
-      lines.push('- ');
-      lines.push('Ship judgment for this case:');
-      lines.push('- Accept / Borderline / Needs another prompt iteration');
-      lines.push('```');
-      lines.push('');
     }
   }
 
@@ -238,27 +414,28 @@ export async function writeVariationArtifacts({ artifactPaths, payload, markdown
   await writePrivateMigrationArtifactSet({ artifactPaths, payload, markdown });
 }
 
+function getCliOption(argv, name) {
+  const prefix = `--${name}=`;
+  return argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
+}
+
 async function main() {
-  options = parseCliOptions(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  options = parseCliOptions(argv);
   if (options.configurations.length !== 1) {
     throw new Error('Variation migration checks require exactly one explicit --configuration.');
   }
   configuration = options.configurations[0];
+  const shouldScore = !argv.includes('--no-score');
+  const requestedEvaluator = getCliOption(argv, 'evaluator-model')
+    ?? getCliOption(argv, 'evaluator-configuration')
+    ?? DEFAULT_EVALUATOR_CONFIG_ID;
+  evaluatorConfiguration = resolveEvaluatorConfiguration(requestedEvaluator);
   ledgerPath = await resolveCanonicalSpendLedgerPath({
     repoRoot,
     requestedPath: options.ledgerPath ?? CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
   });
-  if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf-8');
-    for (const line of envContent.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const [key, ...valueParts] = trimmed.split('=');
-      if (key && !process.env[key]) {
-        process.env[key] = valueParts.join('=').replace(/^"|"$/g, '').replace(/^'|'$/g, '');
-      }
-    }
-  }
+  loadEnvFile(envPath);
   const apiKey = process.env.GEMINI_API_KEY?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY. Set it in .env.local or the environment before running the variation prompt comparison.');
   promptSet = JSON.parse(fs.readFileSync(evalPath, 'utf8'))
@@ -266,7 +443,7 @@ async function main() {
   ai = new GoogleGenAI({ apiKey });
 
   const startedAt = Date.now();
-  console.log(`Running ${promptSet.length} variation prompt cases...`);
+  console.log(`Running ${promptSet.length} variation prompt cases with ${configuration.id}${shouldScore ? ` (evaluator: ${evaluatorConfiguration.id})` : ' (scoring disabled)'}...`);
 
   const results = [];
   for (const promptCase of promptSet) {
@@ -275,7 +452,7 @@ async function main() {
     const outputs = [];
 
     for (const variationKind of variationKinds) {
-      outputs.push(await runVariation(promptCase, variationKind));
+      outputs.push(await runVariation(promptCase, variationKind, { shouldScore }));
     }
 
     results.push({
@@ -284,16 +461,38 @@ async function main() {
     });
   }
 
+  const { gates, gateSummary } = summarizeVariationResults(results, configuration);
+  const cumulativeSpend = summarizeSpendLedger(await readSpendLedger({
+    repoRoot,
+    ledgerPath,
+    budgetUsd: options.budgetUsd,
+  }));
   const artifactPaths = buildArtifactPaths({ resultsDir, baseName: 'variation-prompt-review' });
   const timestamp = new Date().toISOString();
 
   await writeVariationArtifacts({
     artifactPaths,
-    payload: results,
-    markdown: buildMarkdown(results, timestamp),
+    payload: {
+      generatedAt: timestamp,
+      configuration: captureConfigurationMetadata(configuration),
+      evaluatorConfiguration: shouldScore ? captureConfigurationMetadata(evaluatorConfiguration) : null,
+      qualityScored: shouldScore,
+      gates,
+      cumulativeSpend,
+      results,
+    },
+    markdown: buildMarkdown(results, timestamp, {
+      activeConfiguration: configuration,
+      activeEvaluatorConfiguration: shouldScore ? evaluatorConfiguration : null,
+      gateSummary,
+      cumulativeSpend,
+    }),
   });
 
   logArtifactPaths(artifactPaths, { startedAt });
+  if (gateSummary) {
+    console.log(`Variation gate status: ${gateSummary.passesAll ? 'PASS' : 'FAIL'} (Pass ${gateSummary.variationVerdicts.Pass}, Borderline ${gateSummary.variationVerdicts.Borderline}, Fail ${gateSummary.variationVerdicts.Fail})`);
+  }
 }
 
 runCliEntrypoint({
@@ -302,6 +501,13 @@ runCliEntrypoint({
 
 Usage:
   node scripts/check-variation-prompts.mjs --configuration=<id> [options]
+
+Options:
+  --configuration=<id>              Explicit allow-listed generation configuration ID
+  --evaluator-model=<id|model>      Evaluator configuration ID or model (default: ${DEFAULT_EVALUATOR_CONFIG_ID})
+  --no-score                        Skip automated rubric scoring
+  --phase-budget-usd=<n>            Cumulative Phase 3 cap, maximum 10 (default: 10)
+  --spend-ledger=<path>             Persistent cumulative spend ledger
 
 Use one explicit allow-listed configuration. This help path does not load credentials or call Gemini.`,
   failureMessage: 'Variation prompt review failed:',
