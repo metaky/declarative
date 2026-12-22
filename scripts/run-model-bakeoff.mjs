@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildThinkingConfig,
   listEvaluationConfigurations,
@@ -12,8 +12,14 @@ import {
   systemInstruction,
 } from '../services/translationPrompt.js';
 import {
+  buildTranslationGenerationConfig,
+  serializeGeminiResult,
+} from './eval-harness-utils.mjs';
+import {
   applyCalibratedDecision,
+  formatVerdicts,
   normalizeVerdict,
+  verdictCounts,
 } from './evaluator-calibration-utils.mjs';
 import {
   buildTranslationEvaluationPrompt,
@@ -94,11 +100,6 @@ Approved IDs:
   gemini-3.6-flash-medium
 `;
 
-function getNumericArg(name, fallback) {
-  const parsed = Number(getArg(name, fallback));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-
 function hasFlag(name) {
   return process.argv.includes(`--${name}`);
 }
@@ -160,16 +161,6 @@ function loadCases(limit) {
     interest: item.interest,
     useFewerWords: item.useFewerWords,
   }));
-}
-
-function parseJsonArray(text) {
-  try {
-    const trimmed = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 function addWordCounts(translations = []) {
@@ -247,22 +238,11 @@ async function generate(ai, candidate, testCase, run, options) {
   const existingTranslations = options.existingTranslations ?? [];
   const prompt = buildRunPrompt(testCase, run, existingTranslations);
   const startedAt = Date.now();
-  const config = {
+  const config = buildTranslationGenerationConfig({
     maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
+    thinkingConfig: buildThinkingConfig(candidate),
     systemInstruction,
-    responseMimeType: 'application/json',
-    responseSchema: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          translation: { type: Type.STRING },
-        },
-        required: ['translation'],
-      },
-    },
-  };
-  config.thinkingConfig = buildThinkingConfig(candidate);
+  });
   const baseResult = {
     runId: run.runId,
     candidateId: candidate.id,
@@ -306,11 +286,7 @@ async function generate(ai, candidate, testCase, run, options) {
         operation: run.operation,
       },
       call: (request) => ai.models.generateContent(request),
-      serializeResult: (value) => ({
-        text: value.text,
-        usageMetadata: value.usageMetadata,
-        candidates: value.candidates,
-      }),
+      serializeResult: serializeGeminiResult,
     });
     const parsed = parseTranslations(response.text, run.operation);
     const generationUsd = calculateUsageCost(candidate, response.usageMetadata);
@@ -488,18 +464,6 @@ async function scoreResults(ai, payload, options) {
     ...scoredPayload,
     scoredAt: new Date().toISOString(),
   }));
-}
-
-function verdictCounts(items, selector) {
-  return items.reduce((counts, item) => {
-    const verdict = normalizeVerdict(selector(item)) ?? 'Unknown';
-    counts[verdict] = (counts[verdict] ?? 0) + 1;
-    return counts;
-  }, {});
-}
-
-function formatVerdicts(counts) {
-  return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
 }
 
 function renderBakeoffMarkdown(payload) {
