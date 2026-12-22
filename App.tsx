@@ -1,6 +1,7 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { RouterContext, useRouter } from './hooks/useRouter';
 import { useSEO } from './hooks/useSEO';
+import { TranslatorStateProvider } from './hooks/useTranslatorState';
 import { Header } from './components/Header';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
@@ -236,18 +237,19 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
     completeOnboardingWithHandoff(1400);
   }, [completeOnboardingWithHandoff]);
 
-  const handleHistorySave = (entry: HistoryEntryInput) => {
+  const handleHistorySave = useCallback((entry: HistoryEntryInput) => {
     setHistory((prevHistory) => upsertHistoryEntry(prevHistory, entry));
-  };
+  }, []);
 
-  const handleClearHistory = () => {
+  const handleClearHistory = useCallback(() => {
     setHistory([]);
     clearHistoryEntries();
-  };
+  }, []);
 
   return (
     <RouterContext.Provider value={router}>
-      <div className="min-h-screen bg-transparent font-sans text-gray-800 flex flex-col relative">
+      <TranslatorStateProvider>
+        <div className="min-h-screen bg-transparent font-sans text-gray-800 flex flex-col relative">
         <RouteAnnouncer currentRoute={currentRoute} navigationCount={navigationCount} />
         <Header />
         <main
@@ -304,8 +306,9 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
             </RouteErrorBoundary>
           )}
         </main>
-        <Footer />
-      </div>
+          <Footer />
+        </div>
+      </TranslatorStateProvider>
     </RouterContext.Provider>
   );
 };
