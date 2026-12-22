@@ -9,6 +9,13 @@ import { createGeminiTranslationHandler } from './services/geminiTranslationHand
 import { createGeminiDemandRadarHandler } from './services/geminiDemandRadarHandler.js';
 import { CHALLENGE_KEY_PREFIX } from './services/challengeVerification.js';
 import {
+    DEFAULT_MAX_RATE_LIMIT_ENTRIES,
+    RATE_LIMIT_CLEANUP_INTERVAL_MS,
+    createRateLimiter,
+    parseMaxRateLimitEntries,
+    pruneExpiredRateLimitEntries,
+} from './services/rateLimiter.js';
+import {
     applyPrecompressedStaticHeaders,
     createDynamicCompressionMiddleware,
     createPrecompressedStaticMiddleware,
@@ -108,6 +115,10 @@ const MAX_CHALLENGE_REQUESTS_PER_WINDOW = 45;
 const MAX_TRANSLATE_REQUESTS_PER_WINDOW = 10;
 const MAX_VARIATION_REQUESTS_PER_WINDOW = 12;
 const MAX_VARIATION_REQUESTS_PER_BURST = 3;
+const MAX_RATE_LIMIT_ENTRIES = parseMaxRateLimitEntries(
+    process.env.RATE_LIMIT_MAX_ENTRIES,
+    DEFAULT_MAX_RATE_LIMIT_ENTRIES
+);
 const challengeRequestLog = new Map();
 const translateRequestLog = new Map();
 const variationBurstRequestLog = new Map();
@@ -123,40 +134,15 @@ function logRateLimitHit(endpoint, waitSeconds, details = {}) {
     }));
 }
 
-function checkRateLimit(log, key, maxRequests, windowMs) {
-    const now = Date.now();
-    const timestamps = log.get(key) || [];
-    const valid = timestamps.filter(t => now - t < windowMs);
+const checkRateLimit = createRateLimiter({ maxEntries: MAX_RATE_LIMIT_ENTRIES });
 
-    if (valid.length >= maxRequests) {
-        const wait = Math.ceil((windowMs - (now - valid[0])) / 1000);
-        return { limited: true, wait };
-    }
-
-    valid.push(now);
-    log.set(key, valid);
-    return { limited: false };
-}
-
-// Clean up stale entries every 5 minutes
+// Clean up stale entries every 60 seconds to match the longest rate-limit window
 setInterval(() => {
     const now = Date.now();
-    for (const [key, timestamps] of challengeRequestLog.entries()) {
-        const valid = timestamps.filter(t => now - t < CHALLENGE_RATE_LIMIT_WINDOW_MS);
-        if (valid.length === 0) challengeRequestLog.delete(key);
-        else challengeRequestLog.set(key, valid);
-    }
-    for (const [key, timestamps] of translateRequestLog.entries()) {
-        const valid = timestamps.filter(t => now - t < TRANSLATE_RATE_LIMIT_WINDOW_MS);
-        if (valid.length === 0) translateRequestLog.delete(key);
-        else translateRequestLog.set(key, valid);
-    }
-    for (const [key, timestamps] of variationBurstRequestLog.entries()) {
-        const valid = timestamps.filter(t => now - t < VARIATION_BURST_WINDOW_MS);
-        if (valid.length === 0) variationBurstRequestLog.delete(key);
-        else variationBurstRequestLog.set(key, valid);
-    }
-}, 5 * 60 * 1000).unref();
+    pruneExpiredRateLimitEntries(challengeRequestLog, CHALLENGE_RATE_LIMIT_WINDOW_MS, now);
+    pruneExpiredRateLimitEntries(translateRequestLog, TRANSLATE_RATE_LIMIT_WINDOW_MS, now);
+    pruneExpiredRateLimitEntries(variationBurstRequestLog, VARIATION_BURST_WINDOW_MS, now);
+}, RATE_LIMIT_CLEANUP_INTERVAL_MS).unref();
 
 // --- API Endpoints ---
 app.get('/api/challenge', async (req, res) => {
