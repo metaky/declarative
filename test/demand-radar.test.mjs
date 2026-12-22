@@ -11,6 +11,10 @@ import {
   hasAllPositiveDeclarativeClauses,
 } from '../services/demandRadar.ts';
 import {
+  AUTONOMY_CLAUSE_REGEX,
+  POSITIVE_DECLARATIVE_REGEX,
+} from '../services/demandRadarDeclarativeGuard.js';
+import {
   buildDemandRadarCacheKey,
   createGeminiDemandRadarHandler,
 } from '../services/geminiDemandRadarHandler.js';
@@ -330,6 +334,7 @@ test('Demand Radar - /api/demand-radar handler gates POSITIVE_DECLARATIVE_REGEX 
   const handler = createGeminiDemandRadarHandler({
     geminiApiKey: 'test-api-key',
     geminiModelConfig: { model: 'gemini-test' },
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => {
@@ -523,6 +528,7 @@ test('Demand Radar handler - Redis cache encrypts values, uses HMAC keys, aligns
       geminiApiKey: apiKey,
       geminiModelConfig: DEFAULT_MODEL_CONFIG,
       redis,
+      isDevChallengeBypassEnabled: true,
       createGeminiClient: () => ({
         models: {
           generateContent: async () => {
@@ -650,6 +656,7 @@ test('Demand Radar handler - Different geminiModelConfig.id misses old cache key
     geminiApiKey: 'test-key',
     geminiModelConfig: { id: 'gemini-3.5-flash-lite-minimal', model: 'gemini-3.5-flash-lite' },
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: makeClient,
   });
 
@@ -657,6 +664,7 @@ test('Demand Radar handler - Different geminiModelConfig.id misses old cache key
     geminiApiKey: 'test-key',
     geminiModelConfig: { id: 'gemini-3.6-flash-minimal', model: 'gemini-3.6-flash' },
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: makeClient,
   });
 
@@ -677,6 +685,7 @@ test('Demand Radar handler - Caches valid empty signal arrays from Gemini as enc
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => {
@@ -718,6 +727,7 @@ test('Demand Radar handler - Fails open to Gemini when Redis get or set throws',
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis: failingRedis,
+    isDevChallengeBypassEnabled: true,
     logCacheError: (op, err) => loggedErrors.push({ op, err }),
     createGeminiClient: () => ({
       models: {
@@ -772,6 +782,7 @@ test('Demand Radar handler - Bounds Redis get/set latency with cacheTimeoutMs an
       geminiApiKey: 'super-secret-gemini-key',
       geminiModelConfig: DEFAULT_MODEL_CONFIG,
       redis: hangingRedis,
+      isDevChallengeBypassEnabled: true,
       cacheTimeoutMs: 20,
       createGeminiClient: () => ({
         models: {
@@ -830,6 +841,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     timeoutMs: 15,
     createGeminiClient: () => ({
       models: {
@@ -849,6 +861,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => {
@@ -869,6 +882,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => ({ text: 'not valid json {' }),
@@ -887,6 +901,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => ({
@@ -911,6 +926,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => ({
@@ -935,6 +951,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => ({
@@ -966,6 +983,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
       geminiApiKey: apiKey,
       geminiModelConfig: DEFAULT_MODEL_CONFIG,
       redis,
+      isDevChallengeBypassEnabled: true,
     });
     const noKeyRes = createMockRes();
     await noKeyHandler({ body: { text: 'Shoes by the front door' }, ip: '127.0.0.1' }, noKeyRes);
@@ -981,6 +999,7 @@ test('Demand Radar handler - Never caches timeouts, errors, invalid JSON, blocke
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     checkRateLimitFn: () => ({ limited: true, wait: 30 }),
     createGeminiClient: () => ({
       models: {
@@ -1007,6 +1026,7 @@ test('Demand Radar handler - Bounded in-memory fallback supports true LRU evicti
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis: null,
+    isDevChallengeBypassEnabled: true,
     cacheTtlSeconds: 60,
     maxMemoryCacheEntries: 2,
     now: () => currentTime,
@@ -1438,6 +1458,80 @@ test('buildVariationPrompt injects demand-softening instruction when demandSigna
   assert.doesNotMatch(promptWithoutSignals, /Detected demand patterns:/);
 });
 
+test('useDemandRadar session analyzer - fetches and attaches X-Challenge-Id, handles bypass null, and fails cleanly', async () => {
+  const { createDemandRadarSessionAnalyzer } = await loadUseDemandRadarModule();
+  const phrase = 'It would be nice if the dishes were done before dinner';
+  assert.equal(scanDemand(phrase).signals.length, 0);
+
+  // 1. Async token attached as X-Challenge-Id
+  let capturedHeaders = null;
+  let challengeCalls = 0;
+  const asyncAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => {
+      challengeCalls += 1;
+      return 'async-token-123';
+    },
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await asyncAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(challengeCalls, 1);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], 'async-token-123');
+  assert.equal(asyncAnalyzer.sessionCache.has(phrase), true);
+
+  // 2. Sync token attached as X-Challenge-Id
+  capturedHeaders = null;
+  const syncAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: () => 'sync-token-456',
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await syncAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], 'sync-token-456');
+
+  // 3. null token (DEV_BYPASS_CHALLENGE=true) sends empty X-Challenge-Id
+  capturedHeaders = null;
+  const bypassAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => null,
+    fetchFn: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+  await bypassAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(capturedHeaders?.['X-Challenge-Id'], '');
+
+  // 4. Rejected challenge fetch skips /api/demand-radar, does not cache, and clears loading/in-flight state
+  let demandRadarFetchCalls = 0;
+  const loadingStates = [];
+  let inFlightAtEnd = null;
+  const failingAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => {
+      throw new Error('Challenge rate limit reached');
+    },
+    fetchFn: async () => {
+      demandRadarFetchCalls += 1;
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+    onLoadingChange: (isLoading) => {
+      loadingStates.push(isLoading);
+    },
+    onInFlightChange: (texts) => {
+      inFlightAtEnd = new Set(texts);
+    },
+  });
+  await failingAnalyzer.analyzeSubmittedText(phrase);
+  assert.equal(demandRadarFetchCalls, 0);
+  assert.equal(failingAnalyzer.sessionCache.has(phrase), false);
+  assert.equal(failingAnalyzer.inFlightRequests.size, 0);
+  assert.deepEqual(loadingStates, [true, false]);
+  assert.equal(inFlightAtEnd?.size, 0);
+});
+
 test('Demand Radar handler - Returns empty signals without calling Gemini for Latin-script and non-Latin non-English payloads', async () => {
   let geminiCalls = 0;
   const redis = createFakeRedis();
@@ -1445,6 +1539,7 @@ test('Demand Radar handler - Returns empty signals without calling Gemini for La
     geminiApiKey: 'test-key',
     geminiModelConfig: DEFAULT_MODEL_CONFIG,
     redis,
+    isDevChallengeBypassEnabled: true,
     createGeminiClient: () => ({
       models: {
         generateContent: async () => {
@@ -1512,4 +1607,62 @@ test('useDemandRadar session analyzer - Skips /api/demand-radar fetch for Latin-
   }
 
   assert.equal(fetchCount, 0, 'Expected zero /api/demand-radar requests for non-English inputs');
+});
+
+test('Demand Radar - standalone autonomy tail resists ReDoS and preserves edge-case matching', () => {
+  const triggerInputs = [
+    `if you want${' '.repeat(988)}a`,
+    `if you'd like${' '.repeat(986)}a`,
+    `if you want${' '.repeat(494)})${' '.repeat(493)}a`,
+  ];
+
+  for (const input of triggerInputs) {
+    const startGuard = performance.now();
+    assert.equal(hasAllPositiveDeclarativeClauses(input), false);
+    const guardElapsedMs = performance.now() - startGuard;
+    assert.ok(
+      guardElapsedMs < 50,
+      `Expected hasAllPositiveDeclarativeClauses to complete in < 50 ms, took ${guardElapsedMs.toFixed(2)} ms`
+    );
+
+    const startPositive = performance.now();
+    assert.equal(POSITIVE_DECLARATIVE_REGEX.test(input), false);
+    const positiveElapsedMs = performance.now() - startPositive;
+    assert.ok(
+      positiveElapsedMs < 50,
+      `Expected POSITIVE_DECLARATIVE_REGEX.test to complete in < 50 ms, took ${positiveElapsedMs.toFixed(2)} ms`
+    );
+
+    const startAutonomy = performance.now();
+    assert.equal(AUTONOMY_CLAUSE_REGEX.test(input), false);
+    const autonomyElapsedMs = performance.now() - startAutonomy;
+    assert.ok(
+      autonomyElapsedMs < 50,
+      `Expected AUTONOMY_CLAUSE_REGEX.test to complete in < 50 ms, took ${autonomyElapsedMs.toFixed(2)} ms`
+    );
+  }
+
+  const standaloneMatches = [
+    'if you want.',
+    "if you'd like)",
+    "if you would like \u2014 that's fine",
+    'if you want -- we can wait',
+    'if you want',
+  ];
+
+  for (const phrase of standaloneMatches) {
+    assert.equal(
+      POSITIVE_DECLARATIVE_REGEX.test(phrase),
+      true,
+      `Expected POSITIVE_DECLARATIVE_REGEX to match "${phrase}"`
+    );
+    assert.equal(
+      AUTONOMY_CLAUSE_REGEX.test(phrase),
+      true,
+      `Expected AUTONOMY_CLAUSE_REGEX to match "${phrase}"`
+    );
+  }
+
+  assert.equal(POSITIVE_DECLARATIVE_REGEX.test('if you want to go now'), false);
+  assert.equal(AUTONOMY_CLAUSE_REGEX.test('if you want to go now'), false);
 });

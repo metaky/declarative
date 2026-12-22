@@ -4,7 +4,7 @@
  * the server `/api/demand-radar` handler (`services/geminiDemandRadarHandler.js`).
  */
 
-const STANDALONE_IF_AUTONOMY_TAIL = String.raw`(?=\s*(?:['")\]}\u201D\u2019]+)?\s*(?:[.!?,;:]|\s+(?:[\u2014\u2013]|--)(?:\s+|$)|$))`;
+const STANDALONE_IF_AUTONOMY_TAIL = String.raw`(?=(?:\s*['")\]}\u201D\u2019]+)?(?:\s*(?:[.!?,;:]|$)|\s+(?:[\u2014\u2013]|--)(?:\s+|$)))`;
 
 export const AUTONOMY_CLAUSE_REGEX = new RegExp(
   String.raw`\b(?:when(?:ever)? you(?:'re| are) ready)\b|\bif you(?: want|'d like| would like)${STANDALONE_IF_AUTONOMY_TAIL}`,
