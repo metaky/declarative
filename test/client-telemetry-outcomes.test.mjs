@@ -238,14 +238,14 @@ test('Translator emits avg_output_word_count, error_type, history-seeded previou
   assert.ok(generateMoreBlock, 'Expected handleGenerateMore callback');
   const moreIdeasCompletedCalls = generateMoreBlock[0].match(/trackEvent\('more_ideas_completed'/g) || [];
   assert.equal(moreIdeasCompletedCalls.length, 2, 'Expected success and error more_ideas_completed emissions');
-  assert.match(generateMoreBlock[0], /outcome:\s*'success'[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
-  assert.match(generateMoreBlock[0], /outcome:\s*'error'[\s\S]*error_type:\s*getTranslationErrorType\(e\)/);
+  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*\{\s*action:\s*'get_more_ideas',\s*outcome:\s*'success'[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
+  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*\{\s*action:\s*'get_more_ideas',\s*outcome:\s*'error'[\s\S]*error_type:\s*getTranslationErrorType\(e\)/);
 
   // handleVariationSelect emits variation_completed on success and non-aborted error with variation_kind
   const variationBlock = source.match(/const handleVariationSelect = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(variationBlock, 'Expected handleVariationSelect callback');
   const variationCompletedCalls = variationBlock[0].match(/trackEvent\('variation_completed'/g) || [];
   assert.equal(variationCompletedCalls.length, 2, 'Expected success and error variation_completed emissions');
-  assert.match(variationBlock[0], /trackEvent\('variation_completed',[\s\S]*outcome:\s*'success'[\s\S]*variation_kind:\s*variationKind[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
-  assert.match(variationBlock[0], /trackEvent\('variation_completed',[\s\S]*outcome:\s*'error'[\s\S]*variation_kind:\s*variationKind[\s\S]*error_type:\s*getTranslationErrorType\(errorValue\)/);
+  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*\{\s*action:\s*'variation_select',\s*outcome:\s*'success'[\s\S]*variation_kind:\s*variationKind[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
+  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*\{\s*action:\s*'variation_select',\s*outcome:\s*'error'[\s\S]*variation_kind:\s*variationKind[\s\S]*error_type:\s*getTranslationErrorType\(errorValue\)/);
 });

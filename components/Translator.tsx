@@ -871,6 +871,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setTranslations(combinedTranslations);
       saveRunState(runSnapshot, combinedTranslations);
       trackEvent('more_ideas_completed', {
+        action: 'get_more_ideas',
         outcome: 'success',
         ...snapshotTelemetry,
         input_word_count_bucket: inputWordCountBucket,
@@ -889,6 +890,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return;
       }
       trackEvent('more_ideas_completed', {
+        action: 'get_more_ideas',
         outcome: 'error',
         ...snapshotTelemetry,
         input_word_count_bucket: inputWordCountBucket,
@@ -1165,6 +1167,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         translations: results,
       });
       trackEvent('variation_completed', {
+        action: 'variation_select',
         outcome: 'success',
         variation_kind: variationKind,
         ...snapshotTelemetry,
@@ -1185,6 +1188,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }
 
       trackEvent('variation_completed', {
+        action: 'variation_select',
         outcome: 'error',
         variation_kind: variationKind,
         ...snapshotTelemetry,
