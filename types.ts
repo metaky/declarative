@@ -35,6 +35,13 @@ export interface VariationPanelState {
   error: string | null;
 }
 
+export interface ActiveVariationRequest {
+  controller: AbortController | null;
+  requestId: number;
+  sourceId: string | null;
+  variationKind: VariationKind | null;
+}
+
 export interface ActiveRunSnapshot {
   readonly runId: string;
   readonly imperativeText: string;

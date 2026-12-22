@@ -9,14 +9,12 @@ import React, {
 } from 'react';
 import type {
   ActiveRunSnapshot,
+  ActiveVariationRequest,
   Translation,
   VariationHistoryMap,
   VariationPanelState,
 } from '../types';
-import {
-  createIdleVariationRequest,
-  type ActiveVariationRequest,
-} from '../services/translationUtils';
+import { createIdleVariationRequest } from '../services/translationUtils';
 import type { DemandSignal } from '../services/demandRadar';
 import type { PreviousSubmission } from '../services/rephraseTelemetry';
 import {
