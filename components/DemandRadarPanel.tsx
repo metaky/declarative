@@ -25,7 +25,7 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
 }) => {
   const [activeTooltipSignalId, setActiveTooltipSignalId] = useState<string | null>(null);
   const [isDetailsExpanded, setIsDetailsExpanded] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const detailsDrawerId = 'demand-radar-details-drawer';
 
   // Reset open drawer and tooltips when a new statement is submitted so results stay compact
@@ -228,7 +228,7 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
   };
 
   return (
-    <div
+    <section
       ref={panelRef}
       className={`w-full rounded-2xl border bg-white p-4 md:px-5 md:py-4 shadow-subtle transition-all duration-300 animate-fade-in ${tierStyles.cardBorder} ${className}`}
       aria-label="Demand Radar analysis"
@@ -256,13 +256,13 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
             )}
 
             {isLoadingAI && (
-              <span className="text-[11px] text-gray-400 italic" role="status" aria-live="polite">
+              <span className="text-[11px] text-text-muted italic" role="status" aria-live="polite">
                 Scanning nuances...
               </span>
             )}
 
             {result.signals.length > 0 && (
-              <span className="text-[11px] text-gray-400 hidden sm:inline">
+              <span className="text-[11px] text-text-muted hidden sm:inline">
                 • Tap highlighted words for PDA notes
               </span>
             )}
@@ -355,6 +355,6 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
           })}
         </div>
       )}
-    </div>
+    </section>
   );
 };

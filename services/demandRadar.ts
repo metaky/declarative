@@ -10,11 +10,13 @@
  * - Ultimatums & first/then contingencies ("If you don't...", "First..., then...")
  */
 
+import { isNonEnglishText } from './languageGuard.js';
 import {
   AUTONOMY_CLAUSE_REGEX,
   hasAllPositiveDeclarativeClauses as evaluatePositiveDeclarativeClauses,
   normalizeQuotesKeepLength,
 } from './demandRadarDeclarativeGuard.js';
+export { isNonEnglishText };
 
 export type DemandCategory =
   | 'imperative'
@@ -197,17 +199,6 @@ const VERB_PHRASE_BOUNDARY_REGEX =
 
 export function hasAllPositiveDeclarativeClauses(text: string): boolean {
   return evaluatePositiveDeclarativeClauses(text);
-}
-
-export function isNonEnglishText(text: string): boolean {
-  if (!text.trim()) return false;
-  const nonLatinRegex =
-    /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F]/;
-  if (nonLatinRegex.test(text)) return true;
-
-  const nonEnglishWords =
-    /\b(por favor|s'il vous plaît|s'il vous plait|bitte|bonjour|hola|danke|merci|buenos días|buenas tardes)\b/i;
-  return nonEnglishWords.test(normalizeQuotesKeepLength(text));
 }
 
 interface SentenceSpan {

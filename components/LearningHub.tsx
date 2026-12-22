@@ -2,6 +2,7 @@ import React from 'react';
 import { BrainIcon, ShieldIcon, CheckCircleIcon, CloseIcon, HeartIcon, SpeechBubbleIcon } from './icons/Icons';
 import { BeforeAfterFlipCards } from './BeforeAfterFlipCards';
 import { AppLink } from './AppLink';
+import { StatusLabel } from './ui/StatusLabel';
 
 const InfoCard: React.FC<{ icon: React.ReactNode; title: string; children: React.ReactNode; colorClass: string }> = ({ icon, title, children, colorClass }) => (
   <div className={`p-6 rounded-2xl border ${colorClass} shadow-sm`}>
@@ -78,12 +79,12 @@ export const LearningHub: React.FC = () => {
         <div className="grid md:grid-cols-2 gap-8">
           
           <div className="space-y-4">
-            <div className="flex items-center space-x-2 text-red-500 font-bold uppercase text-sm tracking-wider">
+            <StatusLabel tone="negative" className="flex items-center space-x-2 font-bold uppercase text-sm tracking-wider">
               <CloseIcon className="w-5 h-5" /> <span>Imperative (Command)</span>
-            </div>
-            <div className="bg-gray-100 p-4 rounded-xl text-gray-500 italic">
+            </StatusLabel>
+            <StatusLabel tone="muted" className="bg-gray-100 p-4 rounded-xl italic">
               "Put on your coat right now."
-            </div>
+            </StatusLabel>
             <ul className="text-sm text-gray-600 space-y-2 pl-2">
               <li>• Speaker holds all the power.</li>
               <li>• Requires immediate compliance.</li>
@@ -92,9 +93,9 @@ export const LearningHub: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div className="flex items-center space-x-2 text-green-600 font-bold uppercase text-sm tracking-wider">
+            <StatusLabel tone="positive" className="flex items-center space-x-2 font-bold uppercase text-sm tracking-wider">
               <CheckCircleIcon className="w-5 h-5" /> <span>Declarative (Invitation)</span>
-            </div>
+            </StatusLabel>
             <div className="bg-sky-100 p-4 rounded-xl text-sky-900 font-medium">
               "It's pretty cold outside today."
             </div>
@@ -112,7 +113,7 @@ export const LearningHub: React.FC = () => {
       </div>
 
       {/* Why This App Section */}
-      <div className="w-full bg-gradient-to-br from-slate-800 to-slate-900 rounded-3xl p-8 md:p-10 text-white shadow-xl">
+      <div className="w-full bg-slate-900 bg-gradient-to-br from-slate-800 to-slate-900 rounded-3xl p-8 md:p-10 text-white shadow-xl">
         <div className="flex flex-col md:flex-row items-start gap-6">
             <div className="p-3 bg-white/10 rounded-full shrink-0">
                 <HeartIcon className="w-8 h-8 text-rose-300" />
