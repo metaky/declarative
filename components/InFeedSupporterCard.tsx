@@ -39,7 +39,7 @@ export const InFeedSupporterCard: React.FC = () => {
     <div className="bg-amber-50/50 hover:bg-amber-50/70 border border-amber-200/70 rounded-2xl p-4 transition-colors relative animate-fade-in my-2">
       <button
         onClick={handleSnooze}
-        className="absolute top-3 right-3 text-amber-500/70 hover:text-amber-800 hover:bg-amber-100/60 rounded-full p-1 transition-colors"
+        className="absolute top-3 right-3 control-icon-btn-amber hover:bg-amber-100/60 rounded-full p-1 transition-colors"
         aria-label="Snooze for 14 days"
         title="Snooze for 14 days"
       >
@@ -61,7 +61,7 @@ export const InFeedSupporterCard: React.FC = () => {
           target="_blank"
           rel="noopener noreferrer"
           onClick={handleSupportClick}
-          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors"
+          className="px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors"
         >
           Give $5/mo
         </a>
@@ -74,7 +74,7 @@ export const InFeedSupporterCard: React.FC = () => {
         </AppLink>
         <button
           onClick={handleSnooze}
-          className="text-xs text-amber-800/60 hover:text-amber-950 underline px-1.5 py-1 ml-auto"
+          className="text-xs text-amber-900 hover:text-amber-950 underline px-1.5 py-1 ml-auto"
         >
           Snooze 14d
         </button>
