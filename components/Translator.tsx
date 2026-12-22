@@ -1,7 +1,7 @@
 import React, { Suspense, useState, useCallback, useEffect, useId, useRef } from 'react';
 import { getDeclarativeTranslations } from '../services/geminiService';
 import { MAX_EXISTING_TRANSLATIONS } from '../services/geminiResponse.js';
-import { trackEvent } from '../services/analytics';
+import { getTranslatorCaptureAttributes, trackEvent } from '../services/analytics';
 import {
   evaluateRephraseTelemetry,
   getWordCountBucket,
@@ -54,9 +54,10 @@ interface CopyButtonProps {
   label?: string;
   className?: string;
   onCopy?: () => void;
+  captureAttributes?: Record<string, string>;
 }
 
-const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboard', className = '', onCopy }) => {
+const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboard', className = '', onCopy, captureAttributes }) => {
   const [hasCopied, setHasCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -72,6 +73,7 @@ const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboar
       className={`flex items-center justify-center rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 ${className}`}
       aria-label={label}
       type="button"
+      {...captureAttributes}
     >
       {hasCopied ? <CheckIcon className="w-5 h-5 text-green-600" /> : <CopyIcon className="w-5 h-5" />}
     </button>
@@ -80,18 +82,22 @@ const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboar
 
 const examplePrompts = [
   {
+    id: 'school',
     label: 'Get ready for school',
     inputText: 'Get your backpack and get your shoes on so we can get ready for school',
   },
   {
+    id: 'dinner',
     label: "It's time for dinner",
     inputText: "Please come down and wash your hands. It's dinner time.",
   },
   {
+    id: 'yelling',
     label: 'No more yelling',
     inputText: 'You are being way too loud right now. Please stop.',
   },
   {
+    id: 'homework',
     label: 'Do your homework',
     inputText: 'You have a lot of homework tonight, so we need to get started now',
   },
@@ -205,7 +211,12 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
       <div className="flex justify-between items-start space-x-4">
         <p className="flex-grow text-lg text-gray-700 leading-relaxed">{item.translation}</p>
         <div className="flex-shrink-0 flex items-center space-x-2">
-          <CopyButton text={item.translation} className="w-10 h-10" onCopy={() => onCopyTranslation('primary')} />
+          <CopyButton
+            text={item.translation}
+            className="w-10 h-10"
+            onCopy={() => onCopyTranslation('primary')}
+            captureAttributes={getTranslatorCaptureAttributes('copy_translation', { source: 'primary' })}
+          />
         </div>
       </div>
 
@@ -223,6 +234,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                 onClick={() => onVariationSelect(item, kind)}
                 aria-pressed={isSelected}
                 disabled={disableVariationControls}
+                {...getTranslatorCaptureAttributes('variation_select', { variationKind: kind })}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs md:text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:border-gray-100 disabled:bg-gray-50 disabled:text-gray-400 ${isSelected ? 'border-sky-500 bg-sky-50 text-sky-700' : 'border-gray-200 bg-white text-gray-600 hover:border-sky-200 hover:bg-sky-50 hover:text-sky-700'}`}
               >
                 {isSelected && <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-action-primary text-[10px] font-bold text-white">✓</span>}
@@ -278,6 +290,10 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                     label="Copy variation"
                     className="w-9 h-9"
                     onCopy={() => onCopyTranslation('variation', variationState?.displayKind)}
+                    captureAttributes={getTranslatorCaptureAttributes('copy_translation', {
+                      source: 'variation',
+                      variationKind: variationState?.displayKind,
+                    })}
                   />
                 </div>
               </div>
@@ -562,12 +578,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTone(toneName);
     setOpenToneHelp(null);
     if (toneName !== tone) {
-      trackEvent('tone_selected', { ...getCommonTelemetry(toneName), previous_tone: tone });
+      trackEvent('tone_selected', { action: 'tone_select', ...getCommonTelemetry(toneName), previous_tone: tone });
     }
   }, [getCommonTelemetry, supportsFinePointer, tone]);
 
   const handleCopyTranslation = useCallback((source: 'primary' | 'variation', variationKind?: VariationKind) => {
     trackEvent('translation_copied', {
+      action: 'copy_translation',
       ...(activeRunSnapshot ? getSnapshotTelemetry(activeRunSnapshot) : getCommonTelemetry()),
       source,
       ...(variationKind ? { variation_kind: variationKind } : {}),
@@ -684,7 +701,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
     const rephraseTelemetry: RephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
 
-    trackEvent('translation_submitted', { trigger, ...baseProps, ...rephraseTelemetry });
+    trackEvent('translation_submitted', { action: 'get_ideas', trigger, ...baseProps, ...rephraseTelemetry });
 
     try {
       const results = await getDeclarativeTranslations({
@@ -716,6 +733,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
       trackEvent('translation_completed', {
+        action: 'get_ideas',
         outcome,
         trigger,
         ...baseProps,
@@ -751,6 +769,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     try {
       const demandSignalCategories = [...runSnapshot.demandSignals];
       trackEvent('more_ideas_requested', {
+        action: 'get_more_ideas',
         ...getSnapshotTelemetry(runSnapshot),
         input_word_count_bucket: getWordCountBucket(runSnapshot.imperativeText),
         demand_signal_categories: demandSignalCategories,
@@ -931,6 +950,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return next;
       });
       trackEvent('variation_cache_hit', {
+        action: 'variation_select',
         mode: 'variation',
         cache_hit: true,
         variation_kind: variationKind,
@@ -972,6 +992,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     try {
       trackEvent('variation_requested', {
+        action: 'variation_select',
         variation_kind: variationKind,
         ...getSnapshotTelemetry(runSnapshot),
         input_word_count_bucket: getWordCountBucket(runSnapshot.imperativeText),
@@ -1115,11 +1136,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <span className="text-sm text-gray-500 font-medium mr-1">Try:</span>
             {examplePrompts.map((prompt) => (
               <button
-                key={prompt.label}
+                key={prompt.id}
+                type="button"
                 onPointerDown={prefetchDemandRadar}
                 onFocus={prefetchDemandRadar}
-                onClick={() => setInputValue(prompt.inputText)}
+                onClick={() => {
+                  setInputValue(prompt.inputText);
+                  trackEvent('example_prompt_selected', {
+                    action: 'example_prompt_select',
+                    example_id: prompt.id,
+                  });
+                }}
                 disabled={isLoading}
+                {...getTranslatorCaptureAttributes('example_prompt_select', { exampleId: prompt.id })}
                 className="px-3 py-1 text-xs md:text-sm bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >
                 {prompt.label}
@@ -1137,6 +1166,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   prefetchDemandRadar();
                   setIsHistoryModalOpen(true);
                 }}
+                {...getTranslatorCaptureAttributes('open_history')}
                 className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
                 aria-label="View History"
               >
@@ -1154,8 +1184,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 return (
                   <div key={name} className="relative">
                     <button
+                      type="button"
                       onClick={() => handleToneSelect(name)}
                       disabled={isLoading}
+                      {...getTranslatorCaptureAttributes('tone_select', { tone: name })}
                       className={`relative flex w-full min-h-[88px] flex-col items-center justify-center rounded-2xl border-2 p-3 transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${tone === name
                         ? 'bg-sky-50/70 control-tone-selected shadow-sm'
                         : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
@@ -1306,6 +1338,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                         type="button"
                         onClick={() => handleInterestChipSelect(starterChip)}
                         disabled={isLoading}
+                        {...getTranslatorCaptureAttributes('starter_interest_select', { starterInterest: starterChip })}
                         className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
                           ? 'bg-sky-100 text-sky-800 border border-sky-300'
                           : 'bg-gray-100 text-gray-700 hover:bg-gray-200/80'
@@ -1336,10 +1369,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 aria-checked={useFewerWords}
                 aria-labelledby={fewerWordsLabelId}
                 aria-describedby={fewerWordsDescriptionId}
+                {...getTranslatorCaptureAttributes('toggle_fewer_words')}
                 onClick={() => {
                   const nextUseFewerWords = !useFewerWords;
                   setUseFewerWords(nextUseFewerWords);
-                  trackEvent('fewer_words_toggled', getCommonTelemetry(tone, nextUseFewerWords));
+                  trackEvent('fewer_words_toggled', {
+                    action: 'toggle_fewer_words',
+                    ...getCommonTelemetry(tone, nextUseFewerWords),
+                  });
                 }}
                 className={`relative inline-flex h-7 w-12 items-center rounded-full border border-transparent forced-colors:border-[ButtonText] transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 ${useFewerWords ? 'bg-action-primary' : 'control-switch-off'}`}
               >
@@ -1352,10 +1389,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           <div className="pt-2 md:pt-3 flex justify-end">
             <PrimaryButton
               ref={submitButtonRef}
+              type="button"
               onClick={() => handleTranslate('button')}
               disabled={!canSubmitInitialTranslation}
               tabIndex={shouldShowStickySubmit ? -1 : undefined}
               aria-hidden={shouldShowStickySubmit}
+              {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
               {isLoading ? 'Translating...' : 'Get Ideas'}
@@ -1545,14 +1584,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           {!isLoading && (
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">
               <button
+                type="button"
                 onClick={handleGenerateMore}
                 disabled={!canGenerateMore}
+                {...getTranslatorCaptureAttributes('get_more_ideas')}
                 className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
               >
                 {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
               </button>
               <button
+                type="button"
                 onClick={handleShareTool}
+                {...getTranslatorCaptureAttributes('recommend_tool')}
                 className={`w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-semibold transition-all duration-300 border focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 ${hasCopiedShareLink
                   ? 'bg-green-50 text-green-700 border-green-200'
                   : 'bg-white text-sky-700 border-sky-200 hover:bg-sky-50'
@@ -1581,6 +1624,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             onClick={() => handleTranslate('sticky_button')}
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
+            {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
             className="pointer-events-auto w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto"
           >
             {isLoading ? 'Translating...' : 'Get Ideas'}
