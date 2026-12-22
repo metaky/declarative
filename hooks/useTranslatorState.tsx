@@ -11,9 +11,12 @@ import type {
   ActiveRunSnapshot,
   Translation,
   VariationHistoryMap,
-  VariationKind,
   VariationPanelState,
 } from '../types';
+import {
+  createIdleVariationRequest,
+  type ActiveVariationRequest,
+} from '../services/translationUtils';
 import type { DemandSignal } from '../services/demandRadar';
 import type { PreviousSubmission } from '../services/rephraseTelemetry';
 import {
@@ -37,12 +40,7 @@ export interface ActiveMoreIdeasRequest {
   requestId: number;
 }
 
-export interface ActiveVariationRequest {
-  controller: AbortController | null;
-  requestId: number;
-  sourceId: string | null;
-  variationKind: VariationKind | null;
-}
+export type { ActiveVariationRequest };
 
 export interface TranslatorStateContextValue {
   inputValue: string;
@@ -117,12 +115,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     controller: null,
     requestId: 0,
   });
-  const activeVariationRequestRef = useRef<ActiveVariationRequest>({
-    controller: null,
-    requestId: 0,
-    sourceId: null,
-    variationKind: null,
-  });
+  const activeVariationRequestRef = useRef<ActiveVariationRequest>(createIdleVariationRequest(0));
 
   const analyzerRef = useRef<ReturnType<typeof createDemandRadarSessionAnalyzer> | null>(null);
   if (enableSessionStorage && !analyzerRef.current) {

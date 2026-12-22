@@ -10,7 +10,14 @@ import {
   type RephraseTelemetry,
 } from '../services/rephraseTelemetry';
 import { getTranslationErrorType, type TranslationErrorType } from '../services/networkErrors';
-import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
+import {
+  applyVariationStateWithAbortRecovery,
+  cloneTranslations,
+  cloneVariationCache,
+  countSavedVariationSets,
+  createEntityId,
+  createIdleVariationRequest,
+} from '../services/translationUtils';
 import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationPanelState } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
@@ -40,6 +47,17 @@ interface TranslatorProps {
   onClearHistory: () => void;
   onTranslationSubmit?: () => void;
 }
+
+interface LoadingSpinnerProps {
+  className: string;
+}
+
+const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ className }) => (
+  <svg className={`animate-spin ${className} text-action-primary`} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+  </svg>
+);
 
 interface CopyButtonProps {
   text: string;
@@ -249,10 +267,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
             role="status"
             aria-live="polite"
           >
-            <svg className="animate-spin h-4 w-4 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
+            <LoadingSpinner className="h-4 w-4" />
             <span>
               {variationState.selectedKind
                 ? `Trying a ${VARIATION_LABELS[variationState.selectedKind].toLowerCase()} pass.`
@@ -536,12 +551,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }
     }
 
-    activeVariationRequestRef.current = {
-      controller: null,
-      requestId: activeRequest.requestId + 1,
-      sourceId: null,
-      variationKind: null,
-    };
+    activeVariationRequestRef.current = createIdleVariationRequest(activeRequest.requestId + 1);
   }, []);
 
   const resetVariationUi = useCallback((clearCache: boolean) => {
@@ -1027,26 +1037,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     const cachedResults = currentVariationCache[variationKind];
 
     if (cachedResults && cachedResults.length > 0) {
-      setVariationStates((previous) => {
-        const next = { ...previous };
-        if (abortedSourceId && abortedSourceId !== item.id && next[abortedSourceId]) {
-          next[abortedSourceId] = {
-            selectedKind: next[abortedSourceId].displayKind,
-            displayKind: next[abortedSourceId].displayKind,
-            pendingKind: undefined,
-            isLoading: false,
-            error: null,
-          };
-        }
-        next[item.id] = {
+      setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+        previous,
+        abortedSourceId,
+        item.id,
+        {
           selectedKind: variationKind,
           displayKind: variationKind,
           pendingKind: undefined,
           isLoading: false,
           error: null,
-        };
-        return next;
-      });
+        }
+      ));
       trackEvent('variation_cache_hit', {
         action: 'variation_select',
         mode: 'variation',
@@ -1067,26 +1069,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       variationKind,
     };
 
-    setVariationStates((previous) => {
-      const next = { ...previous };
-      if (abortedSourceId && abortedSourceId !== item.id && next[abortedSourceId]) {
-        next[abortedSourceId] = {
-          selectedKind: next[abortedSourceId].displayKind,
-          displayKind: next[abortedSourceId].displayKind,
-          pendingKind: undefined,
-          isLoading: false,
-          error: null,
-        };
-      }
-      next[item.id] = {
+    setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+      previous,
+      abortedSourceId,
+      item.id,
+      {
         selectedKind: variationKind,
         displayKind: previousState?.displayKind,
         pendingKind: variationKind,
         isLoading: true,
         error: null,
-      };
-      return next;
-    });
+      }
+    ));
 
     const startedAt = Date.now();
     const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
@@ -1146,12 +1140,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           error: null,
         },
       }));
-      activeVariationRequestRef.current = {
-        controller: null,
-        requestId,
-        sourceId: null,
-        variationKind: null,
-      };
+      activeVariationRequestRef.current = createIdleVariationRequest(requestId);
       saveRunState(runSnapshot, translationsRef.current, {
         sourceTranslationId: item.id,
         variationKind,
@@ -1200,12 +1189,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           error: errorValue instanceof Error ? errorValue.message : 'Could not create a variation right now.',
         },
       }));
-      activeVariationRequestRef.current = {
-        controller: null,
-        requestId,
-        sourceId: null,
-        variationKind: null,
-      };
+      activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
   }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotTelemetry, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
 
@@ -1675,10 +1659,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
           {isLoading && (
             <div className="flex flex-col items-center justify-center space-y-3 text-gray-600 py-8 bg-white/70 rounded-2xl border border-gray-100">
-              <svg className="animate-spin h-8 w-8 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
+              <LoadingSpinner className="h-8 w-8" />
               <span className="text-lg">{loadingMessage}</span>
             </div>
           )}

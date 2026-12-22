@@ -30,6 +30,7 @@ export default defineConfig(({ isSsrBuild }) => {
     ...(!isSsrBuild
       ? {
           build: {
+            manifest: true,
             rollupOptions: {
               output: {
                 manualChunks(id) {

@@ -1,9 +1,17 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { buildThinkingConfig } from '../services/geminiConfig.js';
 import { buildTranslationPrompt, systemInstruction } from '../services/translationPrompt.js';
+import {
+  buildTranslationGenerationRequest,
+  formatUsage,
+  logArtifactPaths,
+  parseTranslationJson,
+  runCliEntrypoint,
+  serializeGeminiResult,
+} from './eval-harness-utils.mjs';
 import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
   MIGRATION_TOKEN_LIMITS,
@@ -48,26 +56,13 @@ async function runCase(promptCase) {
       runId: `${model.id}:${promptCase.id}`,
       configuration: model,
       tokenLimits: MIGRATION_TOKEN_LIMITS.generation,
-      request: {
+      request: buildTranslationGenerationRequest({
         model: model.model,
         contents: prompt,
-        config: {
-          maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
-          thinkingConfig: buildThinkingConfig(model),
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                translation: { type: Type.STRING },
-              },
-              required: ['translation'],
-            },
-          },
-        },
-      },
+        maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
+        thinkingConfig: buildThinkingConfig(model),
+        systemInstruction,
+      }),
       requestContext: {
         harnessVersion: 'task-6-request-v1',
         schemaVersion: 'translation-array-v1',
@@ -79,19 +74,10 @@ async function runCase(promptCase) {
         operation: 'translation',
       },
       call: (request) => ai.models.generateContent(request),
-      serializeResult: (value) => ({
-        text: value.text,
-        usageMetadata: value.usageMetadata,
-        candidates: value.candidates,
-      }),
+      serializeResult: serializeGeminiResult,
     });
 
-    let translations;
-    try {
-      translations = JSON.parse(response.text.trim());
-    } catch (error) {
-      translations = [];
-    }
+    const translations = parseTranslationJson(response.text);
 
     outputs.push({
       configurationId: model.id,
@@ -110,17 +96,6 @@ async function runCase(promptCase) {
     prompt,
     outputs,
   };
-}
-
-function formatUsage(usageMetadata) {
-  if (!usageMetadata) return 'No usage metadata returned.';
-  return [
-    `promptTokenCount: ${usageMetadata.promptTokenCount ?? 'n/a'}`,
-    `candidatesTokenCount: ${usageMetadata.candidatesTokenCount ?? 'n/a'}`,
-    `thoughtsTokenCount: ${usageMetadata.thoughtsTokenCount ?? 'n/a'}`,
-    `totalTokenCount: ${usageMetadata.totalTokenCount ?? 'n/a'}`,
-    `cachedContentTokenCount: ${usageMetadata.cachedContentTokenCount ?? 'n/a'}`,
-  ].join(' | ');
 }
 
 function buildMarkdown(results, timestamp) {
@@ -241,26 +216,17 @@ async function main() {
     markdown: buildMarkdown(results, timestamp),
   });
 
-  console.log('');
-  console.log(`Wrote JSON results to ${artifactPaths.json}`);
-  console.log(`Wrote Markdown review report to ${artifactPaths.markdown}`);
-  console.log(`Updated latest JSON at ${artifactPaths.latestJson}`);
-  console.log(`Updated latest Markdown at ${artifactPaths.latestMarkdown}`);
-  console.log(`Completed in ${Date.now() - startedAt} ms`);
+  logArtifactPaths(artifactPaths, { startedAt });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--help')) {
-    console.log(`Gemini model comparison
+runCliEntrypoint({
+  metaUrl: import.meta.url,
+  helpText: `Gemini model comparison
 
 Usage:
   node scripts/check-gemini-models.mjs --configurations=<id,id|all> [options]
 
-Use an explicit allow-listed configuration selection. This help path does not load credentials or call Gemini.`);
-    process.exit(0);
-  }
-  main().catch((error) => {
-    console.error('Gemini model comparison failed:', error);
-    process.exit(1);
-  });
-}
+Use an explicit allow-listed configuration selection. This help path does not load credentials or call Gemini.`,
+  failureMessage: 'Gemini model comparison failed:',
+  run: main,
+});

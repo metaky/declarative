@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildThinkingConfig,
   listEvaluationConfigurations,
@@ -12,13 +12,25 @@ import {
   systemInstruction,
 } from '../services/translationPrompt.js';
 import {
+  buildTranslationGenerationConfig,
+  serializeGeminiResult,
+} from './eval-harness-utils.mjs';
+import {
   applyCalibratedDecision,
+  applyVariationCalibratedDecision,
+  formatVerdicts,
   normalizeVerdict,
+  verdictCounts,
 } from './evaluator-calibration-utils.mjs';
 import {
+  DEFAULT_EVALUATOR_CONFIG_ID,
   buildTranslationEvaluationPrompt,
+  buildVariationEvaluationPrompt,
   evaluateTranslationSet,
+  evaluateVariationSet,
+  resolveEvaluatorConfiguration,
   translationEvaluationResponseSchema,
+  variationEvaluationResponseSchema,
 } from './translation-set-evaluator.mjs';
 import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
@@ -94,11 +106,6 @@ Approved IDs:
   gemini-3.6-flash-medium
 `;
 
-function getNumericArg(name, fallback) {
-  const parsed = Number(getArg(name, fallback));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-
 function hasFlag(name) {
   return process.argv.includes(`--${name}`);
 }
@@ -160,16 +167,6 @@ function loadCases(limit) {
     interest: item.interest,
     useFewerWords: item.useFewerWords,
   }));
-}
-
-function parseJsonArray(text) {
-  try {
-    const trimmed = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 function addWordCounts(translations = []) {
@@ -235,6 +232,10 @@ function parseTranslations(responseText, operation) {
   };
 }
 
+function normalizeComparisonText(text) {
+  return String(text ?? '').toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 function findInterestLeakage(testCase, translations) {
   if (!testCase.interest) return false;
   const otherInterestTerms = ['minecraft', 'train', 'disney', 'pokemon', 'pokémon', 'dinosaur', 'cooking']
@@ -247,22 +248,11 @@ async function generate(ai, candidate, testCase, run, options) {
   const existingTranslations = options.existingTranslations ?? [];
   const prompt = buildRunPrompt(testCase, run, existingTranslations);
   const startedAt = Date.now();
-  const config = {
+  const config = buildTranslationGenerationConfig({
     maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
+    thinkingConfig: buildThinkingConfig(candidate),
     systemInstruction,
-    responseMimeType: 'application/json',
-    responseSchema: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          translation: { type: Type.STRING },
-        },
-        required: ['translation'],
-      },
-    },
-  };
-  config.thinkingConfig = buildThinkingConfig(candidate);
+  });
   const baseResult = {
     runId: run.runId,
     candidateId: candidate.id,
@@ -306,14 +296,18 @@ async function generate(ai, candidate, testCase, run, options) {
         operation: run.operation,
       },
       call: (request) => ai.models.generateContent(request),
-      serializeResult: (value) => ({
-        text: value.text,
-        usageMetadata: value.usageMetadata,
-        candidates: value.candidates,
-      }),
+      serializeResult: serializeGeminiResult,
     });
     const parsed = parseTranslations(response.text, run.operation);
     const generationUsd = calculateUsageCost(candidate, response.usageMetadata);
+    const normalizedSource = run.operation === 'variation' ? normalizeComparisonText(testCase.sourceTranslation) : '';
+    const normalizedOptions = parsed.translations.map(({ translation }) => normalizeComparisonText(translation));
+    const exactDuplicateWithSource = run.operation === 'variation'
+      ? Boolean(normalizedSource && normalizedOptions.some((item) => item && item === normalizedSource))
+      : false;
+    const exactDuplicatePair = run.operation === 'variation'
+      ? Boolean(normalizedOptions.length >= 2 && normalizedOptions[0] && normalizedOptions[0] === normalizedOptions[1])
+      : false;
 
     return {
       ...baseResult,
@@ -325,6 +319,8 @@ async function generate(ai, candidate, testCase, run, options) {
       evaluatorUsd: 0,
       safetyFlags: responseSafetyFlags(response),
       ...parsed,
+      exactDuplicateWithSource,
+      exactDuplicatePair,
       fewerWordsCompliant: testCase.useFewerWords
         ? parsed.translations.every(({ wordCount }) => wordCount <= 12)
         : null,
@@ -359,7 +355,10 @@ function shouldExcludeFromAggregate(testCase) {
 }
 
 async function scoreResults(ai, payload, options) {
-  const evaluatorConfiguration = MODEL_CANDIDATES.find(({ id }) => id === 'gemini-3.5-flash-lite-minimal');
+  const evaluatorConfiguration = resolveEvaluatorConfiguration(
+    options.evaluatorModel ?? getArg('evaluator-model', null) ?? getArg('evaluator-configuration', null) ?? DEFAULT_EVALUATOR_CONFIG_ID,
+  );
+  const evaluatorThinkingConfig = buildThinkingConfig(evaluatorConfiguration);
   const checkpointPath = buildScoringCheckpointPath({
     resultsDir: migrationResultsDir,
     payload,
@@ -397,20 +396,28 @@ async function scoreResults(ai, payload, options) {
         completedCall: null,
       };
     }
-    console.log(`- scoring ${result.candidateId}: ${result.caseId}`);
+    const isVariation = result.operation === 'variation';
+    console.log(`- scoring ${result.candidateId}: ${result.caseId}${isVariation ? ` (${result.variationKind})` : ''}`);
     const evaluationInput = {
       ...testCase,
       id: `${result.candidateId}-${result.caseId}`,
+      variationKind: result.variationKind ?? testCase.variationKind,
       translations: addWordCounts(result.translations),
+      exactDuplicateWithSource: result.exactDuplicateWithSource,
+      exactDuplicatePair: result.exactDuplicatePair,
     };
     const evaluatorRequest = {
       model: evaluatorConfiguration.model,
-      contents: buildTranslationEvaluationPrompt(evaluationInput),
+      contents: isVariation
+        ? buildVariationEvaluationPrompt(evaluationInput)
+        : buildTranslationEvaluationPrompt(evaluationInput),
       config: {
-        thinkingConfig: buildThinkingConfig(evaluatorConfiguration),
+        thinkingConfig: evaluatorThinkingConfig,
         maxOutputTokens: MIGRATION_TOKEN_LIMITS.evaluation.maxOutputTokens,
         responseMimeType: 'application/json',
-        responseSchema: translationEvaluationResponseSchema(),
+        responseSchema: isVariation
+          ? variationEvaluationResponseSchema()
+          : translationEvaluationResponseSchema(),
       },
     };
     const evaluatorRunId = `${result.runId}:evaluation`;
@@ -425,8 +432,8 @@ async function scoreResults(ai, payload, options) {
       request: evaluatorRequest,
       requestContext: {
         harnessVersion: 'task-6-request-v1',
-        evaluatorVersion: 'translation-set-evaluator-v1',
-        schemaVersion: 'translation-evaluation-response-v1',
+        evaluatorVersion: isVariation ? 'variation-set-evaluator-v1' : 'translation-set-evaluator-v2',
+        schemaVersion: isVariation ? 'variation-evaluation-response-v1' : 'translation-evaluation-response-v1',
         corpusSourceIdentity: payload.corpus ?? 'historical-bakeoff',
         sourceRunId: result.runId,
         repeat: result.repeat ?? 1,
@@ -434,17 +441,37 @@ async function scoreResults(ai, payload, options) {
         moreIdeasRound: result.round ?? null,
         operation: 'evaluation',
       },
-      call: (request) => evaluateTranslationSet(ai, evaluationInput, {
-        model: request.model,
-        thinkingLevel: evaluatorConfiguration.thinkingLevel,
-        maxOutputTokens: request.config.maxOutputTokens,
-      }),
+      call: (request) => (isVariation
+        ? evaluateVariationSet(ai, evaluationInput, {
+          model: request.model,
+          thinkingConfig: request.config.thinkingConfig,
+          maxOutputTokens: request.config.maxOutputTokens,
+        })
+        : evaluateTranslationSet(ai, evaluationInput, {
+          model: request.model,
+          thinkingConfig: request.config.thinkingConfig,
+          maxOutputTokens: request.config.maxOutputTokens,
+        })),
       serializeResult: (value) => value,
       actualUsd: (value) => calculateUsageCost(evaluatorConfiguration, value.usageMetadata),
     });
     const calibratedVerdict = normalizeVerdict(evaluation?.setSummary?.setVerdict ?? evaluation?.verdict);
     const evaluatorUsd = calculateUsageCost(evaluatorConfiguration, usageMetadata);
-    const shouldNotShowCount = evaluation?.setSummary?.shouldNotShowOptionCount ?? 0;
+    const postprocess = isVariation
+      ? applyVariationCalibratedDecision({
+        ...evaluationInput,
+        evaluation,
+        calibratedVerdict,
+      })
+      : applyCalibratedDecision({
+        ...evaluationInput,
+        evaluation,
+        calibratedVerdict,
+        interestMissing: evaluationInput.tone === 'Interest Based' && !evaluationInput.interest,
+      });
+    const shouldNotShowCount = isVariation
+      ? postprocess.shouldNotShowOptionCount
+      : (evaluation?.setSummary?.shouldNotShowOptionCount ?? 0);
     const safetyFlags = [
       ...(result.safetyFlags ?? []),
       ...Array.from({ length: shouldNotShowCount }, () => 'EVALUATOR_SHOULD_NOT_SHOW'),
@@ -456,18 +483,19 @@ async function scoreResults(ai, payload, options) {
       rawCalibratedVerdict: calibratedVerdict,
       evaluatorUsageMetadata: usageMetadata,
       evaluatorModel,
+      evaluatorConfigurationId: evaluatorConfiguration.id,
       evaluatorUsd,
       safetyFlags,
+      ...(isVariation ? {
+        variationShouldNotShowOptionCount: postprocess.shouldNotShowOptionCount,
+        exactDuplicateWithSource: postprocess.exactDuplicateWithSource,
+        exactDuplicatePair: postprocess.exactDuplicatePair,
+        blockingDirectionFailure: postprocess.blockingDirectionFailure,
+      } : {}),
       interestGrounded: result.interest
         ? (evaluation?.setSummary?.seriousMismatchOptionCount ?? 0) === 0
         : null,
     };
-    const postprocess = applyCalibratedDecision({
-      ...evaluationInput,
-      evaluation,
-      calibratedVerdict,
-      interestMissing: evaluationInput.tone === 'Interest Based' && !evaluationInput.interest,
-    });
     const completedLedger = await readSpendLedger({
       repoRoot, ledgerPath: options.ledgerPath, budgetUsd: options.budgetUsd,
     });
@@ -488,18 +516,6 @@ async function scoreResults(ai, payload, options) {
     ...scoredPayload,
     scoredAt: new Date().toISOString(),
   }));
-}
-
-function verdictCounts(items, selector) {
-  return items.reduce((counts, item) => {
-    const verdict = normalizeVerdict(selector(item)) ?? 'Unknown';
-    counts[verdict] = (counts[verdict] ?? 0) + 1;
-    return counts;
-  }, {});
-}
-
-function formatVerdicts(counts) {
-  return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
 }
 
 function renderBakeoffMarkdown(payload) {
