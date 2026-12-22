@@ -116,7 +116,7 @@ const ENGLISH_WORDS = new Set([
   'after', 'need', 'want', "let's", 'because', 'going', 'being', 'still',
   'already', 'always', 'never', 'every', 'just', 'so', 'but', 'from', 'about',
   'into', 'them', 'they', 'their', 'his', 'her', 'she', 'him', 'he', 'a', 'an',
-  'the', 'yes', 'no', 'okay', 'ok', 'thanks', 'thank',
+  'yes', 'no', 'okay', 'ok', 'thanks', 'thank',
 ]);
 
 /**

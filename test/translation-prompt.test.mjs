@@ -111,3 +111,35 @@ test('English inputs retain context, fewer-words, follow-up angle summaries, and
   });
   assert.match(englishPlayfulVariation, /The dinner train has two stops/);
 });
+
+test('non-spaced CJK follow-up prompts cap Used openings to 8 characters instead of duplicating full sentences', () => {
+  const fullSentences = [
+    '鞋子已经放在门口等你啦，准备好就可以出门了。',
+    '我们随时可以慢慢穿上鞋子再一起去学校。',
+  ];
+
+  const prompt = buildTranslationPrompt({
+    text: '快点把鞋子穿上准备去学校',
+    tone: 'Default',
+    useFewerWords: false,
+    existingTranslations: fullSentences.map((translation) => ({ translation })),
+  });
+
+  const openingsMatch = prompt.match(/Used openings:\s*([^.]+)\./);
+  assert.ok(openingsMatch, 'Expected Used openings summary in follow-up prompt');
+  const openings = openingsMatch[1].split(';').map((entry) => entry.trim()).filter(Boolean);
+  assert.equal(openings.length, 2);
+  for (const opening of openings) {
+    assert.ok(
+      Array.from(opening).length <= 8,
+      `Expected CJK opening pattern to be <= 8 chars, got ${Array.from(opening).length}: "${opening}"`
+    );
+  }
+  assert.deepEqual(openings, ['鞋子已经放在门口', '我们随时可以慢慢']);
+
+  const summaries = summarizeExistingTranslations(
+    fullSentences.map((translation) => ({ translation }))
+  );
+  const openingSummary = summaries.find((s) => s.startsWith('openings:'));
+  assert.equal(openingSummary, 'openings: 鞋子已经放在门口; 我们随时可以慢慢');
+});

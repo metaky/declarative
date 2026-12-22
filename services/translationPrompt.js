@@ -108,6 +108,10 @@ function extractOpeningPattern(text) {
         .toLowerCase()
         .replace(/^["'([{]+/, '');
 
+    if (!/\s/.test(normalized)) {
+        return Array.from(normalized).slice(0, 8).join('');
+    }
+
     return normalized
         .split(/\s+/)
         .filter(Boolean)
