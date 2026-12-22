@@ -23,7 +23,10 @@ function bakeoffResult(caseId) {
 }
 
 test('quality packet preserves bakeoff visible, thought, and billed output totals instead of presenting candidates as all output', () => {
-  const candidates = normalizeBakeoffPayloadForCurrentRegistry({ results: [] }).candidates;
+  const candidates = [
+    { id: 'gemini-2.5-flash-baseline', model: 'gemini-2.5-flash' },
+    ...normalizeBakeoffPayloadForCurrentRegistry({ results: [] }).candidates,
+  ];
   const results = Array.from({ length: 40 }, (_, index) => bakeoffResult(`case-${index + 1}`));
   const payload = {
     generatedAt: '2026-08-13T00:00:00.000Z',
