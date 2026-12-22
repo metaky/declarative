@@ -166,13 +166,6 @@ export const HomepageGuide: React.FC = () => {
             </div>
           ))}
         </div>
-        <p className="mt-5 pt-4 border-t border-gray-200 text-sm text-gray-600">
-          Want more details? Read the{' '}
-          <TextLink href="/privacy" className="font-medium">
-            Privacy Policy
-          </TextLink>{' '}
-          to review data practices or opt out of analytics.
-        </p>
       </section>
     </div>
   );

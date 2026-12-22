@@ -159,22 +159,28 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       assert.ok(decodedHtml.includes(item.answer), `Missing FAQ answer: ${item.answer}`);
     }
 
-    // Internal links in the guide use /learn, /other-tools, and /privacy
-    const guideHtml = html.slice(guideIndex);
+    // Internal links in the guide use /learn and /other-tools (exclude <Footer> links)
+    const footerIndex = html.indexOf('<footer');
+    const guideHtml =
+      footerIndex === -1 ? html.slice(guideIndex) : html.slice(guideIndex, footerIndex);
     assert.ok(guideHtml.includes('href="/learn"'), 'Expected internal link to /learn in guide');
     assert.ok(
       guideHtml.includes('href="/other-tools"'),
       'Expected internal link to /other-tools in guide'
     );
-    assert.ok(guideHtml.includes('href="/privacy"'), 'Expected internal link to /privacy in guide');
+    assert.equal(
+      guideHtml.includes('href="/privacy"'),
+      false,
+      'FAQ guide should not link users to /privacy'
+    );
 
-    // Privacy FAQ accurately discloses Gemini API processing and Privacy Policy opt-out
+    // Privacy FAQ accurately discloses Gemini API processing and analytics without directing to /privacy
     const privacyFaq = HOMEPAGE_FAQ_ITEMS.find((item) =>
       item.question.toLowerCase().includes('private')
     );
     assert.ok(privacyFaq, 'Expected privacy FAQ item in HOMEPAGE_FAQ_ITEMS');
     assert.match(privacyFaq.answer, /Google's Gemini API/);
-    assert.match(privacyFaq.answer, /opt out.*Privacy Policy/i);
+    assert.doesNotMatch(privacyFaq.answer, /Privacy Policy/i);
   } finally {
     await vite.close();
   }

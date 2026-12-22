@@ -12,7 +12,7 @@ export const HOMEPAGE_FAQ_ITEMS = [
   {
     question: 'Is the Declarative Language Translator free and private?',
     answer:
-      "Yes, the translator is free with no account required. Statements you submit are sent to Google's Gemini API to generate suggestions, while your recent translation history stays in your browser and can be cleared anytime. We use anonymous, masked analytics that you can opt out of in the Privacy Policy.",
+      "Yes, the translator is free with no account required. Statements you submit are sent to Google's Gemini API to generate suggestions, while your recent translation history stays in your browser and can be cleared anytime. Anonymous, masked analytics help improve the tool and can be turned off anytime.",
   },
   {
     question: 'When should I use the Fewer Words toggle?',
