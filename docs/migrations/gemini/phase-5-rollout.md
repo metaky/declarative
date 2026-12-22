@@ -20,13 +20,15 @@ Both revisions contain the `More like this` interface and the `Similar` variatio
 
 The previous 3.5 Flash-Lite canary produced **14 successful candidate completions with no candidate rollback trigger**. Those completions remain credited because the selected model configuration and response contract are preserved. This rebuilt candidate is required only to align the canary with the current feature release.
 
-The 5% gate passes after:
+Promotion beyond canary requires passing both operational and automated quality gates:
 
 1. at least 20 cumulative successful 3.5 Flash-Lite candidate completions (six more after the rebuild);
-2. no candidate-attributable 5xx, timeout, parse, schema, output-count, configuration, or material latency regression; and
-3. public root, challenge, and readiness checks remain healthy.
+2. no candidate-attributable 5xx, timeout, parse, schema, output-count, configuration, or material latency regression;
+3. public root, challenge, and readiness checks remain healthy;
+4. calibrated Gemini 3.x evaluator check (`npm run quality:calibration-rescore`) meets or exceeds the prior `gemini-2.5-flash` human-verdict agreement rate in `evals/results/latest-calibrated-evaluator-check.md`; and
+5. automated translation and variation quality gates (`calculateAggregateGates` returning `passesAll: true` across `npm run quality:model-bakeoff -- --score` and `scripts/check-variation-prompts.mjs`) pass for all tones, `Fewer Words`, and all six variation directions (`similar`, `shorter`, `longer`, `warmer`, `more_straightforward`, `more_playful`) with zero `shouldNotShow` options, zero exact source duplicates, zero blocking direction failures, and cumulative spend within the $10 budget in `evals/results/gemini-migration/phase-3-spend.json`.
 
-The remaining evidence should include a successful `Similar` variation when normal traffic provides one, without recording caregiver input or model output.
+The remaining operational evidence should include a successful `Similar` variation when normal traffic provides one, without recording caregiver input or model output.
 
 ## Rollback
 

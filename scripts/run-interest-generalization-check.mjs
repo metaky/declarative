@@ -1,10 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 import { buildThinkingConfig } from '../services/geminiConfig.js';
 import { buildTranslationPrompt, systemInstruction } from '../services/translationPrompt.js';
+import {
+  buildTranslationGenerationRequest,
+  parseJsonArray,
+  runCliEntrypoint,
+  serializeGeminiResult,
+} from './eval-harness-utils.mjs';
 import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
   MIGRATION_TOKEN_LIMITS,
@@ -61,16 +67,6 @@ function getArg(name, fallback = '') {
   return value ? value.slice(prefix.length) : fallback;
 }
 
-function parseJsonArray(text) {
-  try {
-    const trimmed = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 function wordCount(text) {
   return String(text ?? '').trim().split(/\s+/).filter(Boolean).length;
 }
@@ -108,26 +104,13 @@ async function generate(ai, interest, input, useFewerWords) {
     runId: `${configuration.id}:${interest}:${input.id}:fewer-${useFewerWords}`,
     configuration,
     tokenLimits: MIGRATION_TOKEN_LIMITS.generation,
-    request: {
+    request: buildTranslationGenerationRequest({
       model: configuration.model,
       contents: prompt,
-      config: {
-        maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
-        systemInstruction,
-        thinkingConfig: buildThinkingConfig(configuration),
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              translation: { type: Type.STRING },
-            },
-            required: ['translation'],
-          },
-        },
-      },
-    },
+      maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
+      systemInstruction,
+      thinkingConfig: buildThinkingConfig(configuration),
+    }),
     requestContext: {
       harnessVersion: 'task-6-request-v1',
       schemaVersion: 'translation-array-v1',
@@ -141,11 +124,7 @@ async function generate(ai, interest, input, useFewerWords) {
       operation: 'translation',
     },
     call: (request) => ai.models.generateContent(request),
-    serializeResult: (value) => ({
-      text: value.text,
-      usageMetadata: value.usageMetadata,
-      candidates: value.candidates,
-    }),
+    serializeResult: serializeGeminiResult,
   });
 
   const translations = parseJsonArray(response.text)
@@ -257,18 +236,14 @@ async function main() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--help')) {
-    console.log(`Gemini interest generalization check
+runCliEntrypoint({
+  metaUrl: import.meta.url,
+  helpText: `Gemini interest generalization check
 
 Usage:
   node scripts/run-interest-generalization-check.mjs --configuration=<id> [options]
 
-Use one explicit allow-listed configuration. This help path does not load credentials or call Gemini.`);
-    process.exit(0);
-  }
-  main().catch((error) => {
-    console.error('Interest generalization check failed:', error);
-    process.exit(1);
-  });
-}
+Use one explicit allow-listed configuration. This help path does not load credentials or call Gemini.`,
+  failureMessage: 'Interest generalization check failed:',
+  run: main,
+});

@@ -186,32 +186,32 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
           data-testid="flip-card-interactive"
-          className="flip-card-perspective w-full h-[360px] sm:h-[320px] cursor-pointer select-none rounded-2xl focus:outline-none focus-visible:ring-3 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
+          className="flip-card-perspective w-full min-h-[360px] sm:min-h-[320px] cursor-pointer select-none rounded-2xl focus:outline-none focus-visible:ring-3 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
         >
           <div
-            className="flip-card-inner h-full"
+            className="flip-card-inner min-h-[360px] sm:min-h-[320px]"
             data-flipped={viewModel.dataFlipped}
             data-motion={motionMode}
             data-testid="flip-card-inner"
           >
             {/* FRONT FACE ("Before") */}
             <div
-              className="flip-card-face flip-card-face-front h-full rounded-2xl border border-amber-200/90 bg-gradient-to-b from-amber-50/45 via-white to-amber-50/30 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden"
+              className="flip-card-face flip-card-face-front rounded-2xl border border-amber-200/90 bg-gradient-to-b from-amber-50/45 via-white to-amber-50/30 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
               aria-hidden={viewModel.frontFaceAriaHidden}
               data-testid="flip-card-front"
             >
               {/* Top Row: Framing Label + Category */}
               <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold tracking-wide uppercase bg-amber-100/80 text-amber-900 border border-amber-200/80">
-                  <span>Before • What we all say</span>
+                <span className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold tracking-wide uppercase bg-amber-100/80 text-amber-900 border border-amber-200/80">
+                  <span className="min-w-0 break-words">Before • What we all say</span>
                 </span>
-                <span className="text-xs font-medium text-gray-500 bg-white/90 px-2.5 py-1 rounded-full border border-gray-200/80">
+                <span className="max-w-full break-words text-xs font-medium text-gray-500 bg-white/90 px-2.5 py-1 rounded-full border border-gray-200/80">
                   {currentCard.category}
                 </span>
               </div>
 
               {/* Center Quote: Demanding Phrase */}
-              <div className="flex-1 flex flex-col justify-center my-auto py-2 overflow-y-auto no-scrollbar">
+              <div className="flex-1 flex flex-col justify-center my-auto py-2">
                 <p
                   className="text-xl sm:text-2xl md:text-[1.6rem] font-bold text-gray-800 leading-snug break-words"
                   data-testid="flip-card-before-text"
@@ -228,12 +228,12 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
                       return (
                         <span
                           key={sig}
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-900 border border-amber-200/90"
+                          className="inline-flex max-w-full items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-900 border border-amber-200/90"
                         >
                           {chip.isKnownCategory && chip.category && (
                             <CategoryIcon category={chip.category} className="w-3 h-3 text-amber-700 shrink-0" />
                           )}
-                          <span>{chip.label}</span>
+                          <span className="min-w-0 break-words">{chip.label}</span>
                         </span>
                       );
                     })}
@@ -242,39 +242,39 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
               </div>
 
               {/* Bottom Hint */}
-              <div className="pt-2 sm:pt-3 border-t border-amber-100/90 flex items-center justify-between text-xs font-medium text-gray-500 shrink-0">
-                <span>Demand score: {currentCard.demandBefore}</span>
-                <span className="inline-flex items-center gap-1 text-sky-700 font-semibold">
-                  <span>Tap to see a declarative try</span>
-                  <span aria-hidden="true">↻</span>
+              <div className="pt-2 sm:pt-3 border-t border-amber-100/90 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-gray-500 shrink-0">
+                <span className="max-w-full break-words">Demand score: {currentCard.demandBefore}</span>
+                <span className="inline-flex max-w-full items-center gap-1 text-sky-700 font-semibold">
+                  <span className="min-w-0 break-words">Tap to see a declarative try</span>
+                  <span aria-hidden="true" className="shrink-0">↻</span>
                 </span>
               </div>
             </div>
 
             {/* BACK FACE ("After") */}
             <div
-              className="flip-card-face flip-card-face-back h-full rounded-2xl border border-emerald-200/90 bg-gradient-to-b from-emerald-50/55 via-white to-teal-50/35 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden"
+              className="flip-card-face flip-card-face-back rounded-2xl border border-emerald-200/90 bg-gradient-to-b from-emerald-50/55 via-white to-teal-50/35 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
               aria-hidden={viewModel.backFaceAriaHidden}
               data-testid="flip-card-back"
             >
               {/* Top Row: Framing Label + Demand Score Reduction */}
               <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold tracking-wide uppercase bg-emerald-100/80 text-emerald-900 border border-emerald-200">
+                <span className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold tracking-wide uppercase bg-emerald-100/80 text-emerald-900 border border-emerald-200">
                   <CalmCheckIcon className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  <span>After • A declarative try</span>
+                  <span className="min-w-0 break-words">After • A declarative try</span>
                 </span>
                 <span
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/80"
+                  className="inline-flex max-w-full items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/80"
                   data-testid="flip-card-demand-delta"
                 >
-                  <span>
+                  <span className="min-w-0 break-words">
                     Demand: {currentCard.demandBefore} → {currentCard.demandAfter}
                   </span>
                 </span>
               </div>
 
               {/* Center Quote: Declarative Rewrite + Why It Works */}
-              <div className="flex-1 flex flex-col justify-center my-auto py-2 space-y-2.5 sm:space-y-3 overflow-y-auto no-scrollbar">
+              <div className="flex-1 flex flex-col justify-center my-auto py-2 space-y-2.5 sm:space-y-3">
                 <p
                   className="text-xl sm:text-2xl md:text-[1.6rem] font-bold text-emerald-950 leading-snug break-words"
                   data-testid="flip-card-after-text"
@@ -289,11 +289,11 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
               </div>
 
               {/* Bottom Hint */}
-              <div className="pt-2 sm:pt-3 border-t border-emerald-100/90 flex items-center justify-between text-xs font-medium text-gray-500 shrink-0">
-                <span>{currentCard.category}</span>
-                <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
-                  <span>Tap to flip back</span>
-                  <span aria-hidden="true">↺</span>
+              <div className="pt-2 sm:pt-3 border-t border-emerald-100/90 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-gray-500 shrink-0">
+                <span className="max-w-full break-words">{currentCard.category}</span>
+                <span className="inline-flex max-w-full items-center gap-1 text-emerald-800 font-semibold">
+                  <span className="min-w-0 break-words">Tap to flip back</span>
+                  <span aria-hidden="true" className="shrink-0">↺</span>
                 </span>
               </div>
             </div>

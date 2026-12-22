@@ -143,3 +143,43 @@ test('non-spaced CJK follow-up prompts cap Used openings to 8 characters instead
   const openingSummary = summaries.find((s) => s.startsWith('openings:'));
   assert.equal(openingSummary, 'openings: 鞋子已经放在门口; 我们随时可以慢慢');
 });
+
+test('buildVariationPrompt enforces anti-gimmick, anti-emotional-loading, and safety guardrails', () => {
+  const playfulPrompt = buildVariationPrompt({
+    text: 'Stop running in the house',
+    sourceTranslation: 'Inside is a walking-speed space, and running has more room outside.',
+    variationKind: 'more_playful',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(playfulPrompt, /avoid gimmicks, overstimulation, sarcasm/i);
+  assert.match(playfulPrompt, /safety or task meaning/i);
+  assert.doesNotMatch(playfulPrompt, /overrides any seriousness/i);
+
+  const warmerPrompt = buildVariationPrompt({
+    text: "Please come down and wash your hands. It's dinner time.",
+    sourceTranslation: 'Dinner is ready downstairs, and hands come before sitting down.',
+    variationKind: 'warmer',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(warmerPrompt, /emotionally loaded, or praise-as-pressure/i);
+
+  const longerPrompt = buildVariationPrompt({
+    text: 'Pick up your toys and put them away upstairs in your room',
+    sourceTranslation: 'The toys have an upstairs room spot when this space is reset.',
+    variationKind: 'longer',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(longerPrompt, /without adding emotional load/i);
+
+  const straightforwardPrompt = buildVariationPrompt({
+    text: 'Stop running in the house',
+    sourceTranslation: 'Inside is a walking-speed space, and running has more room outside.',
+    variationKind: 'more_straightforward',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(straightforwardPrompt, /without becoming clipped, bossy, or command-like/i);
+});
