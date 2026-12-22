@@ -225,7 +225,7 @@ test('POST /api/translate enforces zero-token guard for empty Interest Based req
   app.post('/api/translate', createGeminiTranslationHandler({
     geminiApiKey: 'test-key',
     geminiModelConfig: MODEL_CONFIG,
-    geminiThinkingConfig: { thinkingBudget: 0 },
+    geminiThinkingConfig: { thinkingLevel: 'minimal' },
     isDevChallengeBypassEnabled: true,
     completionLogger: () => {},
     createGeminiClient: () => ({
