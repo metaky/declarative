@@ -22,7 +22,7 @@ import {
 import { renderBakeoffMarkdown } from '../scripts/run-model-bakeoff.mjs';
 
 const durabilityTest = (name, callback) => test(name, { timeout: 5_000 }, callback);
-const baseline = selectConfigurations('gemini-2.5-flash-baseline')[0];
+const baseline = selectConfigurations('gemini-3.5-flash-lite-minimal')[0];
 const tinyLimits = { maxInputTokens: 16, maxOutputTokens: 1 };
 
 function zeroLedger() {
@@ -96,7 +96,7 @@ function options(context, overrides = {}) {
       model: baseline.model,
       contents: 'x',
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: { thinkingLevel: 'minimal' },
         maxOutputTokens: tinyLimits.maxOutputTokens,
       },
     },

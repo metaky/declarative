@@ -15,6 +15,7 @@ import {
   logGeminiCompletionEvent,
 } from './geminiObservability.js';
 import { buildTranslationPrompt, buildVariationPrompt, systemInstruction } from './translationPrompt.js';
+import { verifyChallengeToken } from './challengeVerification.js';
 
 const TRANSLATE_RATE_LIMIT_WINDOW_MS = 60_000;
 const VARIATION_BURST_WINDOW_MS = 10_000;
@@ -187,28 +188,13 @@ export function createGeminiTranslationHandler({
       }
     }
 
-    if (!isDevChallengeBypassEnabled) {
-      const challengeId = req.headers['x-challenge-id'];
-      if (!challengeId || typeof challengeId !== 'string' || challengeId.length > 64 || !redis) {
-        console.warn('Request missing challenge ID or Redis not configured');
-        return res.status(403).json({ error: 'Access denied. Please use the official website.' });
-      }
-
-      try {
-        const challengeKey = `declarative:challenge:${challengeId}`;
-        // Atomically consume the one-time challenge token in a single Redis operation
-        const deletedCount = typeof redis.del === 'function' ? await redis.del(challengeKey) : null;
-        const isValid = typeof deletedCount === 'number'
-          ? deletedCount > 0
-          : Boolean(await redis.exists?.(challengeKey));
-        if (!isValid) {
-          console.warn(`Invalid or expired challenge ID: ${challengeId}`);
-          return res.status(403).json({ error: 'Invalid or expired session. Please refresh the page.' });
-        }
-      } catch (error) {
-        console.error('Challenge verification failed:', error);
-        return res.status(403).json({ error: 'Security verification failed.' });
-      }
+    const challengeResult = await verifyChallengeToken({
+      req,
+      redis,
+      isDevChallengeBypassEnabled,
+    });
+    if (!challengeResult.ok) {
+      return res.status(challengeResult.status).json({ error: challengeResult.error });
     }
 
     if (isMockTranslationMode) {
@@ -230,6 +216,7 @@ export function createGeminiTranslationHandler({
         tone,
         interest: normalizedInterest,
         useFewerWords,
+        demandSignals: sanitizedDemandSignals,
       })
       : buildTranslationPrompt({
         text,
@@ -245,7 +232,7 @@ export function createGeminiTranslationHandler({
       tone: effectiveTone,
       useFewerWords: Boolean(useFewerWords),
       hasInterest: effectiveTone === 'Interest Based' && Boolean(normalizedInterest),
-      demandSignals: mode === 'variation' ? null : sanitizedDemandSignals,
+      demandSignals: sanitizedDemandSignals,
       inputWordCountBucket: getInputWordCountBucket(text),
     };
 
