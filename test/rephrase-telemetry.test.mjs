@@ -5,11 +5,13 @@ import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  calculateAvgOutputWordCount,
   computeLevenshteinRatio,
   computeTokenJaccard,
   evaluateRephraseTelemetry,
   getWordCountBucket,
 } from '../services/rephraseTelemetry.ts';
+import { calculateAvgOutputWordCount as serverCalculateAvgOutputWordCount } from '../services/geminiObservability.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +22,9 @@ const ALLOWED_REPHRASE_KEYS = [
   'rephrase_similarity_bucket',
   'changed_tone',
   'changed_fewer_words',
+  'changed_interest',
+  'previous_tone',
+  'previous_use_fewer_words',
   'seconds_since_prev_bucket',
 ];
 
@@ -37,10 +42,12 @@ test('getWordCountBucket maps word counts to expected categorical buckets', () =
 
 test('first submission emits non-rephrase defaults with only categorical keys', () => {
   const secretPrompt = 'Put your Minecraft iPad away immediately before bedtime';
+  const secretInterest = 'Super Secret Roblox Obby';
   const result = evaluateRephraseTelemetry(null, {
     text: secretPrompt,
-    tone: 'Default',
+    tone: 'Interest Based',
     useFewerWords: false,
+    interest: secretInterest,
     submittedAt: 1000,
   });
 
@@ -50,12 +57,15 @@ test('first submission emits non-rephrase defaults with only categorical keys', 
     rephrase_similarity_bucket: 'none',
     changed_tone: false,
     changed_fewer_words: false,
+    changed_interest: false,
+    previous_tone: null,
+    previous_use_fewer_words: null,
     seconds_since_prev_bucket: 'none',
   });
-  assert.doesNotMatch(JSON.stringify(result), /Minecraft|iPad|bedtime/i);
+  assert.doesNotMatch(JSON.stringify(result), /Minecraft|iPad|bedtime|Roblox|Obby/i);
 });
 
-test('minimally edited prompt in the same tab sets is_rephrase true and similarity bucket without leaking text', () => {
+test('minimally edited prompt in the same tab sets is_rephrase true and source preset attribution without leaking text', () => {
   const prev = {
     text: 'Please brush your teeth right now before bed',
     tone: 'Default',
@@ -75,11 +85,14 @@ test('minimally edited prompt in the same tab sets is_rephrase true and similari
   assert.equal(result.rephrase_similarity_bucket, 'high');
   assert.equal(result.changed_tone, true);
   assert.equal(result.changed_fewer_words, true);
+  assert.equal(result.changed_interest, false);
+  assert.equal(result.previous_tone, 'Default');
+  assert.equal(result.previous_use_fewer_words, false);
   assert.equal(result.seconds_since_prev_bucket, '10s_30s');
   assert.doesNotMatch(JSON.stringify(result), /brush|teeth|bed|please/i);
 });
 
-test('identical resubmission with changed tone or Fewer Words produces exact bucket', () => {
+test('identical resubmission with changed tone or Fewer Words produces exact bucket and source preset', () => {
   const prev = {
     text: 'Put your shoes on so we can leave for school!',
     tone: 'Default',
@@ -98,7 +111,102 @@ test('identical resubmission with changed tone or Fewer Words produces exact buc
   assert.equal(result.rephrase_similarity_bucket, 'exact');
   assert.equal(result.changed_tone, true);
   assert.equal(result.changed_fewer_words, false);
+  assert.equal(result.changed_interest, false);
+  assert.equal(result.previous_tone, 'Default');
+  assert.equal(result.previous_use_fewer_words, false);
   assert.equal(result.seconds_since_prev_bucket, 'under_10s');
+});
+
+test('changed_interest compares normalized interests and never leaks raw interest text', () => {
+  const sameNormalized = evaluateRephraseTelemetry(
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Interest Based',
+      useFewerWords: true,
+      interest: '  Pokémon! ',
+      submittedAt: 1_000,
+    },
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Interest Based',
+      useFewerWords: false,
+      interest: 'pokémon',
+      submittedAt: 6_000,
+    }
+  );
+  assert.deepEqual(Object.keys(sameNormalized), ALLOWED_REPHRASE_KEYS);
+  assert.equal(sameNormalized.changed_interest, false);
+  assert.equal(sameNormalized.previous_tone, 'Interest Based');
+  assert.equal(sameNormalized.previous_use_fewer_words, true);
+  assert.doesNotMatch(JSON.stringify(sameNormalized), /pok[eé]mon|dinner|hands/i);
+
+  const differentInterest = evaluateRephraseTelemetry(
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Interest Based',
+      useFewerWords: false,
+      interest: 'Minecraft',
+      submittedAt: 1_000,
+    },
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Interest Based',
+      useFewerWords: false,
+      interest: 'Lego Trains',
+      submittedAt: 6_000,
+    }
+  );
+  assert.equal(differentInterest.changed_interest, true);
+  assert.equal(differentInterest.previous_tone, 'Interest Based');
+  assert.equal(differentInterest.previous_use_fewer_words, false);
+  assert.doesNotMatch(JSON.stringify(differentInterest), /minecraft|lego|trains|dinner/i);
+
+  const addedInterest = evaluateRephraseTelemetry(
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Default',
+      useFewerWords: false,
+      submittedAt: 1_000,
+    },
+    {
+      text: 'Wash your hands before dinner',
+      tone: 'Interest Based',
+      useFewerWords: false,
+      interest: 'Dinosaurs',
+      submittedAt: 6_000,
+    }
+  );
+  assert.equal(addedInterest.changed_interest, true);
+  assert.equal(addedInterest.changed_tone, true);
+  assert.equal(addedInterest.previous_tone, 'Default');
+  assert.doesNotMatch(JSON.stringify(addedInterest), /dinosaurs/i);
+});
+
+test('calculateAvgOutputWordCount matches server geminiObservability helper', () => {
+  const cases = [
+    null,
+    undefined,
+    [],
+    [{ translation: '   ' }, { translation: '' }],
+    [{ translation: 'One two three.' }],
+    [
+      { translation: 'Dinner is ready on the table.' },
+      { translation: 'I see warm food waiting downstairs for us.' },
+      { translation: 'Hands can rinse whenever you feel ready.' },
+    ],
+  ];
+
+  for (const sample of cases) {
+    assert.equal(calculateAvgOutputWordCount(sample), serverCalculateAvgOutputWordCount(sample));
+  }
+  assert.equal(
+    calculateAvgOutputWordCount([
+      { translation: 'One two three' },
+      { translation: 'Four five six seven' },
+      { translation: 'Eight nine ten eleven' },
+    ]),
+    3.7
+  );
 });
 
 test('unrelated prompt produces is_rephrase false and similarity bucket none', () => {

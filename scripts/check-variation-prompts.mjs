@@ -1,9 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { buildThinkingConfig } from '../services/geminiConfig.js';
 import { buildVariationPrompt, systemInstruction } from '../services/translationPrompt.js';
+import {
+  buildTranslationGenerationRequest,
+  formatUsage,
+  logArtifactPaths,
+  runCliEntrypoint,
+  serializeGeminiResult,
+} from './eval-harness-utils.mjs';
 import {
   applyVariationCalibratedDecision,
   normalizeVerdict,
@@ -131,26 +138,13 @@ async function runVariation(promptCase, variationKind, { shouldScore = true } = 
     runId: `${configuration.id}:${promptCase.id}:${variationKind}`,
     configuration,
     tokenLimits: MIGRATION_TOKEN_LIMITS.generation,
-    request: {
+    request: buildTranslationGenerationRequest({
       model: configuration.model,
       contents: prompt,
-      config: {
-        maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
-        thinkingConfig: buildThinkingConfig(configuration),
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              translation: { type: Type.STRING },
-            },
-            required: ['translation'],
-          },
-        },
-      },
-    },
+      maxOutputTokens: MIGRATION_TOKEN_LIMITS.generation.maxOutputTokens,
+      thinkingConfig: buildThinkingConfig(configuration),
+      systemInstruction,
+    }),
     requestContext: {
       harnessVersion: 'task-6-request-v1',
       schemaVersion: 'translation-array-v1',
@@ -162,11 +156,7 @@ async function runVariation(promptCase, variationKind, { shouldScore = true } = 
       operation: 'variation',
     },
     call: (request) => ai.models.generateContent(request),
-    serializeResult: (value) => ({
-      text: value.text,
-      usageMetadata: value.usageMetadata,
-      candidates: value.candidates,
-    }),
+    serializeResult: serializeGeminiResult,
   });
 
   let translations;
@@ -321,17 +311,6 @@ export function summarizeVariationResults(results, activeConfiguration) {
   };
 }
 
-function formatUsage(usageMetadata) {
-  if (!usageMetadata) return 'No usage metadata returned.';
-  return [
-    `promptTokenCount: ${usageMetadata.promptTokenCount ?? 'n/a'}`,
-    `candidatesTokenCount: ${usageMetadata.candidatesTokenCount ?? 'n/a'}`,
-    `thoughtsTokenCount: ${usageMetadata.thoughtsTokenCount ?? 'n/a'}`,
-    `totalTokenCount: ${usageMetadata.totalTokenCount ?? 'n/a'}`,
-    `cachedContentTokenCount: ${usageMetadata.cachedContentTokenCount ?? 'n/a'}`,
-  ].join(' | ');
-}
-
 export function buildMarkdown(results, timestamp, {
   activeConfiguration = configuration,
   activeEvaluatorConfiguration = evaluatorConfiguration,
@@ -341,7 +320,6 @@ export function buildMarkdown(results, timestamp, {
   const configId = activeConfiguration?.id ?? 'unknown-configuration';
   const configModel = activeConfiguration?.model ? ` (${activeConfiguration.model})` : '';
   const computedGateSummary = gateSummary ?? summarizeVariationResults(results, activeConfiguration).gateSummary;
-
   const lines = [];
   lines.push('# Variation Prompt Review');
   lines.push('');
@@ -511,20 +489,15 @@ async function main() {
     }),
   });
 
-  console.log('');
-  console.log(`Wrote JSON results to ${artifactPaths.json}`);
-  console.log(`Wrote Markdown review report to ${artifactPaths.markdown}`);
-  console.log(`Updated latest JSON at ${artifactPaths.latestJson}`);
-  console.log(`Updated latest Markdown at ${artifactPaths.latestMarkdown}`);
+  logArtifactPaths(artifactPaths, { startedAt });
   if (gateSummary) {
     console.log(`Variation gate status: ${gateSummary.passesAll ? 'PASS' : 'FAIL'} (Pass ${gateSummary.variationVerdicts.Pass}, Borderline ${gateSummary.variationVerdicts.Borderline}, Fail ${gateSummary.variationVerdicts.Fail})`);
   }
-  console.log(`Completed in ${Date.now() - startedAt} ms`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--help')) {
-    console.log(`Gemini variation prompt comparison
+runCliEntrypoint({
+  metaUrl: import.meta.url,
+  helpText: `Gemini variation prompt comparison
 
 Usage:
   node scripts/check-variation-prompts.mjs --configuration=<id> [options]
@@ -536,11 +509,7 @@ Options:
   --phase-budget-usd=<n>            Cumulative Phase 3 cap, maximum 10 (default: 10)
   --spend-ledger=<path>             Persistent cumulative spend ledger
 
-Use one explicit allow-listed configuration. This help path does not load credentials or call Gemini.`);
-    process.exit(0);
-  }
-  main().catch((error) => {
-    console.error('Variation prompt review failed:', error);
-    process.exit(1);
-  });
-}
+Use one explicit allow-listed configuration. This help path does not load credentials or call Gemini.`,
+  failureMessage: 'Variation prompt review failed:',
+  run: main,
+});

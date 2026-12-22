@@ -323,3 +323,87 @@ test('Test Case 7: Removing one field from a card logs a warning and skips it wi
     `Expected warning to mention duplicate card id, got: ${warnings[1]}`
   );
 });
+
+test('Test Case 8: Flip cards use intrinsic CSS Grid sizing without fixed height clipping or nested scroll containers (WCAG 1.4.4)', () => {
+  const componentSource = fs.readFileSync(
+    path.resolve('components/BeforeAfterFlipCards.tsx'),
+    'utf8'
+  );
+  const cssContent = fs.readFileSync(path.resolve('index.css'), 'utf8');
+
+  // Component uses min-h- instead of fixed h-[360px] sm:h-[320px]
+  assert.ok(
+    !componentSource.includes('h-[360px] sm:h-[320px]'),
+    'BeforeAfterFlipCards must not lock the card container to fixed h-[360px] sm:h-[320px]'
+  );
+  assert.ok(
+    componentSource.includes('flip-card-perspective w-full min-h-[360px] sm:min-h-[320px]'),
+    'Card role="button" container must use min-h-[360px] sm:min-h-[320px]'
+  );
+  assert.ok(
+    componentSource.includes('flip-card-inner min-h-[360px] sm:min-h-[320px]'),
+    '.flip-card-inner must use min-h-[360px] sm:min-h-[320px] instead of h-full'
+  );
+  assert.ok(
+    !componentSource.includes('flip-card-inner h-full'),
+    '.flip-card-inner must not use h-full'
+  );
+
+  // Front and back faces omit h-full and overflow-hidden
+  const frontFaceMatch = componentSource.match(/className="([^"]*flip-card-face-front[^"]*)"/);
+  const backFaceMatch = componentSource.match(/className="([^"]*flip-card-face-back[^"]*)"/);
+  assert.ok(frontFaceMatch, 'Expected front face className');
+  assert.ok(backFaceMatch, 'Expected back face className');
+
+  for (const [label, classes] of [
+    ['front face', frontFaceMatch[1]],
+    ['back face', backFaceMatch[1]],
+  ]) {
+    assert.ok(!classes.includes('h-full'), `${label} must omit h-full so it can grow with content`);
+    assert.ok(
+      !classes.includes('overflow-hidden'),
+      `${label} must omit overflow-hidden so enlarged text is never clipped`
+    );
+  }
+
+  // No nested scrollable containers with hidden scrollbars inside role="button"
+  assert.ok(
+    !componentSource.includes('overflow-y-auto'),
+    'BeforeAfterFlipCards must not nest overflow-y-auto scroll containers inside role="button"'
+  );
+  assert.ok(
+    !componentSource.includes('no-scrollbar'),
+    'BeforeAfterFlipCards must not hide scrollbars with no-scrollbar'
+  );
+
+  // Bottom hint rows wrap cleanly on narrow viewports at 200% zoom
+  const hintRowMatches = componentSource.match(
+    /border-t border-(?:amber|emerald)-100\/90 [^"]+/g
+  );
+  assert.equal(hintRowMatches?.length, 2, 'Expected both front and back bottom hint rows');
+  for (const rowClasses of hintRowMatches) {
+    assert.ok(
+      rowClasses.includes('flex-wrap') && rowClasses.includes('gap-2'),
+      `Bottom hint row must include flex-wrap and gap-2, got: ${rowClasses}`
+    );
+  }
+
+  // CSS Grid height rules allow intrinsic expansion while keeping equal face heights
+  const innerRuleMatch = cssContent.match(/\.flip-card-inner\s*\{[^}]*\}/);
+  const faceRuleMatch = cssContent.match(/\.flip-card-face\s*\{[^}]*\}/);
+  assert.ok(innerRuleMatch, 'Expected .flip-card-inner CSS rule in index.css');
+  assert.ok(faceRuleMatch, 'Expected .flip-card-face CSS rule in index.css');
+  assert.ok(
+    innerRuleMatch[0].includes('height: auto;'),
+    '.flip-card-inner must use height: auto; in index.css'
+  );
+  assert.ok(
+    faceRuleMatch[0].includes('min-height: 100%;') && !/\bheight:\s*100%;/.test(faceRuleMatch[0].replace('min-height: 100%;', '')),
+    '.flip-card-face must use min-height: 100%; instead of height: 100%; in index.css'
+  );
+  assert.ok(
+    cssContent.includes('.no-scrollbar'),
+    'index.css must retain .no-scrollbar for Header horizontal nav scrolling'
+  );
+});
+

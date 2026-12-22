@@ -3,11 +3,13 @@ import { getDeclarativeTranslations } from '../services/geminiService';
 import { MAX_EXISTING_TRANSLATIONS } from '../services/geminiResponse.js';
 import { getTranslatorCaptureAttributes, trackEvent } from '../services/analytics';
 import {
+  calculateAvgOutputWordCount,
   evaluateRephraseTelemetry,
   getWordCountBucket,
   type PreviousSubmission,
   type RephraseTelemetry,
 } from '../services/rephraseTelemetry';
+import { getTranslationErrorType, type TranslationErrorType } from '../services/networkErrors';
 import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
 import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationHistoryMap } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
@@ -743,12 +745,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     let outcome: 'success' | 'error' = 'error';
     let suggestionCount = 0;
+    let avgOutputWordCount: number | null = null;
+    let errorType: TranslationErrorType | undefined;
     const baseTelemetry = buildBaseTelemetry(requestText, isPromptChange && hadIgnoredFlags);
     const baseProps = baseTelemetry.props;
     const currentSubmission: PreviousSubmission = {
       text: requestText,
       tone,
       useFewerWords,
+      interest: currentInterest,
       submittedAt: startedAt,
     };
     const rephraseTelemetry: RephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
@@ -786,7 +791,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       saveRunState(nextSnapshot, results);
       outcome = 'success';
       suggestionCount = results.length;
+      avgOutputWordCount = calculateAvgOutputWordCount(results);
     } catch (e: unknown) {
+      errorType = getTranslationErrorType(e);
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
       trackEvent('translation_completed', {
@@ -795,9 +802,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         trigger,
         ...baseProps,
         suggestion_count: suggestionCount,
+        avg_output_word_count: avgOutputWordCount,
         duration_ms: Math.max(0, Date.now() - startedAt),
         is_rephrase: rephraseTelemetry.is_rephrase,
         rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
+        ...(errorType ? { error_type: errorType } : {}),
       });
       setIsLoading(false);
     }
@@ -823,14 +832,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setIsGeneratingMore(true);
     setError(null);
 
+    const startedAt = Date.now();
+    const demandSignalCategories = [...runSnapshot.demandSignals];
+    const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
+    const inputWordCountBucket = getWordCountBucket(runSnapshot.imperativeText);
+    const isExamplePrompt = examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText);
+
     try {
-      const demandSignalCategories = [...runSnapshot.demandSignals];
       trackEvent('more_ideas_requested', {
         action: 'get_more_ideas',
-        ...getSnapshotTelemetry(runSnapshot),
-        input_word_count_bucket: getWordCountBucket(runSnapshot.imperativeText),
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
         demand_signal_categories: demandSignalCategories,
-        is_example_prompt: examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText),
+        is_example_prompt: isExamplePrompt,
         existing_count: translations.length,
       });
 
@@ -856,6 +870,17 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       translationsRef.current = combinedTranslations;
       setTranslations(combinedTranslations);
       saveRunState(runSnapshot, combinedTranslations);
+      trackEvent('more_ideas_completed', {
+        action: 'get_more_ideas',
+        outcome: 'success',
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: isExamplePrompt,
+        suggestion_count: results.length,
+        avg_output_word_count: calculateAvgOutputWordCount(results),
+        duration_ms: Math.max(0, Date.now() - startedAt),
+      });
     } catch (e: unknown) {
       if (
         (e as { name?: string } | undefined)?.name === 'AbortError' ||
@@ -864,6 +889,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       ) {
         return;
       }
+      trackEvent('more_ideas_completed', {
+        action: 'get_more_ideas',
+        outcome: 'error',
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: isExamplePrompt,
+        suggestion_count: 0,
+        avg_output_word_count: null,
+        duration_ms: Math.max(0, Date.now() - startedAt),
+        error_type: getTranslationErrorType(e),
+      });
       if (e instanceof Error) {
         setError(e.message);
       } else {
@@ -942,7 +979,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTone(resolvedTone);
     setInterest(item.interest || '');
     setUseFewerWords(resolvedUseFewerWords);
-    setPreviousSubmission(null);
+    setPreviousSubmission({
+      text: trimmedText,
+      tone: resolvedTone,
+      useFewerWords: resolvedUseFewerWords,
+      interest: resolvedInterest,
+      submittedAt: Date.now(),
+    });
     setActiveRunSnapshot(restoredSnapshot);
     setVariationCache(cloneVariationCache(item.variations));
     setVariationStates({});
@@ -1054,14 +1097,20 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       return next;
     });
 
+    const startedAt = Date.now();
+    const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
+    const inputWordCountBucket = getWordCountBucket(runSnapshot.imperativeText);
+    const demandSignalCategories = [...runSnapshot.demandSignals];
+    const isExamplePrompt = examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText);
+
     try {
       trackEvent('variation_requested', {
         action: 'variation_select',
         variation_kind: variationKind,
-        ...getSnapshotTelemetry(runSnapshot),
-        input_word_count_bucket: getWordCountBucket(runSnapshot.imperativeText),
-        demand_signal_categories: [...runSnapshot.demandSignals],
-        is_example_prompt: examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText),
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: isExamplePrompt,
       });
 
       const results = await getDeclarativeTranslations({
@@ -1117,6 +1166,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind,
         translations: results,
       });
+      trackEvent('variation_completed', {
+        action: 'variation_select',
+        outcome: 'success',
+        variation_kind: variationKind,
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: isExamplePrompt,
+        suggestion_count: results.length,
+        avg_output_word_count: calculateAvgOutputWordCount(results),
+        duration_ms: Math.max(0, Date.now() - startedAt),
+      });
     } catch (errorValue: unknown) {
       if (
         (errorValue as { name?: string } | undefined)?.name === 'AbortError' ||
@@ -1126,6 +1187,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return;
       }
 
+      trackEvent('variation_completed', {
+        action: 'variation_select',
+        outcome: 'error',
+        variation_kind: variationKind,
+        ...snapshotTelemetry,
+        input_word_count_bucket: inputWordCountBucket,
+        demand_signal_categories: demandSignalCategories,
+        is_example_prompt: isExamplePrompt,
+        suggestion_count: 0,
+        avg_output_word_count: null,
+        duration_ms: Math.max(0, Date.now() - startedAt),
+        error_type: getTranslationErrorType(errorValue),
+      });
       setVariationStates((previous) => ({
         ...previous,
         [item.id]: {
