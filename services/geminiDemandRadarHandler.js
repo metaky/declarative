@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
+import { isNonEnglishText } from './languageGuard.js';
 import { hasAllPositiveDeclarativeClauses } from './demandRadarDeclarativeGuard.js';
 
 const VALID_CATEGORIES = new Set([
@@ -19,8 +20,6 @@ const DEFAULT_MAX_MEMORY_CACHE_ENTRIES = 500;
 const DEFAULT_CACHE_TIMEOUT_MS = 1_500;
 const DEMAND_RADAR_CACHE_BYPASS_HEADER = 'X-Demand-Radar-Cache';
 const ENCRYPTED_CACHE_ENVELOPE_PREFIX = 'enc:v1:';
-const NON_LATIN_REGEX =
-  /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0600-\u06FF\u0590-\u05FF\u0900-\u097F\u0E00-\u0E7F]/;
 
 const DEMAND_RADAR_SYSTEM_INSTRUCTION = `You are "Demand Radar," a PDA-aware (Pathological Demand Avoidance) linguistic coach for caregivers.
 Analyze the caregiver's statement and identify specific exact substrings (words or phrases) that carry demand pressure for a PDA nervous system.
@@ -335,7 +334,7 @@ export function createGeminiDemandRadarHandler({
     // Server-side guard: skip AI call for non-English or inputs where every clause is clearly declarative
     if (
       isMockTranslationMode ||
-      NON_LATIN_REGEX.test(trimmed) ||
+      isNonEnglishText(trimmed) ||
       hasAllPositiveDeclarativeClauses(trimmed)
     ) {
       return res.json({ signals: [] });

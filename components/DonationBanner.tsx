@@ -163,7 +163,7 @@ export const DonationBanner: React.FC = () => {
               setDisplayState('hidden');
             }}
             aria-label="Close notification"
-            className="text-amber-600/80 hover:text-amber-900 p-0.5 rounded-full hover:bg-amber-100/70 transition-colors cursor-pointer"
+            className="control-icon-btn-amber p-0.5 rounded-full hover:bg-amber-100/70 transition-colors cursor-pointer"
           >
             <CloseIcon className="w-3.5 h-3.5" />
           </button>
@@ -198,7 +198,7 @@ export const DonationBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => handleDismissThirtyDays('banner')}
-            className="hidden sm:inline-flex text-xs font-medium text-amber-800/75 hover:text-amber-950 hover:bg-amber-100/60 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+            className="hidden sm:inline-flex text-xs font-medium text-amber-900 hover:text-amber-950 hover:bg-amber-100/60 px-2 py-1 rounded-lg transition-colors cursor-pointer"
             title="Hide this banner for 30 days"
           >
             Dismiss for 30 days
@@ -208,7 +208,7 @@ export const DonationBanner: React.FC = () => {
             onClick={handleDismissSession}
             aria-label="Dismiss banner for now"
             title="Dismiss for now"
-            className="inline-flex items-center justify-center rounded-full p-1.5 text-amber-700/70 hover:text-amber-950 hover:bg-amber-100/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 cursor-pointer"
+            className="inline-flex items-center justify-center rounded-full p-1.5 control-icon-btn-amber hover:bg-amber-100/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 cursor-pointer"
           >
             <CloseIcon className="h-4 w-4 md:h-4.5 md:w-4.5" />
           </button>
@@ -283,7 +283,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('small', 3)}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
               >
                 $3
               </a>
@@ -292,7 +292,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('large', 8)}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
               >
                 $8
               </a>
@@ -301,7 +301,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('custom')}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-semibold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-semibold rounded-lg transition-colors"
               >
                 Custom
               </a>
@@ -309,7 +309,7 @@ export const DonationBanner: React.FC = () => {
                 type="button"
                 onClick={() => setIsOneTimeExpanded(false)}
                 aria-label="Close one-time options"
-                className="p-1 text-amber-700/70 hover:text-amber-950 rounded-md hover:bg-amber-100/60 transition-colors cursor-pointer"
+                className="p-1 control-icon-btn-amber rounded-md hover:bg-amber-100/60 transition-colors cursor-pointer"
               >
                 <CloseIcon className="w-3.5 h-3.5" />
               </button>
@@ -320,7 +320,7 @@ export const DonationBanner: React.FC = () => {
           <button
             type="button"
             onClick={() => handleDismissThirtyDays('banner')}
-            className="sm:hidden ml-auto text-[11px] font-medium text-amber-800/75 hover:text-amber-950 underline underline-offset-2 py-1 cursor-pointer"
+            className="sm:hidden ml-auto text-[11px] font-medium text-amber-900 hover:text-amber-950 underline underline-offset-2 py-1 cursor-pointer"
           >
             Dismiss 30d
           </button>
