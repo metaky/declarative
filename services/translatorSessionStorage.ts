@@ -6,19 +6,14 @@ import type {
   VariationKind,
   VariationPanelState,
 } from '../types';
+import { TONE_DEFINITIONS } from '../constants/tones';
 import type { DemandCategory, DemandSeverity, DemandSignal } from './demandRadar';
 import { cloneTranslations, ensureTranslations } from './translationUtils';
 
 export const TRANSLATOR_SESSION_STORAGE_KEY = 'translatorWorkspaceState';
 export const TRANSLATOR_SESSION_STORAGE_VERSION = 1;
 
-export const VALID_TONE_NAMES = new Set<string>([
-  'Default',
-  'Straightforward',
-  'Humorous',
-  'Equalizing',
-  'Interest Based',
-]);
+export const VALID_TONE_NAMES = new Set<string>(TONE_DEFINITIONS.map((tone) => tone.name));
 
 const VALID_VARIATION_KINDS = new Set<VariationKind>([
   'similar',

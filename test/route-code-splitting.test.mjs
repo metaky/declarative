@@ -35,7 +35,7 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'LearningHub', marker: 'For neurodivergent nervous systems—especially those with a PDA profile' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
-  { name: 'flipCards.json', marker: 'Shoes are waiting by the door.' },
+  { name: 'flipCards.json (non-curated deck)', marker: 'The car leaves in five minutes.' },
   { name: 'OtherTools', marker: "Upload your child's IEP or 504 Plan" },
   { name: 'CoffeePage', marker: 'Make a donation' },
   { name: 'PrivacyPolicy', marker: 'Analytics & Session Recording Controls' },
@@ -345,7 +345,8 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
   const entryStat = await fs.stat(entryPath);
   const entrySource = await fs.readFile(entryPath, 'utf8');
 
-  const MAX_ENTRY_BYTES = 340_000;
+  // Accounts for PR #36 session persistence and PR #37 below-the-fold guide while staying below the 373,599 B pre-split baseline.
+  const MAX_ENTRY_BYTES = 355_000;
   assert.ok(
     entryStat.size <= MAX_ENTRY_BYTES,
     `Expected homepage entry chunk <= ${MAX_ENTRY_BYTES} B, got ${entryStat.size} B`

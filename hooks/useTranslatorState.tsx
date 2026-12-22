@@ -17,6 +17,7 @@ import type {
 import { createIdleVariationRequest } from '../services/translationUtils';
 import type { DemandSignal } from '../services/demandRadar';
 import type { PreviousSubmission } from '../services/rephraseTelemetry';
+import { TONE_DEFINITIONS } from '../constants/tones';
 import {
   loadTranslatorSessionState,
   saveTranslatorSessionState,
@@ -88,7 +89,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
   const [loadingMessage, setLoadingMessage] = useState(DEFAULT_LOADING_MESSAGE);
   const [isGeneratingMore, setIsGeneratingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tone, setTone] = useState('Default');
+  const [tone, setTone] = useState<string>(TONE_DEFINITIONS[0].name);
   const [interest, setInterest] = useState('');
   const [useFewerWords, setUseFewerWords] = useState(false);
   const [activeRunSnapshot, setActiveRunSnapshot] = useState<ActiveRunSnapshot | null>(null);

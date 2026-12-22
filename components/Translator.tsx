@@ -37,6 +37,7 @@ import { useTranslatorState } from '../hooks/useTranslatorState';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
 import { ModalDialog } from './ModalDialog';
 import { PrimaryButton } from './ui/PrimaryButton';
+import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
 
 const demandRadarLazy = createLazyComponent(() =>
   import('./DemandRadarPanel').then((mod) => ({ default: mod.DemandRadarPanel }))
@@ -135,38 +136,18 @@ const examplePrompts = [
   },
 ];
 
-const TONE_OPTIONS = [
-  {
-    name: 'Default',
-    Icon: SpeechBubbleIcon,
-    iconClassName: 'text-gray-500',
-    description: '',
-  },
-  {
-    name: 'Straightforward',
-    Icon: AlignLeftIcon,
-    iconClassName: 'text-slate-500',
-    description: 'Short, clear, and low-pressure phrasing that gets to the point without sounding bossy, playful, or overexplained.',
-  },
-  {
-    name: 'Humorous',
-    Icon: LaughingFaceIcon,
-    iconClassName: 'text-amber-500',
-    description: 'Humor surprises the brain and breaks through anxiety, lowering defenses and making the interaction feel safe and fun.',
-  },
-  {
-    name: 'Equalizing',
-    Icon: BalanceScaleIcon,
-    iconClassName: 'text-teal-500',
-    description: 'Making the child feel more powerful or capable than the adult reduces the threat of authority, helping them feel safe enough to move forward.',
-  },
-  {
-    name: 'Interest Based',
-    Icon: StarIcon,
-    iconClassName: 'text-indigo-500',
-    description: 'Connecting through their passions creates immediate safety and joy, significantly lowering the PDA threat response to everyday transitions.',
-  },
-];
+const TONE_ICONS: Record<ToneName, React.FC<{ className?: string }>> = {
+  Default: SpeechBubbleIcon,
+  Straightforward: AlignLeftIcon,
+  Humorous: LaughingFaceIcon,
+  Equalizing: BalanceScaleIcon,
+  'Interest Based': StarIcon,
+};
+
+const TONE_OPTIONS = TONE_DEFINITIONS.map((tone) => ({
+  ...tone,
+  Icon: TONE_ICONS[tone.name],
+}));
 
 const CHAR_LIMIT_MILESTONES = [800, 900, 950, 1000] as const;
 
