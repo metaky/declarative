@@ -8,6 +8,23 @@ export function normalizeVerdict(value) {
   return null;
 }
 
+export function verdictCounts(items, selector, {
+  normalize = normalizeVerdict,
+  unknownFallback = 'Unknown',
+} = {}) {
+  return items.reduce((counts, item) => {
+    const raw = selector(item);
+    const normalized = normalize(raw);
+    const verdict = normalized ?? (typeof unknownFallback === 'function' ? unknownFallback(raw) : unknownFallback);
+    counts[verdict] = (counts[verdict] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
+export function formatVerdicts(counts) {
+  return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
+}
+
 export function verdictRank(verdict) {
   if (verdict === 'Fail') return 0;
   if (verdict === 'Borderline') return 1;

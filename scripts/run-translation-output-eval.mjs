@@ -7,6 +7,15 @@ import {
   buildVariationPrompt,
   systemInstruction,
 } from '../services/translationPrompt.js';
+import {
+  buildTranslationGenerationRequest,
+  getNumericArg,
+} from './eval-harness-utils.mjs';
+import {
+  formatVerdicts,
+  normalizeVerdict as normalizeCalibrationVerdict,
+  verdictCounts,
+} from './evaluator-calibration-utils.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -128,25 +137,13 @@ function average(values) {
 }
 
 function normalizeVerdict(verdict) {
-  const normalized = String(verdict ?? '').trim().toLowerCase();
-  if (normalized === 'pass' || normalized === 'good' || normalized === 'excellent') return 'Pass';
-  if (normalized === 'pass with reservations' || normalized === 'borderline' || normalized === 'borderline pass') return 'Borderline';
-  if (normalized === 'weak' || normalized === 'fail' || normalized === 'failure') return 'Fail';
-  return verdict || 'Unknown';
+  return normalizeCalibrationVerdict(verdict) ?? (verdict || 'Unknown');
 }
 
 function verdictFromOverall(overall, hasBlockingIssue = false) {
   if (hasBlockingIssue || overall <= 2) return 'Fail';
   if (overall < 4) return 'Borderline';
   return 'Pass';
-}
-
-function getNumericArg(name, fallback) {
-  const prefix = `--${name}=`;
-  const value = process.argv.find((arg) => arg.startsWith(prefix));
-  if (!value) return fallback;
-  const parsed = Number(value.slice(prefix.length));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function stripToJson(text) {
@@ -222,27 +219,11 @@ function findVariationEvaluation(row, variationKind) {
 }
 
 async function generateJsonArray(prompt) {
-  const response = await ai.models.generateContent({
+  const response = await ai.models.generateContent(buildTranslationGenerationRequest({
     model: modelId,
     contents: prompt,
-    config: {
-      thinkingConfig: {
-        thinkingBudget: 0,
-      },
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            translation: { type: Type.STRING },
-          },
-          required: ['translation'],
-        },
-      },
-    },
-  });
+    systemInstruction,
+  }));
 
   return {
     text: response.text ?? '',
@@ -702,24 +683,12 @@ function groupBy(items, keyFn) {
   }, new Map());
 }
 
-function getVerdictCounts(items, selector) {
-  return items.reduce((counts, item) => {
-    const verdict = normalizeVerdict(selector(item));
-    counts[verdict] = (counts[verdict] ?? 0) + 1;
-    return counts;
-  }, {});
-}
-
-function formatCounts(counts) {
-  return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
-}
-
 function summarizeTranslationGroup(items) {
   return {
     count: items.length,
     averageOverall: average(items.map((item) => item.evaluation?.scores?.overallUsefulness)),
-    verdictCounts: getVerdictCounts(items, (item) => item.evaluation?.verdict),
-    setVerdictCounts: getVerdictCounts(items, (item) => item.evaluation?.setSummary?.setVerdict ?? item.evaluation?.verdict),
+    verdictCounts: verdictCounts(items, (item) => item.evaluation?.verdict, { normalize: normalizeVerdict }),
+    setVerdictCounts: verdictCounts(items, (item) => item.evaluation?.setSummary?.setVerdict ?? item.evaluation?.verdict, { normalize: normalizeVerdict }),
     averageBestOptionCount: average(items.map((item) => item.evaluation?.setSummary?.bestOptionCount)),
     averageExcellentOptionCount: average(items.map((item) => item.evaluation?.setSummary?.excellentOptionCount)),
     averageShouldNotShowOptionCount: average(items.map((item) => item.evaluation?.setSummary?.shouldNotShowOptionCount ?? item.evaluation?.setSummary?.harmfulOptionCount)),
@@ -736,7 +705,7 @@ function summarizeVariationGroup(items) {
   return {
     count: items.length,
     averageOverall: average(items.map((item) => item.evaluation?.scores?.overallUsefulness)),
-    verdictCounts: getVerdictCounts(items, (item) => item.evaluation?.verdict),
+    verdictCounts: verdictCounts(items, (item) => item.evaluation?.verdict, { normalize: normalizeVerdict }),
     averageScores: Object.fromEntries(
       variationScoreKeys.map((key) => [key, average(items.map((item) => item.evaluation?.scores?.[key]))])
     ),
@@ -875,10 +844,10 @@ function buildMarkdown(rows, timestamp) {
   lines.push('');
   lines.push('## Executive Summary');
   lines.push('');
-  lines.push(`- Translation overall average: **${translationSummary.averageOverall}/5** (${formatCounts(translationSummary.verdictCounts)}).`);
-  lines.push(`- Best-option set verdicts: **${formatCounts(translationSummary.setVerdictCounts)}**.`);
+  lines.push(`- Translation overall average: **${translationSummary.averageOverall}/5** (${formatVerdicts(translationSummary.verdictCounts)}).`);
+  lines.push(`- Best-option set verdicts: **${formatVerdicts(translationSummary.setVerdictCounts)}**.`);
   lines.push(`- Average usable option count: **${translationSummary.averageBestOptionCount ?? 'n/a'}**; excellent option count: **${translationSummary.averageExcellentOptionCount ?? 'n/a'}**; should-not-show option count: **${translationSummary.averageShouldNotShowOptionCount ?? 'n/a'}**; serious mismatch count: **${translationSummary.averageSeriousMismatchOptionCount ?? 'n/a'}**.`);
-  lines.push(`- Variation overall average: **${variationSummary.averageOverall}/5** (${formatCounts(variationSummary.verdictCounts)}).`);
+  lines.push(`- Variation overall average: **${variationSummary.averageOverall}/5** (${formatVerdicts(variationSummary.verdictCounts)}).`);
   lines.push('- Overall: mixed. The tool can produce strong low-pressure language, but this run is not consistent enough to treat the current prompt behavior as fully healthy.');
   lines.push('- Strongest behavior: the dinner transition prompt performed best because the task is concrete, sequenced, and easy to reframe as a situation.');
   lines.push('- Weakest behavior: `Stop running in the house` exposed the biggest gap. The outputs often became vague facts about running, floors, or walls instead of clear, safe, low-pressure redirection.');
@@ -889,10 +858,10 @@ function buildMarkdown(rows, timestamp) {
   lines.push('');
   lines.push('| Group | Runs | Set Verdicts | Avg Usable Options | Avg Excellent Options | Avg Should-Not-Show | Avg Serious Mismatch | Avg Confidence |');
   lines.push('|---|---:|---|---:|---:|---:|---:|---:|');
-  lines.push(`| All translation sets | ${translationSummary.count} | ${formatCounts(translationSummary.setVerdictCounts)} | ${translationSummary.averageBestOptionCount ?? 'n/a'} | ${translationSummary.averageExcellentOptionCount ?? 'n/a'} | ${translationSummary.averageShouldNotShowOptionCount ?? 'n/a'} | ${translationSummary.averageSeriousMismatchOptionCount ?? 'n/a'} | ${translationSummary.averageConfidence ?? 'n/a'} |`);
+  lines.push(`| All translation sets | ${translationSummary.count} | ${formatVerdicts(translationSummary.setVerdictCounts)} | ${translationSummary.averageBestOptionCount ?? 'n/a'} | ${translationSummary.averageExcellentOptionCount ?? 'n/a'} | ${translationSummary.averageShouldNotShowOptionCount ?? 'n/a'} | ${translationSummary.averageSeriousMismatchOptionCount ?? 'n/a'} | ${translationSummary.averageConfidence ?? 'n/a'} |`);
   for (const [tone, items] of byTone.entries()) {
     const summary = summarizeTranslationGroup(items);
-    lines.push(`| ${tone} | ${summary.count} | ${formatCounts(summary.setVerdictCounts)} | ${summary.averageBestOptionCount ?? 'n/a'} | ${summary.averageExcellentOptionCount ?? 'n/a'} | ${summary.averageShouldNotShowOptionCount ?? 'n/a'} | ${summary.averageSeriousMismatchOptionCount ?? 'n/a'} | ${summary.averageConfidence ?? 'n/a'} |`);
+    lines.push(`| ${tone} | ${summary.count} | ${formatVerdicts(summary.setVerdictCounts)} | ${summary.averageBestOptionCount ?? 'n/a'} | ${summary.averageExcellentOptionCount ?? 'n/a'} | ${summary.averageShouldNotShowOptionCount ?? 'n/a'} | ${summary.averageSeriousMismatchOptionCount ?? 'n/a'} | ${summary.averageConfidence ?? 'n/a'} |`);
   }
   lines.push('');
   lines.push('## Evaluation Variance');
@@ -923,7 +892,7 @@ function buildMarkdown(rows, timestamp) {
       : input.includes('dinner')
         ? 'Best-performing case; sequence and concrete setup are usually preserved.'
         : 'Mixed; destination and cleanup details sometimes collapse into generic cleanup language.';
-    lines.push(`| ${input} | ${summary.count} | ${summary.averageOverall} | ${formatCounts(summary.verdictCounts)} | ${note} |`);
+    lines.push(`| ${input} | ${summary.count} | ${summary.averageOverall} | ${formatVerdicts(summary.verdictCounts)} | ${note} |`);
   }
   lines.push('');
   lines.push('## Tone Summary');
@@ -941,7 +910,7 @@ function buildMarkdown(rows, timestamp) {
           : tone === 'Straightforward'
             ? 'Generally strongest when concise without becoming clipped.'
             : 'Generally reliable baseline.';
-    lines.push(`| ${tone} | ${summary.count} | ${summary.averageOverall} | ${formatCounts(summary.verdictCounts)} | ${summary.averageScores.toneFidelity} | ${summary.averageScores.taskCoverage} | ${note} |`);
+    lines.push(`| ${tone} | ${summary.count} | ${summary.averageOverall} | ${formatVerdicts(summary.verdictCounts)} | ${summary.averageScores.toneFidelity} | ${summary.averageScores.taskCoverage} | ${note} |`);
   }
   lines.push('');
   lines.push('## Tone Contrast');
@@ -955,7 +924,7 @@ function buildMarkdown(rows, timestamp) {
   lines.push('| Tone | Runs | Avg Tone Fidelity | Avg Overall | Verdicts |');
   lines.push('|---|---:|---:|---:|---|');
   for (const row of toneContrastRows) {
-    lines.push(`| ${row.tone} | ${row.count} | ${row.averageToneFidelity ?? 'n/a'} | ${row.averageOverall ?? 'n/a'} | ${formatCounts(row.verdictCounts)} |`);
+    lines.push(`| ${row.tone} | ${row.count} | ${row.averageToneFidelity ?? 'n/a'} | ${row.averageOverall ?? 'n/a'} | ${formatVerdicts(row.verdictCounts)} |`);
   }
   lines.push('');
   lines.push('## Fewer Words Summary');
@@ -964,7 +933,7 @@ function buildMarkdown(rows, timestamp) {
   lines.push('|---|---:|---:|---|---:|---:|');
   for (const [setting, items] of byFewer.entries()) {
     const summary = summarizeTranslationGroup(items);
-    lines.push(`| ${setting} | ${summary.count} | ${summary.averageOverall} | ${formatCounts(summary.verdictCounts)} | ${summary.averageScores.taskCoverage} | ${summary.averageScores.naturalness} |`);
+    lines.push(`| ${setting} | ${summary.count} | ${summary.averageOverall} | ${formatVerdicts(summary.verdictCounts)} | ${summary.averageScores.taskCoverage} | ${summary.averageScores.naturalness} |`);
   }
   lines.push('');
   lines.push('## Variation Summary');
@@ -980,7 +949,7 @@ function buildMarkdown(rows, timestamp) {
         : kind === 'more_straightforward'
           ? 'Should get clearer without turning command-like.'
           : 'Should lift the wording without becoming a joke.';
-    lines.push(`| ${variationLabels[kind]} | ${summary.count} | ${summary.averageOverall} | ${formatCounts(summary.verdictCounts)} | ${summary.averageScores.directionFidelity} | ${summary.averageScores.distinctness} | ${note} |`);
+    lines.push(`| ${variationLabels[kind]} | ${summary.count} | ${summary.averageOverall} | ${formatVerdicts(summary.verdictCounts)} | ${summary.averageScores.directionFidelity} | ${summary.averageScores.distinctness} | ${note} |`);
   }
   lines.push('');
   lines.push('## Actionable Recommendations');

@@ -1,8 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { buildTranslationPrompt, systemInstruction } from '../services/translationPrompt.js';
+import {
+  buildTranslationGenerationRequest,
+  formatUsage,
+  parseTranslationJson,
+} from './eval-harness-utils.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,34 +72,13 @@ async function runPromptVariant(promptCase, variant) {
   const prompt = buildPromptVariant(promptCase, variant);
   const startedAt = Date.now();
 
-  const response = await ai.models.generateContent({
+  const response = await ai.models.generateContent(buildTranslationGenerationRequest({
     model: modelId,
     contents: prompt,
-    config: {
-      thinkingConfig: {
-        thinkingBudget: 0,
-      },
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            translation: { type: Type.STRING },
-          },
-          required: ['translation'],
-        },
-      },
-    },
-  });
+    systemInstruction,
+  }));
 
-  let translations;
-  try {
-    translations = JSON.parse(response.text.trim());
-  } catch (error) {
-    translations = [];
-  }
+  const translations = parseTranslationJson(response.text);
 
   return {
     variant,
@@ -104,17 +88,6 @@ async function runPromptVariant(promptCase, variant) {
     usageMetadata: response.usageMetadata ?? null,
     translations,
   };
-}
-
-function formatUsage(usageMetadata) {
-  if (!usageMetadata) return 'No usage metadata returned.';
-  return [
-    `promptTokenCount: ${usageMetadata.promptTokenCount ?? 'n/a'}`,
-    `candidatesTokenCount: ${usageMetadata.candidatesTokenCount ?? 'n/a'}`,
-    `thoughtsTokenCount: ${usageMetadata.thoughtsTokenCount ?? 'n/a'}`,
-    `totalTokenCount: ${usageMetadata.totalTokenCount ?? 'n/a'}`,
-    `cachedContentTokenCount: ${usageMetadata.cachedContentTokenCount ?? 'n/a'}`,
-  ].join(' | ');
 }
 
 function averagePromptTokens(results, variant) {

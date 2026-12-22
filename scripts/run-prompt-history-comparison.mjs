@@ -3,14 +3,21 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildTranslationPrompt as buildWorkingPrompt,
   systemInstruction as workingSystemInstruction,
 } from '../services/translationPrompt.js';
 import {
+  buildTranslationGenerationRequest,
+  getNumericArg,
+  parseJsonArray,
+} from './eval-harness-utils.mjs';
+import {
   applyCalibratedDecision,
+  formatVerdicts,
   normalizeVerdict,
+  verdictCounts,
 } from './evaluator-calibration-utils.mjs';
 import { evaluateTranslationSet } from './translation-set-evaluator.mjs';
 
@@ -49,14 +56,6 @@ function loadEnv() {
       process.env[key] = valueParts.join('=').replace(/^"|"$/g, '').replace(/^'|'$/g, '');
     }
   }
-}
-
-function getNumericArg(name, fallback) {
-  const prefix = `--${name}=`;
-  const value = process.argv.find((arg) => arg.startsWith(prefix));
-  if (!value) return fallback;
-  const parsed = Number(value.slice(prefix.length));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function hasFlag(name) {
@@ -118,41 +117,15 @@ async function loadPromptVariant(variant) {
   };
 }
 
-function parseJsonArray(text) {
-  try {
-    const trimmed = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 async function maybeGenerate(ai, variant, testCase, prompt) {
   if (!process.argv.includes('--generate')) return null;
 
   const startedAt = Date.now();
-  const response = await ai.models.generateContent({
+  const response = await ai.models.generateContent(buildTranslationGenerationRequest({
     model: 'gemini-2.5-flash',
     contents: prompt,
-    config: {
-      thinkingConfig: {
-        thinkingBudget: 0,
-      },
-      systemInstruction: variant.systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            translation: { type: Type.STRING },
-          },
-          required: ['translation'],
-        },
-      },
-    },
-  });
+    systemInstruction: variant.systemInstruction,
+  }));
 
   return {
     durationMs: Date.now() - startedAt,
@@ -206,18 +179,6 @@ async function scoreResults(ai, payload) {
     qualityScored: true,
     results: rows,
   };
-}
-
-function verdictCounts(items, selector) {
-  return items.reduce((counts, item) => {
-    const verdict = normalizeVerdict(selector(item)) ?? 'Unknown';
-    counts[verdict] = (counts[verdict] ?? 0) + 1;
-    return counts;
-  }, {});
-}
-
-function formatVerdicts(counts) {
-  return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
 }
 
 function summarize(results) {
