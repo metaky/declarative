@@ -1,8 +1,25 @@
 import type { RequestMode, Translation, VariationKind } from '../types';
 import { MAX_EXISTING_TRANSLATIONS } from './geminiResponse.js';
 import { ensureTranslations } from './translationUtils';
-import { OFFLINE_TRANSLATION_MESSAGE, formatTranslationErrorMessage } from './networkErrors';
+import {
+  OFFLINE_TRANSLATION_MESSAGE,
+  TranslationServiceError,
+  formatTranslationErrorMessage,
+  getTranslationErrorType,
+  isNetworkFetchError,
+  type TranslationErrorType,
+} from './networkErrors';
 import { trackEvent } from './analytics';
+
+export { TranslationServiceError, getTranslationErrorType, type TranslationErrorType };
+
+export const classifyHttpErrorType = (status: number): TranslationErrorType => {
+  if (status === 429) return 'rate_limited';
+  if (status === 401 || status === 403) return 'session_expired';
+  if (status >= 400 && status < 500) return 'invalid_request';
+  if (status >= 500 && status < 600) return 'service_unavailable';
+  return 'unknown';
+};
 
 interface TranslateRequestOptions {
   imperativeText: string;
@@ -105,13 +122,19 @@ const checkRateLimit = (mode: RequestMode, variationKind?: VariationKind): void 
       if (nextState.variation.length >= VARIATION_MAX_REQUESTS_PER_WINDOW) {
         const waitTimeSeconds = Math.ceil((RATE_LIMIT_WINDOW_MS - (now - nextState.variation[0])) / 1000);
         captureRateLimitEvent('client', waitTimeSeconds, mode, variationKind);
-        throw new Error(`A lot of versions were tried quickly. Another try will be ready in ${waitTimeSeconds} seconds.`);
+        throw new TranslationServiceError(
+          `A lot of versions were tried quickly. Another try will be ready in ${waitTimeSeconds} seconds.`,
+          'rate_limited'
+        );
       }
 
       if (nextState.variationBurst.length >= VARIATION_MAX_REQUESTS_PER_BURST) {
         const waitTimeSeconds = Math.ceil((VARIATION_BURST_WINDOW_MS - (now - nextState.variationBurst[0])) / 1000);
         captureRateLimitEvent('client', waitTimeSeconds, mode, variationKind);
-        throw new Error(`A lot of versions were tried quickly. Another try will be ready in ${waitTimeSeconds} seconds.`);
+        throw new TranslationServiceError(
+          `A lot of versions were tried quickly. Another try will be ready in ${waitTimeSeconds} seconds.`,
+          'rate_limited'
+        );
       }
 
       nextState.variation.push(now);
@@ -124,16 +147,22 @@ const checkRateLimit = (mode: RequestMode, variationKind?: VariationKind): void 
     if (nextState[actionKey].length >= TRANSLATE_MAX_REQUESTS_PER_WINDOW) {
       const waitTimeSeconds = Math.ceil((RATE_LIMIT_WINDOW_MS - (now - nextState[actionKey][0])) / 1000);
       captureRateLimitEvent('client', waitTimeSeconds, mode, variationKind);
-      throw new Error(`Rate limit reached. Please wait ${waitTimeSeconds} seconds before trying again.`);
+      throw new TranslationServiceError(
+        `Rate limit reached. Please wait ${waitTimeSeconds} seconds before trying again.`,
+        'rate_limited'
+      );
     }
 
     nextState[actionKey].push(now);
     saveRateLimitState(nextState);
   } catch (error) {
-    if (error instanceof Error && (
-      error.message.includes('Rate limit reached') ||
-      error.message.includes('Another try will be ready')
-    )) {
+    if (
+      error instanceof TranslationServiceError ||
+      (error instanceof Error && (
+        error.message.includes('Rate limit reached') ||
+        error.message.includes('Another try will be ready')
+      ))
+    ) {
       throw error;
     }
   }
@@ -143,7 +172,10 @@ export const fetchChallengeToken = async (signal?: AbortSignal) => {
   const response = await fetch('/api/challenge', { signal });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ error: 'Request failed.' }));
-    throw new Error(errorData.error || `Server error: ${response.status}`);
+    throw new TranslationServiceError(
+      errorData.error || `Server error: ${response.status}`,
+      classifyHttpErrorType(response.status)
+    );
   }
 
   const data = await response.json();
@@ -160,6 +192,7 @@ const buildRequestBody = (options: TranslateRequestOptions) => {
       useFewerWords: options.useFewerWords,
       sourceTranslation: options.sourceTranslation,
       variationKind: options.variationKind,
+      demandSignals: options.demandSignals,
     };
   }
 
@@ -178,7 +211,7 @@ export const getDeclarativeTranslations = async (
   options: TranslateRequestOptions
 ): Promise<Translation[]> => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error(OFFLINE_TRANSLATION_MESSAGE);
+    throw new TranslationServiceError(OFFLINE_TRANSLATION_MESSAGE, 'offline');
   }
 
   checkRateLimit(options.mode, options.variationKind);
@@ -205,7 +238,10 @@ export const getDeclarativeTranslations = async (
           captureRateLimitEvent('server', Number(waitMatch[1]), options.mode, options.variationKind);
         }
       }
-      throw new Error(errorData.error || `Server error: ${response.status}`);
+      throw new TranslationServiceError(
+        errorData.error || `Server error: ${response.status}`,
+        classifyHttpErrorType(response.status)
+      );
     }
 
     const payload = await response.json();
@@ -217,8 +253,22 @@ export const getDeclarativeTranslations = async (
 
     console.error('Translation Error:', error);
 
-    throw new Error(
-      formatTranslationErrorMessage(error, { isDev: Boolean(import.meta.env?.DEV) })
+    const isOnline =
+      typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+        ? navigator.onLine
+        : true;
+    const errorType: TranslationErrorType =
+      error instanceof TranslationServiceError
+        ? error.errorType
+        : !isOnline && (isNetworkFetchError(error) || !(error instanceof Error) || !error.message)
+          ? 'offline'
+          : isNetworkFetchError(error)
+            ? 'network_unreachable'
+            : 'unknown';
+
+    throw new TranslationServiceError(
+      formatTranslationErrorMessage(error, { isOnline, isDev: Boolean(import.meta.env?.DEV) }),
+      errorType
     );
   }
 };

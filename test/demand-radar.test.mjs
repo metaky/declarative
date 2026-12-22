@@ -1325,6 +1325,139 @@ test('useDemandRadar session analyzer - Caches signals, deduplicates, isolates i
   assert.deepEqual(mergedProto, protoBaseline);
 });
 
+test('useDemandRadar - analyzeSubmittedText return values, bounded wait fallback, and merged category refresh', async () => {
+  const {
+    createDemandRadarSessionAnalyzer,
+    isEligibleForAiDemandRadar,
+    waitForAiDemandSignals,
+    computeMergedDemandSignalCategories,
+  } = await loadUseDemandRadarModule();
+
+  const indirectPhrase = 'It would be nice if the dishes were done before dinner';
+  const deterministicPhrase = 'Put your shoes on now';
+  const declarativePhrase = 'Toothbrushes are waiting on the sink.';
+  const nonEnglishPhrase = 'Por favor pon tus zapatos ahora';
+
+  // Eligibility helper skips deterministic, pure declarative, non-English, and empty inputs
+  assert.equal(isEligibleForAiDemandRadar(scanDemand(indirectPhrase)), true);
+  assert.equal(isEligibleForAiDemandRadar(scanDemand(deterministicPhrase)), false);
+  assert.equal(isEligibleForAiDemandRadar(scanDemand(declarativePhrase)), false);
+  assert.equal(isEligibleForAiDemandRadar(scanDemand(nonEnglishPhrase)), false);
+  assert.equal(isEligibleForAiDemandRadar(scanDemand('   ')), false);
+
+  const aiSignal = {
+    id: 'ai:imperative:the dishes were done:20',
+    start: 20,
+    end: 40,
+    phrase: 'the dishes were done',
+    category: 'imperative',
+    severity: 'mild',
+    note: 'Indirect expectation.',
+  };
+
+  let fetchCalls = 0;
+  let releaseSlowFetch;
+  const analyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      fetchCalls += 1;
+      await new Promise((resolve) => {
+        releaseSlowFetch = resolve;
+      });
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ signals: [aiSignal] }),
+      };
+    },
+  });
+
+  // Ineligible inputs immediately return [] with zero fetches
+  assert.deepEqual(await analyzer.analyzeSubmittedText(deterministicPhrase), []);
+  assert.deepEqual(await analyzer.analyzeSubmittedText(declarativePhrase), []);
+  assert.deepEqual(await analyzer.analyzeSubmittedText(nonEnglishPhrase), []);
+  assert.deepEqual(await analyzer.analyzeSubmittedText(''), []);
+  assert.equal(fetchCalls, 0);
+
+  // Slow AI fetch hits bounded timeout fallback without blocking, while underlying request still completes
+  const inFlightPromise = analyzer.analyzeSubmittedText(indirectPhrase);
+  const concurrentPromise = analyzer.analyzeSubmittedText(`  ${indirectPhrase}  `);
+  const timedOutSignals = await waitForAiDemandSignals(inFlightPromise, 15);
+  assert.deepEqual(timedOutSignals, []);
+
+  // Once the underlying fetch resolves, both callers receive the AI signals and cache hits return them immediately
+  releaseSlowFetch();
+  const [resolvedFirst, resolvedSecond] = await Promise.all([inFlightPromise, concurrentPromise]);
+  assert.deepEqual(resolvedFirst, [aiSignal]);
+  assert.deepEqual(resolvedSecond, [aiSignal]);
+  assert.equal(fetchCalls, 1);
+
+  const cachedReturn = await analyzer.analyzeSubmittedText(indirectPhrase);
+  assert.deepEqual(cachedReturn, [aiSignal]);
+  assert.equal(fetchCalls, 1);
+
+  // Fast resolve within timeout returns signals immediately; rejected promises fall back to []
+  const fastSignals = await waitForAiDemandSignals(Promise.resolve([aiSignal]), 500);
+  assert.deepEqual(fastSignals, [aiSignal]);
+  const rejectedSignals = await waitForAiDemandSignals(Promise.reject(new Error('boom')), 500);
+  assert.deepEqual(rejectedSignals, []);
+
+  // Bypass/error responses return []
+  const bypassAnalyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => ({
+      ok: true,
+      headers: new Headers({ 'x-demand-radar-cache': 'bypass' }),
+      json: async () => ({ signals: [aiSignal] }),
+    }),
+  });
+  assert.deepEqual(await bypassAnalyzer.analyzeSubmittedText(indirectPhrase), []);
+
+  // computeMergedDemandSignalCategories reflects late AI signals and respects ignoredKeys and active prompt
+  const aiSignalsByText = { [indirectPhrase]: [aiSignal] };
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(indirectPhrase, aiSignalsByText, new Set()),
+    ['imperative']
+  );
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(
+      indirectPhrase,
+      aiSignalsByText,
+      new Set(['imperative:the dishes were done'])
+    ),
+    []
+  );
+  assert.deepEqual(
+    computeMergedDemandSignalCategories('A different prompt with no cached signals', aiSignalsByText, new Set()),
+    []
+  );
+});
+
+test('buildVariationPrompt injects demand-softening instruction when demandSignals are provided', async () => {
+  const { buildVariationPrompt } = await import('../services/translationPrompt.js');
+
+  const promptWithSignals = buildVariationPrompt({
+    text: 'Please put the blocks away right now.',
+    sourceTranslation: 'The blocks can head to the shelf.',
+    variationKind: 'warmer',
+    tone: 'Default',
+    useFewerWords: false,
+    demandSignals: ['imperative', 'urgency'],
+  });
+  assert.match(
+    promptWithSignals,
+    /Detected demand patterns: imperative, urgency\. Specifically soften and dismantle these demand triggers/
+  );
+
+  const promptWithoutSignals = buildVariationPrompt({
+    text: 'Please put the blocks away right now.',
+    sourceTranslation: 'The blocks can head to the shelf.',
+    variationKind: 'warmer',
+    tone: 'Default',
+    useFewerWords: false,
+    demandSignals: [],
+  });
+  assert.doesNotMatch(promptWithoutSignals, /Detected demand patterns:/);
+});
+
 test('useDemandRadar session analyzer - fetches and attaches X-Challenge-Id, handles bypass null, and fails cleanly', async () => {
   const { createDemandRadarSessionAnalyzer } = await loadUseDemandRadarModule();
   const phrase = 'It would be nice if the dishes were done before dinner';

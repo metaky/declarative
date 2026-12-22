@@ -11,15 +11,6 @@ import {
 
 const EXPECTED_CONFIGURATIONS = [
   {
-    id: 'gemini-2.5-flash-baseline',
-    model: 'gemini-2.5-flash',
-    thinking: { thinkingBudget: 0 },
-    inputUsdPerMillion: 0.30,
-    outputUsdPerMillion: 2.50,
-    productionAllowed: false,
-    deprecated: true,
-  },
-  {
     id: 'gemini-3.5-flash-lite-minimal',
     model: 'gemini-3.5-flash-lite',
     thinking: { thinkingLevel: 'minimal' },
@@ -91,7 +82,7 @@ test('uses the 3.5 Flash-Lite minimal baseline when local development does not s
   assert.deepEqual(buildThinkingConfig(configuration), { thinkingLevel: 'minimal' });
 });
 
-test('rejects deprecated gemini-2.5-flash-baseline in production', () => {
+test('rejects retired gemini-2.5-flash-baseline in production', () => {
   assert.throws(
     () => resolveGeminiModelConfig({ nodeEnv: 'production', configId: 'gemini-2.5-flash-baseline' }),
     /GEMINI_MODEL_CONFIG is unknown or not allowed in production: gemini-2.5-flash-baseline/i,
@@ -136,15 +127,15 @@ test('stops the production server before it binds when GEMINI_MODEL_CONFIG is ab
   assert.match(result.output, /GEMINI_MODEL_CONFIG.*required.*production/i, 'server did not explain the missing production configuration error');
 });
 
-test('stops the production server before it binds when GEMINI_MODEL_CONFIG is deprecated gemini-2.5-flash-baseline', async () => {
+test('stops the production server before it binds when GEMINI_MODEL_CONFIG is retired gemini-2.5-flash-baseline', async () => {
   const result = await startServerWithEnvironment({
     NODE_ENV: 'production',
     GEMINI_MODEL_CONFIG: 'gemini-2.5-flash-baseline',
   });
 
-  assert.equal(result.timedOut, false, 'server kept running instead of rejecting deprecated configuration in production');
-  assert.notEqual(result.exitCode, 0, 'server reported a successful startup with a deprecated configuration');
-  assert.doesNotMatch(result.output, /Server listening on port/, 'server bound a port with deprecated configuration');
+  assert.equal(result.timedOut, false, 'server kept running instead of rejecting retired configuration in production');
+  assert.notEqual(result.exitCode, 0, 'server reported a successful startup with a retired configuration');
+  assert.doesNotMatch(result.output, /Server listening on port/, 'server bound a port with retired configuration');
   assert.match(result.output, /GEMINI_MODEL_CONFIG is unknown or not allowed in production/i, 'server did not explain disallowed configuration');
 });
 

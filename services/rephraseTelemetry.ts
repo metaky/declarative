@@ -6,6 +6,7 @@ export interface PreviousSubmission {
   text: string;
   tone: string;
   useFewerWords: boolean;
+  interest?: string;
   submittedAt: number;
 }
 
@@ -14,6 +15,9 @@ export interface RephraseTelemetry {
   rephrase_similarity_bucket: RephraseSimilarityBucket;
   changed_tone: boolean;
   changed_fewer_words: boolean;
+  changed_interest: boolean;
+  previous_tone: string | null;
+  previous_use_fewer_words: boolean | null;
   seconds_since_prev_bucket: SecondsSincePrevBucket;
 }
 
@@ -28,6 +32,27 @@ export const getWordCountBucket = (text: string): WordCountBucket => {
   if (!s) return '0';
   const n = s.split(/\s+/).length;
   return n <= 5 ? '1_5' : n <= 15 ? '6_15' : n <= 30 ? '16_30' : '31_plus';
+};
+
+export const calculateAvgOutputWordCount = (
+  suggestions: ReadonlyArray<{ translation?: string | null }> | null | undefined
+): number | null => {
+  if (!Array.isArray(suggestions) || suggestions.length === 0) {
+    return null;
+  }
+  let totalWords = 0;
+  let validCount = 0;
+  for (const item of suggestions) {
+    if (typeof item?.translation === 'string') {
+      const trimmed = item.translation.trim();
+      if (trimmed) {
+        totalWords += trimmed.split(/\s+/).length;
+        validCount += 1;
+      }
+    }
+  }
+  if (validCount === 0) return null;
+  return Math.round((totalWords / validCount) * 10) / 10;
 };
 
 export const computeTokenJaccard = (a: string, b: string): number => {
@@ -117,11 +142,18 @@ export const evaluateRephraseTelemetry = (
   const secBucket: SecondsSincePrevBucket =
     sec < 0 ? 'none' : sec < 10 ? 'under_10s' : sec < 30 ? '10s_30s' : sec < 120 ? '30s_2m' : sec < 600 ? '2m_10m' : 'over_10m';
 
+  const changedInterest = Boolean(
+    previous && normalize(previous.interest ?? '') !== normalize(current.interest ?? '')
+  );
+
   return {
     is_rephrase: bucket !== 'none',
     rephrase_similarity_bucket: bucket,
     changed_tone: Boolean(previous && previous.tone !== current.tone),
     changed_fewer_words: Boolean(previous && previous.useFewerWords !== current.useFewerWords),
+    changed_interest: changedInterest,
+    previous_tone: previous ? previous.tone : null,
+    previous_use_fewer_words: previous ? previous.useFewerWords : null,
     seconds_since_prev_bucket: secBucket,
   };
 };

@@ -133,11 +133,11 @@ async function maybeGenerate(ai, variant, testCase, prompt) {
 
   const startedAt = Date.now();
   const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     contents: prompt,
     config: {
       thinkingConfig: {
-        thinkingBudget: 0,
+        thinkingLevel: 'minimal',
       },
       systemInstruction: variant.systemInstruction,
       responseMimeType: 'application/json',

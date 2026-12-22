@@ -20,8 +20,8 @@ import {
 } from '../scripts/gemini-migration-eval-utils.mjs';
 
 const identityTest = (name, callback) => test(name, { timeout: 5_000 }, callback);
-const baseline = selectConfigurations('gemini-2.5-flash-baseline')[0];
-const alternative = selectConfigurations('gemini-3.5-flash-lite-minimal')[0];
+const baseline = selectConfigurations('gemini-3.5-flash-lite-minimal')[0];
+const alternative = selectConfigurations('gemini-3.6-flash-minimal')[0];
 const limits = { maxInputTokens: 512, maxOutputTokens: 8 };
 
 function zeroLedger() {
@@ -76,7 +76,7 @@ function callOptions(context, overrides = {}) {
       model: configuration.model,
       contents: 'prompt-a',
       config: {
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: { thinkingLevel: 'minimal' },
         maxOutputTokens: limits.maxOutputTokens,
         responseMimeType: 'application/json',
         responseSchema: { type: 'ARRAY', items: { type: 'STRING' } },
