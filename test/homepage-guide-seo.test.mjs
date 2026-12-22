@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 import flipCards from '../constants/flipCards.json' with { type: 'json' };
+import { HOMEPAGE_EXAMPLES } from '../constants/homepageExamples.ts';
 import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
 import { ROUTES_BY_ID } from '../constants/routeManifest.js';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
@@ -126,15 +127,30 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       );
     }
 
-    // Curated flipCards.json examples are rendered
+    // Curated flipCards.json examples are rendered and stay in sync with constants/homepageExamples.ts
     const expectedIds = ['shoes-by-door', 'stop-yelling', 'clean-your-room', 'eat-your-dinner'];
+    assert.deepEqual(
+      HOMEPAGE_EXAMPLES.map((example) => example.id),
+      expectedIds,
+      'Expected HOMEPAGE_EXAMPLES to contain the exact curated flip card IDs'
+    );
     const decodedHtml = decodeHtmlEntities(html);
-    for (const id of expectedIds) {
-      const card = flipCards.find((entry) => entry.id === id);
-      assert.ok(card, `Expected flip card ${id} in constants/flipCards.json`);
-      assert.ok(decodedHtml.includes(card.before), `Missing example before text for ${id}`);
-      assert.ok(decodedHtml.includes(card.after), `Missing example after text for ${id}`);
-      assert.ok(decodedHtml.includes(card.whyItWorks), `Missing example explanation for ${id}`);
+    for (const example of HOMEPAGE_EXAMPLES) {
+      const card = flipCards.find((entry) => entry.id === example.id);
+      assert.ok(card, `Expected flip card ${example.id} in constants/flipCards.json`);
+      assert.equal(example.before, card.before, `Homepage example before mismatch for ${example.id}`);
+      assert.equal(example.after, card.after, `Homepage example after mismatch for ${example.id}`);
+      assert.equal(
+        example.whyItWorks,
+        card.whyItWorks,
+        `Homepage example whyItWorks mismatch for ${example.id}`
+      );
+      assert.ok(decodedHtml.includes(card.before), `Missing example before text for ${example.id}`);
+      assert.ok(decodedHtml.includes(card.after), `Missing example after text for ${example.id}`);
+      assert.ok(
+        decodedHtml.includes(card.whyItWorks),
+        `Missing example explanation for ${example.id}`
+      );
     }
 
     // FAQ questions and answers appear verbatim in SSR HTML

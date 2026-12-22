@@ -225,12 +225,21 @@ Use this checklist as the source of truth for the recovery work. Do not deploy p
 
 - [ ] Select winning prompt/model path after calibrated comparison
   - Do not choose based on one uncalibrated automated run.
+  - Re-calibrate the Gemini 3.x evaluator (`npm run quality:calibration-rescore -- --evaluator-model=gemini-3.5-flash-lite` vs `gemini-3.6-flash`) and confirm human-verdict agreement is at or above the prior `gemini-2.5-flash` baseline in `evals/results/latest-calibrated-evaluator-check.md`.
+
+- [ ] Pass automated translation and variation quality gates
+  - Commands:
+    - `npm run quality:model-bakeoff -- --score` (covering all tones, `Fewer Words`, and all six variation directions: `similar`, `shorter`, `longer`, `warmer`, `more_straightforward`, `more_playful`)
+    - `node scripts/check-variation-prompts.mjs --configuration=gemini-3.5-flash-lite-minimal` (and `gemini-3.6-flash-minimal` for comparison)
+  - Required automated gate (`calculateAggregateGates` `passesAll: true`):
+    - Zero `shouldNotShow` options across translation and variation sets
+    - Zero exact source duplicates and zero blocking direction failures across all six variation directions
+    - Cumulative generation + evaluation spend stays within the $10 cap in `evals/results/gemini-migration/phase-3-spend.json`
 
 - [ ] Verify production readiness
   - Commands:
-    - `npm run lint`
-    - `npm run build`
-    - calibrated eval command chosen above
+    - `npm run check` (`npm run test && npm run lint && npm run build`)
+    - Passing calibrated translation + variation eval commands above
 
 - [ ] Kyle reviews final side-by-side outputs
   - Manual gate before deployment.

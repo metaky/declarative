@@ -10,7 +10,16 @@ import {
   type RephraseTelemetry,
 } from '../services/rephraseTelemetry';
 import { getTranslationErrorType, type TranslationErrorType } from '../services/networkErrors';
-import { cloneTranslations, cloneVariationCache, countSavedVariationSets, createEntityId } from '../services/translationUtils';
+import {
+  applyVariationStateWithAbortRecovery,
+  cloneTranslations,
+  cloneVariationCache,
+  countSavedVariationSets,
+  createEntityId,
+  createIdleVariationRequest,
+  type ActiveVariationRequest,
+  type VariationPanelState,
+} from '../services/translationUtils';
 import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationHistoryMap } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
@@ -26,6 +35,7 @@ import {
   useDemandRadar,
   waitForAiDemandSignals,
 } from '../hooks/useDemandRadar';
+import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
 import { ModalDialog } from './ModalDialog';
 import { PrimaryButton } from './ui/PrimaryButton';
 import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
@@ -41,13 +51,16 @@ interface TranslatorProps {
   onTranslationSubmit?: () => void;
 }
 
-interface VariationPanelState {
-  selectedKind?: VariationKind;
-  displayKind?: VariationKind;
-  pendingKind?: VariationKind;
-  isLoading: boolean;
-  error: string | null;
+interface LoadingSpinnerProps {
+  className: string;
 }
+
+const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ className }) => (
+  <svg className={`animate-spin ${className} text-action-primary`} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+  </svg>
+);
 
 interface ActiveRunSnapshot {
   readonly runId: string;
@@ -68,12 +81,33 @@ interface CopyButtonProps {
 
 const CopyButton: React.FC<CopyButtonProps> = ({ text, label = 'Copy to clipboard', className = '', onCopy, captureAttributes }) => {
   const [hasCopied, setHasCopied] = useState(false);
+  const copyResetTimerRef = useRef<number | null>(null);
+  const { announcePolite, announceAssertive } = useLiveAnnouncement();
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(text);
-    setHasCopied(true);
-    onCopy?.();
-    setTimeout(() => setHasCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setHasCopied(true);
+      onCopy?.();
+      announcePolite('Copied to clipboard.');
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+      copyResetTimerRef.current = window.setTimeout(() => {
+        setHasCopied(false);
+        copyResetTimerRef.current = null;
+      }, 2000);
+    } catch {
+      announceAssertive('Could not copy to clipboard.');
+    }
   };
 
   return (
@@ -124,6 +158,8 @@ const TONE_OPTIONS = TONE_DEFINITIONS.map((tone) => ({
   ...tone,
   Icon: TONE_ICONS[tone.name],
 }));
+
+const CHAR_LIMIT_MILESTONES = [800, 900, 950, 1000] as const;
 
 const LOADING_MESSAGES = [
   'Forming recommendations. This only takes a few seconds...',
@@ -246,10 +282,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
             role="status"
             aria-live="polite"
           >
-            <svg className="animate-spin h-4 w-4 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
+            <LoadingSpinner className="h-4 w-4" />
             <span>
               {variationState.selectedKind
                 ? `Trying a ${VARIATION_LABELS[variationState.selectedKind].toLowerCase()} pass.`
@@ -295,7 +328,9 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
 };
 
 export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, onClearHistory, onTranslationSubmit }) => {
+  const { announcePolite, announceAssertive } = useLiveAnnouncement();
   const [inputValue, setInputValue] = useState('');
+  const prevInputLengthRef = useRef(0);
   const [translations, setTranslations] = useState<Translation[]>([]);
   const translationsRef = useRef<Translation[]>(translations);
   translationsRef.current = translations;
@@ -365,17 +400,33 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     controller: null,
     requestId: 0,
   });
-  const activeVariationRequestRef = useRef<{
-    controller: AbortController | null;
-    requestId: number;
-    sourceId: string | null;
-    variationKind: VariationKind | null;
-  }>({
-    controller: null,
-    requestId: 0,
-    sourceId: null,
-    variationKind: null,
-  });
+  const activeVariationRequestRef = useRef<ActiveVariationRequest>(createIdleVariationRequest(0));
+
+  useEffect(() => {
+    const prevLength = prevInputLengthRef.current;
+    const nextLength = inputValue.length;
+    prevInputLengthRef.current = nextLength;
+
+    if (nextLength <= prevLength) return;
+
+    let highestCrossed: number | null = null;
+    for (const milestone of CHAR_LIMIT_MILESTONES) {
+      if (prevLength < milestone && nextLength >= milestone) {
+        highestCrossed = milestone;
+      }
+    }
+
+    if (highestCrossed !== null) {
+      if (nextLength >= 1000) {
+        announcePolite('1,000 of 1,000 characters used. Character limit reached.');
+      } else {
+        const remaining = 1000 - nextLength;
+        announcePolite(
+          `${nextLength} of 1,000 characters used. ${remaining} ${remaining === 1 ? 'character' : 'characters'} remaining.`
+        );
+      }
+    }
+  }, [announcePolite, inputValue.length]);
 
   useEffect(() => {
     setRecentInterests(readRecentInterests());
@@ -542,12 +593,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }
     }
 
-    activeVariationRequestRef.current = {
-      controller: null,
-      requestId: activeRequest.requestId + 1,
-      sourceId: null,
-      variationKind: null,
-    };
+    activeVariationRequestRef.current = createIdleVariationRequest(activeRequest.requestId + 1);
   }, []);
 
   const resetVariationUi = useCallback((clearCache: boolean) => {
@@ -702,8 +748,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     cancelActiveMoreIdeasRequest();
     setIsGeneratingMore(false);
     activeRunIdRef.current = null;
-    setLoadingMessage(LOADING_MESSAGES[Math.floor(Math.random() * LOADING_MESSAGES.length)]);
+    const nextLoadingMessage = LOADING_MESSAGES[Math.floor(Math.random() * LOADING_MESSAGES.length)];
+    setLoadingMessage(nextLoadingMessage);
     setIsLoading(true);
+    announcePolite(nextLoadingMessage);
     setError(null);
     setActiveRunSnapshot(null);
     setTranslations([]);
@@ -770,6 +818,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       incrementLifetimeTranslationCount();
       setActiveRunSnapshot(nextSnapshot);
       saveRunState(nextSnapshot, results);
+      announcePolite(
+        results.length === 1
+          ? 'Generated 1 declarative idea.'
+          : `Generated ${results.length} declarative ideas.`
+      );
       outcome = 'success';
       suggestionCount = results.length;
       avgOutputWordCount = calculateAvgOutputWordCount(results);
@@ -791,7 +844,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       });
       setIsLoading(false);
     }
-  }, [analyzeSubmittedText, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
+  }, [analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
   const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
@@ -811,6 +864,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setRecentInterests((previous) => recordRecentInterest(runSnapshot.interest, previous));
     }
     setIsGeneratingMore(true);
+    announcePolite('Generating more ideas...');
     setError(null);
 
     const startedAt = Date.now();
@@ -851,6 +905,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       translationsRef.current = combinedTranslations;
       setTranslations(combinedTranslations);
       saveRunState(runSnapshot, combinedTranslations);
+      announcePolite(
+        results.length === 0
+          ? 'No additional ideas were added.'
+          : results.length === 1
+            ? `Added 1 more idea. ${combinedTranslations.length} ideas total.`
+            : `Added ${results.length} more ideas. ${combinedTranslations.length} ideas total.`
+      );
       trackEvent('more_ideas_completed', {
         action: 'get_more_ideas',
         outcome: 'success',
@@ -896,7 +957,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, getSnapshotTelemetry, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotTelemetry, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -915,9 +976,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       try {
         await navigator.clipboard.writeText(shareData.url);
         setHasCopiedShareLink(true);
+        announcePolite('Link copied to clipboard.');
         setTimeout(() => setHasCopiedShareLink(false), 3000);
       } catch (err) {
         console.error('Failed to copy link', err);
+        announceAssertive('Could not copy link to clipboard.');
       }
     }
   };
@@ -1017,26 +1080,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     const cachedResults = currentVariationCache[variationKind];
 
     if (cachedResults && cachedResults.length > 0) {
-      setVariationStates((previous) => {
-        const next = { ...previous };
-        if (abortedSourceId && abortedSourceId !== item.id && next[abortedSourceId]) {
-          next[abortedSourceId] = {
-            selectedKind: next[abortedSourceId].displayKind,
-            displayKind: next[abortedSourceId].displayKind,
-            pendingKind: undefined,
-            isLoading: false,
-            error: null,
-          };
-        }
-        next[item.id] = {
+      setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+        previous,
+        abortedSourceId,
+        item.id,
+        {
           selectedKind: variationKind,
           displayKind: variationKind,
           pendingKind: undefined,
           isLoading: false,
           error: null,
-        };
-        return next;
-      });
+        }
+      ));
       trackEvent('variation_cache_hit', {
         action: 'variation_select',
         mode: 'variation',
@@ -1057,26 +1112,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       variationKind,
     };
 
-    setVariationStates((previous) => {
-      const next = { ...previous };
-      if (abortedSourceId && abortedSourceId !== item.id && next[abortedSourceId]) {
-        next[abortedSourceId] = {
-          selectedKind: next[abortedSourceId].displayKind,
-          displayKind: next[abortedSourceId].displayKind,
-          pendingKind: undefined,
-          isLoading: false,
-          error: null,
-        };
-      }
-      next[item.id] = {
+    setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+      previous,
+      abortedSourceId,
+      item.id,
+      {
         selectedKind: variationKind,
         displayKind: previousState?.displayKind,
         pendingKind: variationKind,
         isLoading: true,
         error: null,
-      };
-      return next;
-    });
+      }
+    ));
 
     const startedAt = Date.now();
     const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
@@ -1136,12 +1183,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           error: null,
         },
       }));
-      activeVariationRequestRef.current = {
-        controller: null,
-        requestId,
-        sourceId: null,
-        variationKind: null,
-      };
+      activeVariationRequestRef.current = createIdleVariationRequest(requestId);
       saveRunState(runSnapshot, translationsRef.current, {
         sourceTranslationId: item.id,
         variationKind,
@@ -1190,12 +1232,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           error: errorValue instanceof Error ? errorValue.message : 'Could not create a variation right now.',
         },
       }));
-      activeVariationRequestRef.current = {
-        controller: null,
-        requestId,
-        sourceId: null,
-        variationKind: null,
-      };
+      activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
   }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotTelemetry, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
 
@@ -1643,93 +1680,93 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         </div>
       </ModalDialog>
 
-      {(isLoading || translations.length > 0 || error) && (
-        <div ref={resultsRef} className="w-full space-y-4 pt-2 md:pt-4 scroll-mt-6">
-          {submittedRadarText && (
-            <RouteErrorBoundary resetKey={submittedRadarText} fallback={null}>
-              <Suspense fallback={null}>
-                {(() => {
-                  const DemandRadarComponent = demandRadarLazy.getComponent();
-                  return (
-                    <DemandRadarComponent
-                      result={radarResult}
-                      inputText={submittedRadarText}
-                      onIgnoreSignal={ignoreSignal}
-                      isLoadingAI={isRadarLoadingAI}
-                    />
-                  );
-                })()}
-              </Suspense>
-            </RouteErrorBoundary>
-          )}
+      <div
+        ref={resultsRef}
+        className={(isLoading || translations.length > 0 || error) ? 'w-full space-y-4 pt-2 md:pt-4 scroll-mt-6' : 'w-full !my-0'}
+      >
+        {(isLoading || translations.length > 0 || error) && submittedRadarText && (
+          <RouteErrorBoundary resetKey={submittedRadarText} fallback={null}>
+            <Suspense fallback={null}>
+              {(() => {
+                const DemandRadarComponent = demandRadarLazy.getComponent();
+                return (
+                  <DemandRadarComponent
+                    result={radarResult}
+                    inputText={submittedRadarText}
+                    onIgnoreSignal={ignoreSignal}
+                    isLoadingAI={isRadarLoadingAI}
+                  />
+                );
+              })()}
+            </Suspense>
+          </RouteErrorBoundary>
+        )}
 
-          {isLoading && (
-            <div className="flex flex-col items-center justify-center space-y-3 text-gray-600 py-8 bg-white/70 rounded-2xl border border-gray-100">
-              <svg className="animate-spin h-8 w-8 text-action-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-              <span className="text-lg">{loadingMessage}</span>
-            </div>
-          )}
+        {isLoading && (
+          <div className="flex flex-col items-center justify-center space-y-3 text-gray-600 py-8 bg-white/70 rounded-2xl border border-gray-100">
+            <LoadingSpinner className="h-8 w-8" />
+            <span className="text-lg">{loadingMessage}</span>
+          </div>
+        )}
 
+        <div role="alert" aria-atomic="true" className={error ? 'w-full' : '!my-0'} data-testid="translator-error-region">
           {error && (
             <div className="w-full p-4 bg-red-100 border border-red-300 text-red-800 rounded-xl">
               <p><span className="font-bold">Oops!</span> {error}</p>
             </div>
           )}
-
-          {translations.length > 0 && !isLoading && (
-            <>
-              <h3 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h3>
-          <div className="space-y-4 pt-4">
-            {translations.map((item, index) => (
-              <React.Fragment key={item.id}>
-                <TranslationItem
-                  item={item}
-                  variationKinds={variationKinds}
-                  variationCache={variationCache[item.id] || {}}
-                  variationState={variationStates[item.id]}
-                  onVariationSelect={handleVariationSelect}
-                  onCopyTranslation={handleCopyTranslation}
-                  disableVariationControls={isActiveRunInterestMissing}
-                  variationDisabledMessage={isActiveRunInterestMissing ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
-                />
-                {((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
-                  <InFeedSupporterCard />
-                )}
-              </React.Fragment>
-            ))}
-          </div>
-          {!isLoading && (
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">
-              <button
-                type="button"
-                onClick={handleGenerateMore}
-                disabled={!canGenerateMore}
-                {...getTranslatorCaptureAttributes('get_more_ideas')}
-                className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
-              >
-                {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
-              </button>
-              <button
-                type="button"
-                onClick={handleShareTool}
-                {...getTranslatorCaptureAttributes('recommend_tool')}
-                className={`w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-semibold transition-all duration-300 border focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 ${hasCopiedShareLink
-                  ? 'bg-green-50 text-green-700 border-green-200'
-                  : 'bg-white text-sky-700 border-sky-200 hover:bg-sky-50'
-                  }`}
-              >
-                {hasCopiedShareLink ? <CheckIcon className="w-4 h-4" /> : <ShareIcon className="w-4 h-4" />}
-                {hasCopiedShareLink ? 'Link Copied!' : 'Recommend this tool'}
-              </button>
-            </div>
-          )}
-            </>
-          )}
         </div>
-      )}
+
+        {translations.length > 0 && !isLoading && (
+          <>
+            <h3 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h3>
+        <div className="space-y-4 pt-4">
+          {translations.map((item, index) => (
+            <React.Fragment key={item.id}>
+              <TranslationItem
+                item={item}
+                variationKinds={variationKinds}
+                variationCache={variationCache[item.id] || {}}
+                variationState={variationStates[item.id]}
+                onVariationSelect={handleVariationSelect}
+                onCopyTranslation={handleCopyTranslation}
+                disableVariationControls={isActiveRunInterestMissing}
+                variationDisabledMessage={isActiveRunInterestMissing ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
+              />
+              {((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
+                <InFeedSupporterCard />
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+        {!isLoading && (
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">
+            <button
+              type="button"
+              onClick={handleGenerateMore}
+              disabled={!canGenerateMore}
+              {...getTranslatorCaptureAttributes('get_more_ideas')}
+              className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
+            >
+              {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
+            </button>
+            <button
+              type="button"
+              onClick={handleShareTool}
+              {...getTranslatorCaptureAttributes('recommend_tool')}
+              className={`w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-full font-semibold transition-all duration-300 border focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 ${hasCopiedShareLink
+                ? 'bg-green-50 text-green-700 border-green-200'
+                : 'bg-white text-sky-700 border-sky-200 hover:bg-sky-50'
+                }`}
+            >
+              {hasCopiedShareLink ? <CheckIcon className="w-4 h-4" /> : <ShareIcon className="w-4 h-4" />}
+              {hasCopiedShareLink ? 'Link Copied!' : 'Recommend this tool'}
+            </button>
+          </div>
+        )}
+          </>
+        )}
+      </div>
 
       {shouldMountStickySubmit && (
         <div

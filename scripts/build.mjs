@@ -37,7 +37,10 @@ async function main() {
     });
     console.log(`Prerendered ${writtenFiles.length} HTML files and sitemap.xml`);
   } finally {
-    await fs.rm(SSR_DIR, { recursive: true, force: true });
+    await Promise.all([
+      fs.rm(SSR_DIR, { recursive: true, force: true }),
+      fs.rm(path.join(DIST_DIR, '.vite'), { recursive: true, force: true }),
+    ]);
   }
 
   // 4. Generate sw.js last so it hashes and precaches all prerendered route HTMLs

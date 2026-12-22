@@ -16,6 +16,7 @@ import {
 } from './geminiObservability.js';
 import { buildTranslationPrompt, buildVariationPrompt, systemInstruction } from './translationPrompt.js';
 import { verifyChallengeToken } from './challengeVerification.js';
+import { checkRateLimit } from './rateLimiter.js';
 
 const TRANSLATE_RATE_LIMIT_WINDOW_MS = 60_000;
 const VARIATION_BURST_WINDOW_MS = 10_000;
@@ -28,20 +29,6 @@ const MAX_TRANSLATION_ITEM_LENGTH = 1500;
 const MAX_INTEREST_LENGTH = 120;
 const MAX_PROMPT_EXISTING_TRANSLATIONS = 24;
 const MAX_TRANSLATION_OUTPUT_TOKENS = 1200;
-
-function checkRateLimit(log, key, maxRequests, windowMs) {
-  const now = Date.now();
-  const timestamps = log.get(key) || [];
-  const valid = timestamps.filter((timestamp) => now - timestamp < windowMs);
-
-  if (valid.length >= maxRequests) {
-    return { limited: true, wait: Math.ceil((windowMs - (now - valid[0])) / 1000) };
-  }
-
-  valid.push(now);
-  log.set(key, valid);
-  return { limited: false };
-}
 
 function noOpRateLimitLog() {}
 

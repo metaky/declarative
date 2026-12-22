@@ -5,6 +5,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createLazyComponent } from '../routes/clientRoutes.ts';
+import { ROUTES_BY_ID } from '../constants/routeManifest.js';
+import {
+  extractReferencedAssetHrefs,
+  injectRouteHtml,
+  resolveRouteModulepreloads,
+} from '../scripts/prerender.mjs';
 import {
   DEFAULT_FLIP_CARDS,
   createFlipDeckState,
@@ -26,10 +32,10 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
 ];
 
 // Unique content markers that belong exclusively to non-home routes or DemandRadarPanel
-// Note: constants/flipCards.json is intentionally shared between HomepageGuide (/) and BeforeAfterFlipCards (/learn).
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'LearningHub', marker: 'For neurodivergent nervous systems—especially those with a PDA profile' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
+  { name: 'flipCards.json (non-curated deck)', marker: 'The car leaves in five minutes.' },
   { name: 'OtherTools', marker: "Upload your child's IEP or 504 Plan" },
   { name: 'CoffeePage', marker: 'Make a donation' },
   { name: 'PrivacyPolicy', marker: 'Analytics & Session Recording Controls' },
@@ -166,6 +172,133 @@ test('route error recovery, reduced-motion fallback, lazy hash observer, hydrati
   assert.match(recentButtonMatch[0], /prefetchDemandRadar\(\)/);
 });
 
+test('resolveRouteModulepreloads collects transitive static imports safely and excludes legacy, entry, dynamic, and existing assets', () => {
+  const syntheticManifest = {
+    'index.html': {
+      file: 'assets/index-entry123.js',
+      name: 'index',
+      src: 'index.html',
+      isEntry: true,
+      dynamicImports: ['components/LearningHub.tsx'],
+    },
+    'index-legacy.html': {
+      file: 'assets/index-legacy-abc123.js',
+      name: 'index-legacy',
+      src: 'index-legacy.html',
+      isEntry: true,
+    },
+    'components/LearningHub.tsx': {
+      file: 'assets/LearningHub-aaa111.js',
+      name: 'LearningHub',
+      src: 'components/LearningHub.tsx',
+      isDynamicEntry: true,
+      imports: [
+        'index.html',
+        '_DemandRadarIcons-bbb222.js',
+        '_shared-already-in-html.js',
+        'components/LearningHub-legacy.tsx',
+      ],
+      dynamicImports: ['components/DemandRadarPanel.tsx', 'posthog.js'],
+    },
+    'components/LearningHub-legacy.tsx': {
+      file: 'assets/LearningHub-legacy-zzz999.js',
+      name: 'LearningHub-legacy',
+      src: 'components/LearningHub-legacy.tsx',
+      isDynamicEntry: true,
+    },
+    '_DemandRadarIcons-bbb222.js': {
+      file: 'assets/DemandRadarIcons-bbb222.js',
+      name: 'DemandRadarIcons',
+      imports: ['_StatusLabel-ccc333.js', 'components/LearningHub.tsx'],
+    },
+    '_StatusLabel-ccc333.js': {
+      file: 'assets/StatusLabel-ccc333.js',
+      name: 'StatusLabel',
+      // Intentional cycle back to DemandRadarIcons
+      imports: ['_DemandRadarIcons-bbb222.js', 'index.html'],
+      dynamicImports: ['components/DemandRadarPanel.tsx'],
+    },
+    '_shared-already-in-html.js': {
+      file: 'assets/shared-in-html-ddd444.js',
+      name: 'shared-in-html',
+    },
+    'components/DemandRadarPanel.tsx': {
+      file: 'assets/DemandRadarPanel-eee555.js',
+      name: 'DemandRadarPanel',
+      isDynamicEntry: true,
+    },
+    'posthog.js': {
+      file: 'assets/posthog-fff666.js',
+      name: 'posthog',
+      isDynamicEntry: true,
+    },
+  };
+
+  // Homepage route ('translator') never emits extra modulepreloads
+  assert.deepEqual(resolveRouteModulepreloads(syntheticManifest, 'translator'), []);
+
+  const templateHtml = [
+    '<!DOCTYPE html><html><head>',
+    '<!-- ROUTE_HEAD_START --><!-- ROUTE_HEAD_END -->',
+    '<script type="module" crossorigin src="/assets/index-entry123.js"></script>',
+    '<link rel="modulepreload" crossorigin href="/assets/shared-in-html-ddd444.js" />',
+    '<link rel="stylesheet" crossorigin href="/assets/index-style.css" />',
+    '</head><body><div id="root"><!-- SSR_OUTLET --></div></body></html>',
+  ].join('\n');
+
+  const existingHrefs = extractReferencedAssetHrefs(templateHtml);
+  assert.equal(existingHrefs.has('/assets/index-entry123.js'), true);
+  assert.equal(existingHrefs.has('/assets/shared-in-html-ddd444.js'), true);
+
+  const preloads = resolveRouteModulepreloads(syntheticManifest, 'learn', {
+    excludeHrefs: existingHrefs,
+  });
+
+  assert.deepEqual(preloads, [
+    '/assets/LearningHub-aaa111.js',
+    '/assets/DemandRadarIcons-bbb222.js',
+    '/assets/StatusLabel-ccc333.js',
+  ]);
+
+  // injectRouteHtml adds crossorigin modulepreload links for non-home routes and none for '/'
+  const learnHtml = injectRouteHtml(templateHtml, ROUTES_BY_ID.learn, '<main>Learn</main>', {
+    modulepreloads: preloads,
+  });
+  assert.match(
+    learnHtml,
+    /<link rel="modulepreload" crossorigin href="\/assets\/LearningHub-aaa111\.js" \/>/
+  );
+  assert.match(
+    learnHtml,
+    /<link rel="modulepreload" crossorigin href="\/assets\/DemandRadarIcons-bbb222\.js" \/>/
+  );
+  assert.match(
+    learnHtml,
+    /<link rel="modulepreload" crossorigin href="\/assets\/StatusLabel-ccc333\.js" \/>/
+  );
+
+  const homeHtml = injectRouteHtml(templateHtml, ROUTES_BY_ID.translator, '<main>Home</main>', {
+    modulepreloads: [],
+  });
+  const homeHeadMatch = homeHtml.match(
+    /<!--\s*ROUTE_HEAD_START\s*-->([\s\S]*?)<!--\s*ROUTE_HEAD_END\s*-->/
+  );
+  assert.ok(homeHeadMatch);
+  assert.equal(homeHeadMatch[1].includes('rel="modulepreload"'), false);
+
+  // Missing manifest entry fails fast with a clear error
+  assert.throws(
+    () => resolveRouteModulepreloads(syntheticManifest, 'support'),
+    /missing entry "components\/CoffeePage\.tsx" for route "support"/
+  );
+
+  // Unknown lazy route fails fast
+  assert.throws(
+    () => resolveRouteModulepreloads(syntheticManifest, 'unknown-route'),
+    /No manifest entry mapping configured for lazy route "unknown-route"/
+  );
+});
+
 test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the homepage entry bundle', async () => {
   const distDir = path.join(ROOT_DIR, 'dist');
   const distIndexPath = path.join(distDir, 'index.html');
@@ -238,17 +371,52 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
   assert.equal(swSource.includes('-legacy-'), false, 'dist/sw.js must exclude legacy chunks');
 
   // 4. Verify all 7 prerendered HTML files contain full route markup without Suspense fallbacks
+  //    and inject route modulepreload hints only on the 6 non-home routes
   const prerenderChecks = [
-    { file: 'index.html', expected: 'Statement to translate' },
-    { file: 'learn/index.html', expected: 'Why Language Matters: What is Declarative Language?' },
-    { file: 'other-tools/index.html', expected: 'Other Tools for the Community' },
-    { file: 'support/index.html', expected: 'Make a donation' },
-    { file: 'privacy/index.html', expected: 'Analytics &amp; Session Recording Controls' },
-    { file: 'terms/index.html', expected: 'Nature of the Service (Disclaimer)' },
-    { file: '404.html', expected: 'Page not found' },
+    { file: 'index.html', expected: 'Statement to translate', expectedPreloadPrefixes: [] },
+    {
+      file: 'learn/index.html',
+      expected: 'Why Language Matters: What is Declarative Language?',
+      expectedPreloadPrefixes: ['LearningHub-', 'DemandRadarIcons-'],
+    },
+    {
+      file: 'other-tools/index.html',
+      expected: 'Other Tools for the Community',
+      expectedPreloadPrefixes: ['OtherTools-'],
+    },
+    {
+      file: 'support/index.html',
+      expected: 'Make a donation',
+      expectedPreloadPrefixes: ['CoffeePage-'],
+    },
+    {
+      file: 'privacy/index.html',
+      expected: 'Analytics &amp; Session Recording Controls',
+      expectedPreloadPrefixes: ['PrivacyPolicy-'],
+    },
+    {
+      file: 'terms/index.html',
+      expected: 'Nature of the Service (Disclaimer)',
+      expectedPreloadPrefixes: ['TermsOfService-'],
+    },
+    {
+      file: '404.html',
+      expected: 'Page not found',
+      expectedPreloadPrefixes: ['NotFound-'],
+    },
   ];
 
-  for (const { file, expected } of prerenderChecks) {
+  // Verify dist/.vite manifest metadata directory was cleaned up after prerendering
+  await assert.rejects(
+    () => fs.access(path.join(distDir, '.vite')),
+    { code: 'ENOENT' },
+    'dist/.vite build metadata directory should be removed after prerendering'
+  );
+
+  const modulepreloadRegex =
+    /<link\s+rel="modulepreload"\s+crossorigin\s+href="(\/assets\/[^"]+)"\s*\/>/g;
+
+  for (const { file, expected, expectedPreloadPrefixes } of prerenderChecks) {
     const html = await fs.readFile(path.join(distDir, file), 'utf8');
     assert.ok(
       html.includes(expected),
@@ -259,5 +427,53 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
       false,
       `Prerendered ${file} must render synchronous route markup, not Suspense fallback`
     );
+
+    const preloadHrefs = [...html.matchAll(modulepreloadRegex)].map((m) => m[1]);
+
+    if (expectedPreloadPrefixes.length === 0) {
+      assert.equal(
+        html.includes('rel="modulepreload"'),
+        false,
+        `Homepage ${file} must not include route modulepreload links`
+      );
+      continue;
+    }
+
+    assert.ok(
+      preloadHrefs.length >= expectedPreloadPrefixes.length,
+      `Expected at least ${expectedPreloadPrefixes.length} modulepreload links in ${file}, found: ${JSON.stringify(preloadHrefs)}`
+    );
+
+    for (const prefix of expectedPreloadPrefixes) {
+      const expectedChunk = modernJsFiles.find((name) => name.startsWith(prefix));
+      assert.ok(expectedChunk, `Expected modern chunk starting with "${prefix}" in dist/assets/`);
+      assert.ok(
+        preloadHrefs.includes(`/assets/${expectedChunk}`),
+        `Expected ${file} to include modulepreload for /assets/${expectedChunk}, found: ${JSON.stringify(preloadHrefs)}`
+      );
+    }
+
+    for (const href of preloadHrefs) {
+      assert.equal(
+        href.includes(modernEntry),
+        false,
+        `${file} must not duplicate entry chunk ${modernEntry} as a modulepreload`
+      );
+      assert.equal(
+        /legacy/i.test(href),
+        false,
+        `${file} must not preload legacy chunk ${href}`
+      );
+      assert.equal(
+        /posthog/i.test(href),
+        false,
+        `${file} must not preload posthog chunk ${href}`
+      );
+      const assetName = href.replace(/^\/assets\//, '');
+      assert.ok(
+        assetFiles.includes(assetName),
+        `Preloaded asset ${href} in ${file} must exist in dist/assets/`
+      );
+    }
   }
 });

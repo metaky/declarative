@@ -1,5 +1,5 @@
 import React from 'react';
-import flipCardsData from '../constants/flipCards.json';
+import { HOMEPAGE_EXAMPLES } from '../constants/homepageExamples';
 import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
 import { NAMED_TONE_GUIDES, type ToneName } from '../constants/tones';
 import { AppLink } from './AppLink';
@@ -12,29 +12,6 @@ import {
 } from './icons/Icons';
 import { StatusLabel } from './ui/StatusLabel';
 import { TEXT_LINK_BASE_CLASS } from './ui/TextLink';
-
-interface FlipCardEntry {
-  readonly id: string;
-  readonly category: string;
-  readonly before: string;
-  readonly after: string;
-  readonly whyItWorks: string;
-}
-
-const CURATED_EXAMPLE_IDS = [
-  'shoes-by-door',
-  'stop-yelling',
-  'clean-your-room',
-  'eat-your-dinner',
-] as const;
-
-const FLIP_CARDS_BY_ID = new Map<string, FlipCardEntry>(
-  (flipCardsData as FlipCardEntry[]).map((card) => [card.id, card])
-);
-
-const CURATED_EXAMPLES: FlipCardEntry[] = CURATED_EXAMPLE_IDS.map((id) =>
-  FLIP_CARDS_BY_ID.get(id)
-).filter((card): card is FlipCardEntry => Boolean(card));
 
 const TONE_GUIDE_ICONS: Record<Exclude<ToneName, 'Default'>, React.FC<{ className?: string }>> = {
   Straightforward: AlignLeftIcon,
@@ -99,7 +76,7 @@ export const HomepageGuide: React.FC = () => {
           Before and after examples
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {CURATED_EXAMPLES.map((example) => (
+          {HOMEPAGE_EXAMPLES.map((example) => (
             <article
               key={example.id}
               className="rounded-2xl border border-gray-200 bg-gray-50/60 p-5 flex flex-col justify-between space-y-3"
