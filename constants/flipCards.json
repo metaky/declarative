@@ -1,5 +1,15 @@
 [
   {
+    "id": "turn-off-immediately",
+    "category": "Screens & Transitions",
+    "before": "Turn that off immediately!",
+    "beforeSignals": ["imperative", "urgency"],
+    "after": "Screens go off at seven — ten minutes left.",
+    "whyItWorks": "States the boundary and the time; 'immediately' just starts a negotiation.",
+    "demandBefore": 85,
+    "demandAfter": 15
+  },
+  {
     "id": "shoes-by-door",
     "category": "Mornings",
     "before": "Put your shoes on now!",
@@ -98,16 +108,6 @@
     "whyItWorks": "Same information, zero command — the sink does the asking.",
     "demandBefore": 65,
     "demandAfter": 5
-  },
-  {
-    "id": "turn-off-immediately",
-    "category": "Screens & Transitions",
-    "before": "Turn that off immediately!",
-    "beforeSignals": ["imperative", "urgency"],
-    "after": "Screens go off at seven — ten minutes left.",
-    "whyItWorks": "States the boundary and the time; 'immediately' just starts a negotiation.",
-    "demandBefore": 85,
-    "demandAfter": 15
   },
   {
     "id": "get-dressed-leaving",

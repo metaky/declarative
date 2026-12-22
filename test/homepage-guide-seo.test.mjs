@@ -224,4 +224,16 @@ test('Prerendered dist/index.html meets 350-750 visible body word target and ver
       `Visible DOM missing FAQPage answer: ${entity.acceptedAnswer.text}`
     );
   }
+
+  // Ensure the default prerendered card on /learn does not duplicate any homepage example
+  const distLearnPath = path.join(ROOT_DIR, 'dist', 'learn', 'index.html');
+  const learnHtml = await fs.readFile(distLearnPath, 'utf8');
+  const decodedLearnHtml = decodeHtmlEntities(learnHtml);
+  for (const example of HOMEPAGE_EXAMPLES) {
+    assert.equal(
+      decodedLearnHtml.includes(example.after),
+      false,
+      `Prerendered /learn should not duplicate homepage example "${example.id}" (${example.after})`
+    );
+  }
 });

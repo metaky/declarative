@@ -25,6 +25,7 @@ test('Flip Cards Starter Deck - ships 16 valid cards covering all 8 starter + 8 
   assert.equal(DEFAULT_FLIP_CARDS.length, 16);
 
   const expectedBefores = [
+    'Turn that off immediately!',
     'Put your shoes on now!',
     'Stop yelling!',
     'Clean your room!',
@@ -35,7 +36,6 @@ test('Flip Cards Starter Deck - ships 16 valid cards covering all 8 starter + 8 
     'Go to bed right now.',
     'Do your homework right now.',
     'Go brush your teeth!',
-    'Turn that off immediately!',
     "Get dressed, we're leaving!",
     'Stop whining!',
     'Help me set the table this instant!',
@@ -53,7 +53,7 @@ test('Test Case 1: Clicking a card flips it; the back shows the correct "after" 
   assert.equal(state.currentIndex, 0);
 
   const vmBefore = getFlipCardViewModel(state, false);
-  assert.equal(vmBefore.currentCard.before, 'Put your shoes on now!');
+  assert.equal(vmBefore.currentCard.before, 'Turn that off immediately!');
   assert.equal(vmBefore.frontFaceAriaHidden, false);
   assert.equal(vmBefore.backFaceAriaHidden, true);
 
@@ -63,17 +63,17 @@ test('Test Case 1: Clicking a card flips it; the back shows the correct "after" 
   assert.equal(state.currentIndex, 0, 'Flipping a card must not advance the deck');
 
   const vmAfter = getFlipCardViewModel(state, false);
-  assert.equal(vmAfter.currentCard.after, 'Shoes are waiting by the door.');
+  assert.equal(vmAfter.currentCard.after, 'Screens go off at seven — ten minutes left.');
   assert.equal(
     vmAfter.currentCard.whyItWorks,
-    "Notices what's ready instead of commanding — nothing to push against."
+    "States the boundary and the time; 'immediately' just starts a negotiation."
   );
   assert.equal(vmAfter.frontFaceAriaHidden, true);
   assert.equal(vmAfter.backFaceAriaHidden, false);
   assert.ok(
-    vmAfter.liveAnnouncement.includes('Shoes are waiting by the door.') &&
+    vmAfter.liveAnnouncement.includes('Screens go off at seven — ten minutes left.') &&
       vmAfter.liveAnnouncement.includes(
-        "Notices what's ready instead of commanding — nothing to push against."
+        "States the boundary and the time; 'immediately' just starts a negotiation."
       ),
     'Screen reader live announcement must announce the newly revealed face'
   );
