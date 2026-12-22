@@ -1,3 +1,5 @@
+import { buildHomepageFaqJsonLd } from './homepageFaq.js';
+
 export const CANONICAL_ORIGIN = 'https://declarativeapp.org';
 export const SITE_NAME = 'Declarative';
 export const DEFAULT_OG_IMAGE = `${CANONICAL_ORIGIN}/og-image.png`;
@@ -63,6 +65,7 @@ export const ROUTES = [
           },
           author: PUBLISHER_PERSON,
         },
+        buildHomepageFaqJsonLd(),
       ],
     },
   },

@@ -5,6 +5,7 @@ import { Header } from './components/Header';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
 import { Translator } from './components/Translator';
+import { HomepageGuide } from './components/HomepageGuide';
 import { Footer } from './components/Footer';
 import { Onboarding } from './components/Onboarding';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
@@ -290,6 +291,7 @@ const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
                 onClearHistory={handleClearHistory}
                 onTranslationSubmit={handleTranslationSubmit}
               />
+              <HomepageGuide />
             </div>
           )}
           {currentRoute !== 'translator' && (

@@ -26,10 +26,10 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
 ];
 
 // Unique content markers that belong exclusively to non-home routes or DemandRadarPanel
+// Note: constants/flipCards.json is intentionally shared between HomepageGuide (/) and BeforeAfterFlipCards (/learn).
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'LearningHub', marker: 'For neurodivergent nervous systems—especially those with a PDA profile' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
-  { name: 'flipCards.json', marker: 'Shoes are waiting by the door.' },
   { name: 'OtherTools', marker: "Upload your child's IEP or 504 Plan" },
   { name: 'CoffeePage', marker: 'Make a donation' },
   { name: 'PrivacyPolicy', marker: 'Analytics & Session Recording Controls' },
