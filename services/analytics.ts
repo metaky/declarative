@@ -350,6 +350,60 @@ export const identifyUser = (userId: string, properties?: Record<string, any>) =
   }
 };
 
+export type TranslatorActionId =
+  | 'get_ideas'
+  | 'tone_select'
+  | 'toggle_fewer_words'
+  | 'get_more_ideas'
+  | 'variation_select'
+  | 'copy_translation'
+  | 'example_prompt_select'
+  | 'starter_interest_select'
+  | 'open_history'
+  | 'recommend_tool';
+
+export interface TranslatorCaptureAttributeDetails {
+  tone?: string;
+  variationKind?: string;
+  trigger?: string;
+  source?: string;
+  exampleId?: string;
+  starterInterest?: string;
+}
+
+/**
+ * Builds stable, language-independent PostHog autocapture attributes
+ * (`data-ph-capture-attribute-*`) so funnel tracking stays canonical even when
+ * browser auto-translation rewrites visible button text.
+ */
+export const getTranslatorCaptureAttributes = (
+  action: TranslatorActionId,
+  details?: TranslatorCaptureAttributeDetails
+): Record<string, string> => {
+  const attrs: Record<string, string> = {
+    'data-ph-capture-attribute-action': action,
+  };
+  if (details?.tone) {
+    attrs['data-ph-capture-attribute-tone'] = details.tone;
+  }
+  if (details?.variationKind) {
+    attrs['data-ph-capture-attribute-variation-kind'] = details.variationKind;
+  }
+  if (details?.trigger) {
+    attrs['data-ph-capture-attribute-trigger'] = details.trigger;
+  }
+  if (details?.source) {
+    attrs['data-ph-capture-attribute-source'] = details.source;
+  }
+  if (details?.exampleId) {
+    attrs['data-ph-capture-attribute-example-id'] = details.exampleId;
+  }
+  if (details?.starterInterest) {
+    attrs['data-ph-capture-attribute-starter-interest'] = details.starterInterest;
+  }
+  return attrs;
+};
+
 /**
  * Tracks a custom event in PostHog.
  * @param eventName - The name of the event to track.

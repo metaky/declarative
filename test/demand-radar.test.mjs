@@ -459,7 +459,7 @@ test('Demand Radar - Translator resets ignored flags on prompt changes and Deman
   // Selecting an example prompt updates draft input only without clearing ignored flags on the active statement
   const examplePromptsBlock = translatorSource.match(/examplePrompts\.map\(\(prompt\) => \([\s\S]*?\)\)\}/);
   assert.ok(examplePromptsBlock, 'Expected examplePrompts.map block');
-  assert.match(examplePromptsBlock[0], /onClick=\{\(\) => setInputValue\(prompt\.inputText\)\}/);
+  assert.match(examplePromptsBlock[0], /onClick=\{\(\) => \{\s*setInputValue\(prompt\.inputText\);/);
   assert.doesNotMatch(examplePromptsBlock[0], /clearIgnored\(/);
 
   // DemandRadarPanel ignore button label reflects per-statement scope
@@ -1303,4 +1303,80 @@ test('useDemandRadar session analyzer - Caches signals, deduplicates, isolates i
   const mergedProto = mergeWithAiSignals(protoBaseline, 'constructor', {}, new Set());
   assert.equal(mergedProto.signals.length, 0);
   assert.deepEqual(mergedProto, protoBaseline);
+});
+
+test('Demand Radar handler - Returns empty signals without calling Gemini for Latin-script and non-Latin non-English payloads', async () => {
+  let geminiCalls = 0;
+  const redis = createFakeRedis();
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCalls += 1;
+          return { text: '[]' };
+        },
+      },
+    }),
+  });
+
+  const nonEnglishPayloads = [
+    'Doe je schoenen aan',
+    'Ruim je speelgoed op in je kamer',
+    'Zieh deine Schuhe an',
+    'Mets tes chaussures',
+    'Ponte los zapatos',
+    'Tag dine sko på',
+    'תנעל את הנעליים עכשיו',
+    '快去刷牙睡觉',
+  ];
+
+  for (const text of nonEnglishPayloads) {
+    const res = createMockRes();
+    await handler({ body: { text }, ip: '127.0.0.1' }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { signals: [] });
+  }
+
+  assert.equal(geminiCalls, 0, 'Expected zero Gemini calls for non-English payloads');
+  assert.equal(redis.calls.get.length, 0, 'Expected zero Redis reads for non-English payloads');
+  assert.equal(redis.calls.set.length, 0, 'Expected zero Redis writes for non-English payloads');
+});
+
+test('useDemandRadar session analyzer - Skips /api/demand-radar fetch for Latin-script and non-Latin non-English inputs', async () => {
+  const { createDemandRadarSessionAnalyzer } = await loadUseDemandRadarModule();
+  let fetchCount = 0;
+
+  const analyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      fetchCount += 1;
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ signals: [] }),
+      };
+    },
+  });
+
+  const nonEnglishInputs = [
+    'Doe je schoenen aan',
+    'Stop met rennen in huis',
+    'Räum dein Zimmer auf',
+    'Range ta chambre',
+    'Recoge tus juguetes',
+    'Ryd op på dit værelse',
+    'תנעל את הנעליים עכשיו',
+    '把玩具收起来',
+  ];
+
+  for (const input of nonEnglishInputs) {
+    const scan = scanDemand(input);
+    assert.equal(scan.isNonEnglish, true, `Expected scanDemand("${input}") to flag isNonEnglish: true`);
+    assert.equal(scan.signals.length, 0);
+    await analyzer.analyzeSubmittedText(input);
+  }
+
+  assert.equal(fetchCount, 0, 'Expected zero /api/demand-radar requests for non-English inputs');
 });
