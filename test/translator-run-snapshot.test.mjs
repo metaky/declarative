@@ -201,7 +201,7 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   // Late AI Demand Radar results refresh activeRunSnapshot.demandSignals for the active run text only
   assert.match(
     source,
-    /useEffect\(\(\) => \{\s*setActiveRunSnapshot\(\(current\) => \{[\s\S]*?Object\.hasOwn\(aiSignalsByText, activeText\)[\s\S]*?computeMergedDemandSignalCategories\(\s*activeText,\s*aiSignalsByText,\s*ignoredKeysRef\.current\s*\)[\s\S]*?\}\);\s*\}, \[aiSignalsByText\]\);/
+    /useEffect\(\(\) => \{\s*setActiveRunSnapshot\(\(current\) => \{[\s\S]*?Object\.hasOwn\(aiSignalsByText, activeText\)[\s\S]*?const effectiveIgnoredKeys =\s*debouncedTextRef\.current\.trim\(\) === activeText \? ignoredKeysRef\.current : new Set<string>\(\);[\s\S]*?computeMergedDemandSignalCategories\(\s*activeText,\s*aiSignalsByText,\s*effectiveIgnoredKeys\s*\)[\s\S]*?\}\);\s*\}, \[aiSignalsByText\]\);/
   );
 
   // Restoring history must merge cached AI signals with scanDemand without leaking prior-draft ignoredKeysRef

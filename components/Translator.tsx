@@ -514,10 +514,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       if (!Object.hasOwn(aiSignalsByText, activeText)) {
         return current;
       }
+      const effectiveIgnoredKeys =
+        debouncedTextRef.current.trim() === activeText ? ignoredKeysRef.current : new Set<string>();
       const nextCategories = computeMergedDemandSignalCategories(
         activeText,
         aiSignalsByText,
-        ignoredKeysRef.current
+        effectiveIgnoredKeys
       );
       const unchanged =
         nextCategories.length === current.demandSignals.length &&
