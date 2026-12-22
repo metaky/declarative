@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { DemandRadarResult, DemandSignal } from '../services/demandRadar';
 import { scanDemand, calculateDemandScore, CATEGORY_METADATA } from '../services/demandRadar';
+import { fetchChallengeToken } from '../services/geminiService';
 
 const DEFAULT_MAX_SESSION_CACHE_ENTRIES = 200;
 
 export interface DemandRadarSessionAnalyzerOptions {
   fetchFn?: typeof fetch;
+  fetchChallengeTokenFn?: () => Promise<string | null> | string | null;
   onResult?: (trimmed: string, signals: DemandSignal[]) => void;
   onLoadingChange?: (isLoading: boolean) => void;
   onInFlightChange?: (inFlightTexts: ReadonlySet<string>) => void;
@@ -13,12 +15,16 @@ export interface DemandRadarSessionAnalyzerOptions {
 }
 
 export function createDemandRadarSessionAnalyzer({
-  fetchFn = (input, init) => fetch(input, init),
+  fetchFn,
+  fetchChallengeTokenFn,
   onResult,
   onLoadingChange,
   onInFlightChange,
   maxSessionCacheEntries = DEFAULT_MAX_SESSION_CACHE_ENTRIES,
 }: DemandRadarSessionAnalyzerOptions = {}) {
+  const resolvedFetch: typeof fetch = fetchFn ?? ((input, init) => fetch(input, init));
+  const resolvedFetchChallengeToken =
+    fetchChallengeTokenFn ?? (fetchFn ? undefined : () => fetchChallengeToken());
   const sessionCache = new Map<string, DemandSignal[]>();
   const inFlightRequests = new Map<string, Promise<void>>();
 
@@ -53,9 +59,19 @@ export function createDemandRadarSessionAnalyzer({
       onInFlightChange?.(new Set(inFlightRequests.keys()));
       onLoadingChange?.(true);
 
-      const response = await fetchFn('/api/demand-radar', {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (resolvedFetchChallengeToken) {
+        const tokenOrPromise = resolvedFetchChallengeToken();
+        const challengeId =
+          tokenOrPromise && typeof (tokenOrPromise as Promise<string | null>).then === 'function'
+            ? await tokenOrPromise
+            : (tokenOrPromise as string | null);
+        headers['X-Challenge-Id'] = challengeId || '';
+      }
+
+      const response = await resolvedFetch('/api/demand-radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: trimmed }),
       });
 
