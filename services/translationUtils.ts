@@ -1,19 +1,6 @@
-import type { Translation, VariationCache, VariationHistoryMap, VariationKind } from '../types';
+import type { ActiveVariationRequest, Translation, VariationCache, VariationHistoryMap, VariationPanelState } from '../types';
 
-export interface VariationPanelState {
-  selectedKind?: VariationKind;
-  displayKind?: VariationKind;
-  pendingKind?: VariationKind;
-  isLoading: boolean;
-  error: string | null;
-}
-
-export interface ActiveVariationRequest {
-  controller: AbortController | null;
-  requestId: number;
-  sourceId: string | null;
-  variationKind: VariationKind | null;
-}
+export type { ActiveVariationRequest, VariationPanelState };
 
 export const createIdleVariationRequest = (requestId = 0): ActiveVariationRequest => ({
   controller: null,

@@ -17,10 +17,8 @@ import {
   countSavedVariationSets,
   createEntityId,
   createIdleVariationRequest,
-  type ActiveVariationRequest,
-  type VariationPanelState,
 } from '../services/translationUtils';
-import type { HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationHistoryMap } from '../types';
+import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationPanelState } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
@@ -35,6 +33,7 @@ import {
   useDemandRadar,
   waitForAiDemandSignals,
 } from '../hooks/useDemandRadar';
+import { useTranslatorState } from '../hooks/useTranslatorState';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
 import { ModalDialog } from './ModalDialog';
 import { PrimaryButton } from './ui/PrimaryButton';
@@ -60,15 +59,6 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ className }) => (
     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
   </svg>
 );
-
-interface ActiveRunSnapshot {
-  readonly runId: string;
-  readonly imperativeText: string;
-  readonly tone: string;
-  readonly interest?: string;
-  readonly useFewerWords: boolean;
-  readonly demandSignals: readonly string[];
-}
 
 interface CopyButtonProps {
   text: string;
@@ -348,26 +338,46 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
 
 export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, onClearHistory, onTranslationSubmit }) => {
   const { announcePolite, announceAssertive } = useLiveAnnouncement();
-  const [inputValue, setInputValue] = useState('');
-  const prevInputLengthRef = useRef(0);
-  const [translations, setTranslations] = useState<Translation[]>([]);
-  const translationsRef = useRef<Translation[]>(translations);
-  translationsRef.current = translations;
-  const [isLoading, setIsLoading] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState(LOADING_MESSAGES[0]);
-  const [isGeneratingMore, setIsGeneratingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [tone, setTone] = useState(TONE_OPTIONS[0].name);
+  const {
+    inputValue,
+    setInputValue,
+    translations,
+    setTranslations,
+    translationsRef,
+    isLoading,
+    setIsLoading,
+    loadingMessage,
+    setLoadingMessage,
+    isGeneratingMore,
+    setIsGeneratingMore,
+    error,
+    setError,
+    tone,
+    setTone,
+    interest,
+    setInterest,
+    useFewerWords,
+    setUseFewerWords,
+    activeRunSnapshot,
+    setActiveRunSnapshot,
+    activeRunIdRef,
+    variationCache,
+    setVariationCache,
+    variationStates,
+    setVariationStates,
+    submittedRadarText,
+    setSubmittedRadarText,
+    previousSubmission,
+    setPreviousSubmission,
+    activeTranslateRequestRef,
+    activeMoreIdeasRequestRef,
+    activeVariationRequestRef,
+  } = useTranslatorState();
+  const prevInputLengthRef = useRef(inputValue.length);
   const [hasCopiedShareLink, setHasCopiedShareLink] = useState(false);
   const [openToneHelp, setOpenToneHelp] = useState<string | null>(null);
   const [supportsHover, setSupportsHover] = useState(false);
   const [isStickySubmitActive, setIsStickySubmitActive] = useState(false);
-  const [activeRunSnapshot, setActiveRunSnapshot] = useState<ActiveRunSnapshot | null>(null);
-  const activeRunIdRef = useRef<string | null>(null);
-  activeRunIdRef.current = activeRunSnapshot?.runId ?? null;
-  const [variationCache, setVariationCache] = useState<VariationHistoryMap>({});
-  const [variationStates, setVariationStates] = useState<Record<string, VariationPanelState>>({});
-  const [submittedRadarText, setSubmittedRadarText] = useState('');
   const {
     radarResult,
     liveRadarResult,
@@ -388,11 +398,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const aiSignalsByTextRef = useRef(aiSignalsByText);
   aiSignalsByTextRef.current = aiSignalsByText;
 
-  const [interest, setInterest] = useState('');
   const [recentInterests, setRecentInterests] = useState<string[]>([]);
-
-  const [useFewerWords, setUseFewerWords] = useState(false);
-  const [previousSubmission, setPreviousSubmission] = useState<PreviousSubmission | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -412,14 +418,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
   const toneHelpPointerIntentRef = useRef(false);
-  const activeMoreIdeasRequestRef = useRef<{
-    controller: AbortController | null;
-    requestId: number;
-  }>({
-    controller: null,
-    requestId: 0,
-  });
-  const activeVariationRequestRef = useRef<ActiveVariationRequest>(createIdleVariationRequest(0));
 
   useEffect(() => {
     const prevLength = prevInputLengthRef.current;
@@ -548,13 +546,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     return () => {
       document.removeEventListener('pointerdown', handlePointerDownOutsideToneHelp);
       document.removeEventListener('keydown', handleEscape);
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      activeMoreIdeasRequestRef.current.controller?.abort();
-      activeVariationRequestRef.current.controller?.abort();
     };
   }, []);
 
@@ -764,6 +755,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
     setSubmittedRadarText(requestText);
     const nextRunId = createEntityId('history');
+    const translateRequestId = activeTranslateRequestRef.current.requestId + 1;
+    activeTranslateRequestRef.current = { requestId: translateRequestId };
     cancelActiveMoreIdeasRequest();
     setIsGeneratingMore(false);
     activeRunIdRef.current = null;
@@ -818,6 +811,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         useFewerWords,
         demandSignals: baseTelemetry.demandSignalCategories,
       });
+      if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+        return;
+      }
       setPreviousSubmission(currentSubmission);
       const snapshotDemandSignals = computeMergedDemandSignalCategories(
         requestText,
@@ -833,6 +829,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         demandSignals: Object.freeze(snapshotDemandSignals),
       });
       activeRunIdRef.current = nextSnapshot.runId;
+      translationsRef.current = results;
       setTranslations(results);
       incrementLifetimeTranslationCount();
       setActiveRunSnapshot(nextSnapshot);
@@ -847,23 +844,28 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       avgOutputWordCount = calculateAvgOutputWordCount(results);
     } catch (e: unknown) {
       errorType = getTranslationErrorType(e);
+      if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+        return;
+      }
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
-      trackEvent('translation_completed', {
-        action: 'get_ideas',
-        outcome,
-        trigger,
-        ...baseProps,
-        suggestion_count: suggestionCount,
-        avg_output_word_count: avgOutputWordCount,
-        duration_ms: Math.max(0, Date.now() - startedAt),
-        is_rephrase: rephraseTelemetry.is_rephrase,
-        rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
-        ...(errorType ? { error_type: errorType } : {}),
-      });
-      setIsLoading(false);
+      if (activeTranslateRequestRef.current.requestId === translateRequestId) {
+        trackEvent('translation_completed', {
+          action: 'get_ideas',
+          outcome,
+          trigger,
+          ...baseProps,
+          suggestion_count: suggestionCount,
+          avg_output_word_count: avgOutputWordCount,
+          duration_ms: Math.max(0, Date.now() - startedAt),
+          is_rephrase: rephraseTelemetry.is_rephrase,
+          rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
+          ...(errorType ? { error_type: errorType } : {}),
+        });
+        setIsLoading(false);
+      }
     }
-  }, [analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, submittedRadarText, tone, useFewerWords]);
+  }, [activeRunIdRef, activeTranslateRequestRef, analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, setActiveRunSnapshot, setError, setIsGeneratingMore, setIsLoading, setLoadingMessage, setPreviousSubmission, setSubmittedRadarText, setTranslations, submittedRadarText, tone, translationsRef, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
   const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
@@ -1033,12 +1035,17 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       demandSignals: Object.freeze(restoredDemandSignals),
     });
 
+    activeTranslateRequestRef.current = {
+      requestId: activeTranslateRequestRef.current.requestId + 1,
+    };
     cancelActiveMoreIdeasRequest();
     cancelActiveVariationRequest(false);
     activeRunIdRef.current = restoredSnapshot.runId;
+    const clonedTranslations = cloneTranslations(item.translations);
+    translationsRef.current = clonedTranslations;
     setInputValue(item.imperativeText);
     setSubmittedRadarText(item.imperativeText);
-    setTranslations(cloneTranslations(item.translations));
+    setTranslations(clonedTranslations);
     setTone(resolvedTone);
     setInterest(item.interest || '');
     setUseFewerWords(resolvedUseFewerWords);
