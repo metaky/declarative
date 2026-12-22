@@ -21,7 +21,7 @@ export const TextLink: React.FC<TextLinkProps> = ({
   ...rest
 }) => {
   const combinedClassName = `${TEXT_LINK_BASE_CLASS} ${className}`.trim();
-  const isInternal = !external && href.startsWith('/');
+  const isInternal = !external && href.startsWith('/') && !href.startsWith('//');
 
   if (isInternal) {
     return (

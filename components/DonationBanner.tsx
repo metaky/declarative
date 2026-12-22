@@ -283,7 +283,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('small', 3)}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
               >
                 $3
               </a>
@@ -292,7 +292,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('large', 8)}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-bold rounded-lg transition-colors"
               >
                 $8
               </a>
@@ -301,7 +301,7 @@ export const DonationBanner: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => handleOneTimeOptionClick('custom')}
-                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-950 border border-amber-200 text-xs font-semibold rounded-lg transition-colors"
+                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-700 hover:text-white text-amber-950 border border-amber-200 text-xs font-semibold rounded-lg transition-colors"
               >
                 Custom
               </a>
