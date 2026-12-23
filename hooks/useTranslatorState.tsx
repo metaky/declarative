@@ -17,8 +17,9 @@ import type {
 import { createIdleVariationRequest } from '../services/translationUtils';
 import type { DemandSignal } from '../services/demandRadar';
 import type { PreviousSubmission } from '../services/rephraseTelemetry';
-import { TONE_DEFINITIONS } from '../constants/tones';
+import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
 import {
+  VALID_TONE_NAMES,
   loadTranslatorSessionState,
   saveTranslatorSessionState,
 } from '../services/translatorSessionStorage';
@@ -37,6 +38,36 @@ export interface ActiveTranslateRequest {
 export interface ActiveMoreIdeasRequest {
   controller: AbortController | null;
   requestId: number;
+}
+
+export interface TranslatorPrefillOptions {
+  inputValue: string;
+  tone?: ToneName;
+  interest?: string;
+  useFewerWords?: boolean;
+}
+
+export interface NormalizedTranslatorPrefill {
+  inputValue: string;
+  tone: string;
+  interest: string;
+  useFewerWords: boolean;
+}
+
+export function normalizeTranslatorPrefill(
+  options: TranslatorPrefillOptions
+): NormalizedTranslatorPrefill {
+  const resolvedTone =
+    typeof options.tone === 'string' && VALID_TONE_NAMES.has(options.tone)
+      ? options.tone
+      : TONE_DEFINITIONS[0].name;
+
+  return {
+    inputValue: options.inputValue,
+    tone: resolvedTone,
+    interest: resolvedTone === 'Interest Based' ? (options.interest ?? '') : '',
+    useFewerWords: Boolean(options.useFewerWords),
+  };
 }
 
 export type { ActiveVariationRequest };
@@ -75,6 +106,7 @@ export interface TranslatorStateContextValue {
   activeTranslateRequestRef: React.MutableRefObject<ActiveTranslateRequest>;
   activeMoreIdeasRequestRef: React.MutableRefObject<ActiveMoreIdeasRequest>;
   activeVariationRequestRef: React.MutableRefObject<ActiveVariationRequest>;
+  prefillTranslator: (options: TranslatorPrefillOptions) => void;
 }
 
 export const TranslatorStateContext = createContext<TranslatorStateContextValue | null>(null);
@@ -228,6 +260,38 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     setIgnoredKeys((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
+  const prefillTranslator = useCallback((options: TranslatorPrefillOptions) => {
+    activeMoreIdeasRequestRef.current.controller?.abort();
+    activeMoreIdeasRequestRef.current = {
+      controller: null,
+      requestId: activeMoreIdeasRequestRef.current.requestId + 1,
+    };
+
+    activeVariationRequestRef.current.controller?.abort();
+    activeVariationRequestRef.current = createIdleVariationRequest(
+      activeVariationRequestRef.current.requestId + 1
+    );
+
+    activeTranslateRequestRef.current.requestId += 1;
+
+    const next = normalizeTranslatorPrefill(options);
+    translationsRef.current = [];
+    activeRunIdRef.current = null;
+    setInputValue(next.inputValue);
+    setTone(next.tone);
+    setInterest(next.interest);
+    setUseFewerWords(next.useFewerWords);
+    setTranslations([]);
+    setIsLoading(false);
+    setIsGeneratingMore(false);
+    setError(null);
+    setActiveRunSnapshot(null);
+    setVariationCache({});
+    setVariationStates({});
+    setSubmittedRadarText('');
+    setPreviousSubmission(null);
+  }, []);
+
   const translatorValue = useMemo<TranslatorStateContextValue>(() => ({
     inputValue,
     setInputValue,
@@ -262,6 +326,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     activeTranslateRequestRef,
     activeMoreIdeasRequestRef,
     activeVariationRequestRef,
+    prefillTranslator,
   }), [
     inputValue,
     translations,
@@ -277,6 +342,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     variationStates,
     submittedRadarText,
     previousSubmission,
+    prefillTranslator,
   ]);
 
   const demandRadarValue = useMemo<DemandRadarContextValue>(() => ({
