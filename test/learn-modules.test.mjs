@@ -493,15 +493,22 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
     // Quick-jump nav anchors match section targets with tabindex="-1" and scroll-mt classes
     const navMatch = html.match(/<nav\b[^>]*aria-label="On this page"[^>]*>([\s\S]*?)<\/nav>/);
     assert.ok(navMatch, 'Missing <nav aria-label="On this page">');
-    const hrefIds = [...navMatch[1].matchAll(/<a\b[^>]*href="#([^"]+)"/g)].map((m) => m[1]);
-    assert.ok(hrefIds.length >= 6, `Expected at least 6 quick-jump links, got ${hrefIds.length}`);
-    for (const targetId of hrefIds) {
+    const quickJumpAnchors = [...navMatch[1].matchAll(/<a\b([^>]*href="#([^"]+)"[^>]*)>/g)];
+    assert.ok(quickJumpAnchors.length >= 6, `Expected at least 6 quick-jump links, got ${quickJumpAnchors.length}`);
+    for (const [, attrs, targetId] of quickJumpAnchors) {
+      assert.match(attrs, /\bfocus-visible:outline-2\b/, `Quick-jump link #${targetId} missing focus-visible:outline-2`);
+      assert.match(attrs, /\bfocus-visible:outline-offset-2\b/, `Quick-jump link #${targetId} missing focus-visible:outline-offset-2`);
+      assert.match(attrs, /\bfocus-visible:outline-transparent\b/, `Quick-jump link #${targetId} missing focus-visible:outline-transparent`);
       const secMatch = html.match(new RegExp(`<section\\b[^>]*\\bid="${targetId}"[^>]*>`));
       assert.ok(secMatch, `Quick-jump link #${targetId} has no matching <section id="${targetId}">`);
       assert.match(secMatch[0], /\btabindex="-1"/, `Section #${targetId} missing tabindex="-1"`);
       assert.match(secMatch[0], /\bscroll-mt-32\b/, `Section #${targetId} missing scroll-mt-32`);
       assert.match(secMatch[0], /\bmd:scroll-mt-24\b/, `Section #${targetId} missing md:scroll-mt-24`);
     }
+
+    // No redundant nested <section> landmark around BeforeAfterFlipCards (7 sections total)
+    const sectionTags = html.match(/<section\b/g) || [];
+    assert.equal(sectionTags.length, 7, `Expected 7 top-level <section> landmarks, found ${sectionTags.length}`);
 
     // Duplicate intro and old coat comparison removed
     assert.equal(decoded.includes('What is Declarative Language?'), false);

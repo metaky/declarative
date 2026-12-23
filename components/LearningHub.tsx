@@ -62,7 +62,7 @@ export const LearningHub: React.FC = () => {
           <a
             key={item.href}
             href={item.href}
-            className="inline-flex items-center px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white text-gray-700 border border-gray-200 hover:bg-sky-50 hover:border-sky-200 hover:text-sky-800 shadow-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
+            className="inline-flex items-center px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white text-gray-700 border border-gray-200 hover:bg-sky-50 hover:border-sky-200 hover:text-sky-800 shadow-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-action-primary focus-visible:ring-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent"
           >
             {item.label}
           </a>
@@ -118,14 +118,7 @@ export const LearningHub: React.FC = () => {
       </section>
 
       {/* Section 6: Standalone 16-Card Before & After Flip Deck */}
-      <section
-        id="flip-cards"
-        aria-labelledby="flip-cards-heading"
-        tabIndex={-1}
-        className="scroll-mt-32 md:scroll-mt-24 focus:outline-none w-full bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-subtle"
-      >
-        <BeforeAfterFlipCards headingAs="h2" className="!pt-0 !mt-0 !border-t-0" />
-      </section>
+      <BeforeAfterFlipCards standalone sectionId="flip-cards" headingAs="h2" />
 
       {/* Section 7: Why I Built This */}
       <section

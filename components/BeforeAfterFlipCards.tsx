@@ -19,6 +19,9 @@ export interface BeforeAfterFlipCardsProps {
   forceReducedMotion?: boolean;
   className?: string;
   headingAs?: 'h2' | 'h3' | 'h4';
+  standalone?: boolean;
+  sectionId?: string;
+  headingId?: string;
 }
 
 export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
@@ -26,7 +29,11 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
   forceReducedMotion,
   className = '',
   headingAs: HeadingTag = 'h2',
+  standalone = false,
+  sectionId,
+  headingId,
 }) => {
+  const resolvedHeadingId = headingId ?? (standalone ? 'flip-cards-heading' : undefined);
   const [deckState, setDeckState] = useState<FlipDeckState>(() => createFlipDeckState(cards));
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
     () => (typeof forceReducedMotion === 'boolean' ? forceReducedMotion : false)
@@ -117,15 +124,22 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
 
   return (
     <section
-      className={`w-full pt-8 mt-8 border-t border-gray-100 ${className}`}
-      aria-label="Before and After Declarative Language Flip Cards"
+      id={sectionId}
+      tabIndex={standalone ? -1 : undefined}
+      className={
+        standalone
+          ? `scroll-mt-32 md:scroll-mt-24 focus:outline-none w-full bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-subtle ${className}`.trim()
+          : `w-full pt-8 mt-8 border-t border-gray-100 ${className}`.trim()
+      }
+      aria-labelledby={resolvedHeadingId}
+      aria-label={resolvedHeadingId ? undefined : 'Before and After Declarative Language Flip Cards'}
     >
       {/* Section Header */}
       <div className="text-center max-w-xl mx-auto mb-6 space-y-2">
         <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-50 text-sky-800 border border-sky-200/80">
           Interactive Practice Deck
         </span>
-        <HeadingTag id="flip-cards-heading" className="text-xl md:text-2xl font-bold text-gray-900">
+        <HeadingTag id={resolvedHeadingId} className="text-xl md:text-2xl font-bold text-gray-900">
           See the Shift in Everyday Moments
         </HeadingTag>
         <p className="text-sm md:text-base text-gray-600 leading-relaxed">
