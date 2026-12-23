@@ -414,4 +414,117 @@ test('HiddenDemandPatterns SSR renders 6 article cards with semantic StatusLabel
   });
 });
 
+test('LearningHub SSR integration renders Practice-first outline, quick-jump anchors, preserved cards, and no duplicated intro', async () => {
+  await withViteSsr(async (vite) => {
+    const [
+      { LearningHub },
+      { LiveAnnouncerProvider },
+      { TranslatorStateProvider },
+      { ROUTES_BY_ID },
+    ] = await Promise.all([
+      vite.ssrLoadModule('/components/LearningHub.tsx'),
+      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+      vite.ssrLoadModule('/hooks/useTranslatorState.tsx'),
+      vite.ssrLoadModule('/constants/routeManifest.js'),
+    ]);
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        LiveAnnouncerProvider,
+        null,
+        React.createElement(
+          TranslatorStateProvider,
+          null,
+          React.createElement(LearningHub)
+        )
+      )
+    );
+
+    const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+    // Exactly one h1 with approved copy
+    const h1Matches = [...decoded.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)];
+    assert.equal(h1Matches.length, 1, `Expected 1 <h1>, got ${h1Matches.length}`);
+    assert.equal(h1Matches[0][1].replace(/<[^>]+>/g, '').trim(), 'Building Good Declarative Language Habits');
+
+    // Strict heading outline (no skipped levels) and all major sections are h2
+    const headings = [...decoded.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)].map((m) => ({
+      level: Number(m[1]),
+      text: m[2].replace(/<[^>]+>/g, '').trim(),
+    }));
+    for (let i = 1; i < headings.length; i += 1) {
+      assert.ok(
+        headings[i].level <= headings[i - 1].level + 1,
+        `Skipped heading level from h${headings[i - 1].level} ("${headings[i - 1].text}") to h${headings[i].level} ("${headings[i].text}")`
+      );
+    }
+
+    const h2Texts = headings.filter((h) => h.level === 2).map((h) => h.text);
+    for (const expectedH2 of [
+      'Spot the Hidden Demand',
+      'Same Moment, Four Tones',
+      'The Capacity Ladder',
+      '6 Hidden Demand Patterns',
+      'Why Direct Demands Trigger Pushback',
+      'See the Shift in Everyday Moments',
+      'Why I Built This',
+    ]) {
+      assert.ok(h2Texts.includes(expectedH2), `Missing h2 "${expectedH2}". Got: ${h2Texts.join(' | ')}`);
+    }
+
+    // Practice-first DOM order
+    const sectionOrder = [
+      'hidden-demand-quiz',
+      'four-tones',
+      'capacity-ladder',
+      'demand-patterns',
+      'core-science',
+      'flip-cards',
+      'why-i-built-this',
+    ];
+    let prevPos = -1;
+    for (const id of sectionOrder) {
+      const pos = html.indexOf(`id="${id}"`);
+      assert.ok(pos !== -1, `Missing section id="${id}"`);
+      assert.ok(pos > prevPos, `Section id="${id}" is out of Practice-first order`);
+      prevPos = pos;
+    }
+
+    // Quick-jump nav anchors match section targets with tabindex="-1" and scroll-mt classes
+    const navMatch = html.match(/<nav\b[^>]*aria-label="On this page"[^>]*>([\s\S]*?)<\/nav>/);
+    assert.ok(navMatch, 'Missing <nav aria-label="On this page">');
+    const hrefIds = [...navMatch[1].matchAll(/<a\b[^>]*href="#([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(hrefIds.length >= 6, `Expected at least 6 quick-jump links, got ${hrefIds.length}`);
+    for (const targetId of hrefIds) {
+      const secMatch = html.match(new RegExp(`<section\\b[^>]*\\bid="${targetId}"[^>]*>`));
+      assert.ok(secMatch, `Quick-jump link #${targetId} has no matching <section id="${targetId}">`);
+      assert.match(secMatch[0], /\btabindex="-1"/, `Section #${targetId} missing tabindex="-1"`);
+      assert.match(secMatch[0], /\bscroll-mt-32\b/, `Section #${targetId} missing scroll-mt-32`);
+      assert.match(secMatch[0], /\bmd:scroll-mt-24\b/, `Section #${targetId} missing md:scroll-mt-24`);
+    }
+
+    // Duplicate intro and old coat comparison removed
+    assert.equal(decoded.includes('What is Declarative Language?'), false);
+    assert.equal(decoded.includes('Put on your coat right now.'), false);
+
+    // Preserved navigation links
+    assert.ok(html.includes('href="/"'), 'Missing link to /');
+    assert.ok(html.includes('href="/support"'), 'Missing link to /support');
+    assert.ok(html.includes('href="mailto:declarativeapp@gmail.com"'), 'Missing mailto link');
+
+    // Route manifest metadata
+    const learnRoute = ROUTES_BY_ID.learn;
+    assert.equal(learnRoute.title, 'Learn Declarative Language | PDA Support & Education');
+    const expectedDesc =
+      'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.';
+    assert.equal(learnRoute.description, expectedDesc);
+    const article = learnRoute.jsonLd['@graph'][0];
+    assert.equal(
+      article.headline,
+      'Building Good Declarative Language Habits: Practice & Field Guide for PDA Communication'
+    );
+    assert.equal(article.description, expectedDesc);
+  });
+});
+
 

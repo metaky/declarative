@@ -18,12 +18,14 @@ export interface BeforeAfterFlipCardsProps {
   cards?: unknown;
   forceReducedMotion?: boolean;
   className?: string;
+  headingAs?: 'h2' | 'h3' | 'h4';
 }
 
 export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
   cards = rawFlipCardsData,
   forceReducedMotion,
   className = '',
+  headingAs: HeadingTag = 'h2',
 }) => {
   const [deckState, setDeckState] = useState<FlipDeckState>(() => createFlipDeckState(cards));
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
@@ -123,9 +125,9 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
         <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-50 text-sky-800 border border-sky-200/80">
           Interactive Practice Deck
         </span>
-        <h4 className="text-xl md:text-2xl font-bold text-gray-900">
+        <HeadingTag id="flip-cards-heading" className="text-xl md:text-2xl font-bold text-gray-900">
           See the Shift in Everyday Moments
-        </h4>
+        </HeadingTag>
         <p className="text-sm md:text-base text-gray-600 leading-relaxed">
           Tap any card to flip from what we all say in the heat of the moment to a low-pressure declarative try.
         </p>

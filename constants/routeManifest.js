@@ -80,16 +80,17 @@ export const ROUTES = [
     ogImageAlt: DEFAULT_OG_IMAGE_ALT,
     title: 'Learn Declarative Language | PDA Support & Education',
     description:
-      'Understand Pathological Demand Avoidance (PDA) and how declarative language fosters connection and reduces anxiety for neurodivergent individuals.',
+      'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
     includeInSitemap: true,
     jsonLd: {
       '@context': 'https://schema.org',
       '@graph': [
         {
           '@type': 'Article',
-          headline: 'Why Language Matters: What is Declarative Language?',
+          headline:
+            'Building Good Declarative Language Habits: Practice & Field Guide for PDA Communication',
           description:
-            'Understand Pathological Demand Avoidance (PDA) and how declarative language fosters connection and reduces anxiety for neurodivergent individuals.',
+            'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
           url: `${CANONICAL_ORIGIN}/learn`,
           mainEntityOfPage: `${CANONICAL_ORIGIN}/learn`,
           author: PUBLISHER_PERSON,
