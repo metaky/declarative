@@ -6,6 +6,9 @@ import {
   ROUTES,
   buildRouteHeadMarkup,
 } from '../constants/routeManifest.js';
+import { generateLlmsFullTxt, generateLlmsTxt } from './llms.mjs';
+
+export { generateLlmsFullTxt, generateLlmsTxt };
 
 const HEAD_MARKER_REGEX = /<!--\s*ROUTE_HEAD_START\s*-->[\s\S]*?<!--\s*ROUTE_HEAD_END\s*-->/;
 const ROOT_OUTLET_REGEX = /<div id="root">(?:<!--\s*SSR_OUTLET\s*-->)?<\/div>/;
@@ -246,8 +249,18 @@ export async function prerenderSite({ distDir, ssrEntryPath }) {
   const sitemapPath = path.join(distDir, 'sitemap.xml');
   await fs.writeFile(sitemapPath, sitemapXml, 'utf8');
 
+  const llmsTxt = generateLlmsTxt({ routes: ROUTES });
+  const llmsPath = path.join(distDir, 'llms.txt');
+  await fs.writeFile(llmsPath, llmsTxt, 'utf8');
+
+  const llmsFullTxt = generateLlmsFullTxt({ routes: ROUTES });
+  const llmsFullPath = path.join(distDir, 'llms-full.txt');
+  await fs.writeFile(llmsFullPath, llmsFullTxt, 'utf8');
+
   return {
     writtenFiles,
     sitemapPath,
+    llmsPath,
+    llmsFullPath,
   };
 }

@@ -16,7 +16,8 @@ import {
   matchRouteByPath,
   normalizePathname,
 } from '../constants/routeManifest.js';
-import { generateSitemapXml } from '../scripts/prerender.mjs';
+import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
+import { CORE_SHELL_URLS } from '../scripts/build-sw.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,6 +119,21 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   const notFoundHead = buildRouteHeadMarkup(NOT_FOUND_ROUTE);
   assert.ok(notFoundHead.includes('<meta name="robots" content="noindex, follow" />'));
   assert.equal(notFoundHead.includes('<link rel="canonical"'), false);
+  assert.ok(
+    notFoundHead.includes(
+      `<link rel="alternate" type="text/plain" href="${CANONICAL_ORIGIN}/llms.txt" title="LLMs.txt" />`
+    )
+  );
+
+  for (const route of ROUTES) {
+    const headMarkup = buildRouteHeadMarkup(route);
+    assert.ok(
+      headMarkup.includes(
+        `<link rel="alternate" type="text/plain" href="${CANONICAL_ORIGIN}/llms.txt" title="LLMs.txt" />`
+      ),
+      `buildRouteHeadMarkup missing llms.txt alternate link for ${route.path}`
+    );
+  }
 
   const sitemap = generateSitemapXml(ROUTES);
   for (const route of ROUTES) {
@@ -125,6 +141,109 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   }
   assert.equal(sitemap.includes('#/'), false);
   assert.equal(sitemap.includes('<lastmod>'), false);
+});
+
+test('llms.txt and llms-full.txt generators follow llmstxt.org format, stay in sync with routes, and avoid keyword stuffing', async () => {
+  assert.equal(
+    await fileExists(path.join(ROOT_DIR, 'public', 'llms.txt')),
+    false,
+    'hand-maintained public/llms.txt must be retired so build output cannot conflict or drift'
+  );
+  assert.equal(CORE_SHELL_URLS.includes('/llms.txt'), false, 'llms.txt must not be precached by sw.js');
+  assert.equal(CORE_SHELL_URLS.includes('/llms-full.txt'), false, 'llms-full.txt must not be precached by sw.js');
+
+  const indexHtml = await fs.readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  assert.ok(
+    indexHtml.includes(
+      `<link rel="alternate" type="text/plain" href="${CANONICAL_ORIGIN}/llms.txt" title="LLMs.txt" />`
+    ),
+    'index.html must include alternate text/plain link to /llms.txt'
+  );
+
+  const llmsTxt = generateLlmsTxt({ routes: ROUTES });
+  const llmsFullTxt = generateLlmsFullTxt({ routes: ROUTES });
+
+  // Deterministic output
+  assert.equal(llmsTxt, generateLlmsTxt({ routes: ROUTES }));
+  assert.equal(llmsFullTxt, generateLlmsFullTxt({ routes: ROUTES }));
+
+  // llmstxt.org structure: H1 followed by blockquote summary
+  assert.match(llmsTxt, /^# Declarative\n\n> .+/);
+  assert.match(llmsFullTxt, /^# Declarative\n\n> .+/);
+
+  // Markdown links with descriptions for every indexable route
+  for (const route of ROUTES) {
+    const escapedUrl = route.canonicalUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      llmsTxt,
+      new RegExp(`^- \\[[^\\]]+\\]\\(${escapedUrl}\\): .+`, 'm'),
+      `llms.txt missing Markdown link with description for ${route.canonicalUrl}`
+    );
+    assert.match(
+      llmsFullTxt,
+      new RegExp(`^- \\[[^\\]]+\\]\\(${escapedUrl}\\): .+`, 'm'),
+      `llms-full.txt missing Markdown link with description for ${route.canonicalUrl}`
+    );
+  }
+
+  // Link to llms-full.txt and related tools
+  assert.match(
+    llmsTxt,
+    new RegExp(`^- \\[[^\\]]+\\]\\(${CANONICAL_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/llms-full\\.txt\\): .+`, 'm')
+  );
+  assert.ok(llmsTxt.includes('https://pdayouriep.org/'));
+  assert.ok(llmsTxt.includes('https://pdayouriep.org/behavior-report'));
+
+  // ## Optional section contains /support, /privacy, and /terms
+  const optionalSectionIdx = llmsTxt.indexOf('## Optional');
+  assert.ok(optionalSectionIdx !== -1, 'llms.txt must include an ## Optional section');
+  const optionalSection = llmsTxt.slice(optionalSectionIdx);
+  assert.ok(optionalSection.includes(`${CANONICAL_ORIGIN}/support`));
+  assert.ok(optionalSection.includes(`${CANONICAL_ORIGIN}/privacy`));
+  assert.ok(optionalSection.includes(`${CANONICAL_ORIGIN}/terms`));
+
+  // Absence of keyword stuffing and legacy hash URLs
+  for (const doc of [llmsTxt, llmsFullTxt]) {
+    assert.equal(doc.includes('Search Intents And Phrases'), false);
+    assert.equal(doc.includes('#/'), false);
+  }
+
+  // Dynamic route sync: adding a route automatically appears in both generated files
+  const syntheticRoute = {
+    id: 'guides',
+    path: '/guides',
+    canonicalUrl: `${CANONICAL_ORIGIN}/guides`,
+    robots: 'index, follow',
+    includeInSitemap: true,
+    title: 'Everyday Guides | Declarative',
+    description: 'Practical guides for low-demand routines.',
+  };
+  assert.ok(
+    generateLlmsTxt({ routes: [...ROUTES, syntheticRoute] }).includes(
+      `- [Everyday Guides](${CANONICAL_ORIGIN}/guides): Practical guides for low-demand routines.`
+    )
+  );
+  assert.ok(
+    generateLlmsFullTxt({ routes: [...ROUTES, syntheticRoute] }).includes(
+      `- [Everyday Guides](${CANONICAL_ORIGIN}/guides): Practical guides for low-demand routines.`
+    )
+  );
+
+  // llms-full.txt includes tones, Learning Hub concepts, flip card examples, and non-clinical guardrails
+  for (const tone of ['Default', 'Straightforward', 'Humorous', 'Equalizing', 'Interest Based']) {
+    assert.ok(llmsFullTxt.includes(`**${tone}**`), `llms-full.txt missing tone ${tone}`);
+  }
+  assert.ok(llmsFullTxt.includes('### What is Declarative Language?'));
+  assert.ok(llmsFullTxt.includes('### The Threat Response'));
+  assert.ok(llmsFullTxt.includes('### Creating Safety'));
+  assert.ok(llmsFullTxt.includes('not medical advice, clinical diagnosis, therapy, crisis support'));
+
+  const flipCards = JSON.parse(
+    await fs.readFile(path.join(ROOT_DIR, 'constants', 'flipCards.json'), 'utf8')
+  );
+  assert.ok(flipCards.length > 0);
+  assert.ok(llmsFullTxt.includes(flipCards[0].before));
+  assert.ok(llmsFullTxt.includes(flipCards[0].after));
 });
 
 test('built dist and server.js serve standalone prerendered routes, 301 redirects, real 404, and discovery files', async () => {
@@ -138,6 +257,8 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     assert.equal(await fileExists(filePath), true, `Missing prerendered file: ${route.htmlOutputPath}`);
   }
   assert.equal(await fileExists(path.join(ROOT_DIR, 'dist', 'sitemap.xml')), true, 'Missing dist/sitemap.xml');
+  assert.equal(await fileExists(path.join(ROOT_DIR, 'dist', 'llms.txt')), true, 'Missing dist/llms.txt');
+  assert.equal(await fileExists(path.join(ROOT_DIR, 'dist', 'llms-full.txt')), true, 'Missing dist/llms-full.txt');
 
   const expectedBodyContentById = {
     translator: 'Turn Demands into Connections',
@@ -169,6 +290,13 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
       for (const expectedHref of ['href="/learn"', 'href="/other-tools"', 'href="/support"', 'href="/privacy"', 'href="/terms"']) {
         assert.ok(res.body.includes(expectedHref), `Missing semantic link ${expectedHref} on ${route.path}`);
       }
+
+      assert.ok(
+        res.body.includes(
+          `<link rel="alternate" type="text/plain" href="${CANONICAL_ORIGIN}/llms.txt" title="LLMs.txt" />`
+        ),
+        `Prerendered HTML for ${route.path} missing alternate text/plain link to /llms.txt`
+      );
 
       // Onboarding modal and inline welcome hint must never appear in prerendered HTML (especially on subpages)
       assert.equal(res.body.includes('Welcome to Declarative!'), false, `Onboarding modal must not prerender on ${route.path}`);
@@ -213,14 +341,46 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
 
     const robotsRes = await requestHttp(port, '/robots.txt');
     assert.equal(robotsRes.statusCode, 200);
+    assert.match(String(robotsRes.headers['content-type']), /^text\/plain;\s*charset=utf-8$/i);
+    assert.equal(robotsRes.headers['cache-control'], 'public, max-age=3600');
     assert.ok(robotsRes.body.includes(`Sitemap: ${CANONICAL_ORIGIN}/sitemap.xml`));
+    assert.ok(robotsRes.body.includes(`# LLM documentation: ${CANONICAL_ORIGIN}/llms.txt`));
+    for (const line of robotsRes.body.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      assert.match(
+        trimmed,
+        /^(?:User-agent|Allow|Disallow|Sitemap):/i,
+        `Unexpected non-standard robots.txt directive: ${trimmed}`
+      );
+    }
 
     const llmsRes = await requestHttp(port, '/llms.txt');
     assert.equal(llmsRes.statusCode, 200);
+    assert.match(String(llmsRes.headers['content-type']), /^text\/plain;\s*charset=utf-8$/i);
+    assert.equal(llmsRes.headers['cache-control'], 'public, max-age=3600');
+    assert.match(llmsRes.body, /^# Declarative\n\n> .+/);
     assert.equal(llmsRes.body.includes('#/'), false, 'llms.txt must not reference legacy #/ URLs');
-    assert.ok(llmsRes.body.includes(`${CANONICAL_ORIGIN}/learn`));
-    assert.ok(llmsRes.body.includes(`${CANONICAL_ORIGIN}/other-tools`));
-    assert.ok(llmsRes.body.includes(`${CANONICAL_ORIGIN}/support`));
+    assert.equal(llmsRes.body.includes('Search Intents And Phrases'), false, 'llms.txt must not include keyword stuffing');
+    assert.ok(llmsRes.body.includes(`](${CANONICAL_ORIGIN}/llms-full.txt):`));
+    assert.ok(llmsRes.body.includes('## Optional'));
+    for (const route of ROUTES) {
+      assert.ok(llmsRes.body.includes(`](${route.canonicalUrl}):`), `llms.txt missing Markdown link for ${route.canonicalUrl}`);
+    }
+
+    const llmsFullRes = await requestHttp(port, '/llms-full.txt');
+    assert.equal(llmsFullRes.statusCode, 200);
+    assert.match(String(llmsFullRes.headers['content-type']), /^text\/plain;\s*charset=utf-8$/i);
+    assert.equal(llmsFullRes.headers['cache-control'], 'public, max-age=3600');
+    assert.match(llmsFullRes.body, /^# Declarative\n\n> .+/);
+    assert.equal(llmsFullRes.body.includes('#/'), false, 'llms-full.txt must not reference legacy #/ URLs');
+    assert.equal(llmsFullRes.body.includes('Search Intents And Phrases'), false, 'llms-full.txt must not include keyword stuffing');
+    assert.ok(llmsFullRes.body.includes('## Learning Hub Concepts'));
+    assert.ok(llmsFullRes.body.includes('## Representative Before-and-After Examples'));
+    assert.ok(llmsFullRes.body.includes('## Educational Guardrails and Privacy'));
+    for (const route of ROUTES) {
+      assert.ok(llmsFullRes.body.includes(`](${route.canonicalUrl}):`), `llms-full.txt missing Markdown link for ${route.canonicalUrl}`);
+    }
   } finally {
     await stopServer(child);
   }

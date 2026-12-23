@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://declarativeapp.org/sitemap.xml
+# LLM documentation: https://declarativeapp.org/llms.txt
