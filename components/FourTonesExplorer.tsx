@@ -154,11 +154,11 @@ export const FourTonesExplorer: React.FC = () => {
       </div>
 
       {/* Tone Tabs + Fewer Words Toggle */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col gap-3">
         <div
           role="group"
           aria-label="Compare declarative tones"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-grow"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full"
         >
           {NAMED_TONE_GUIDES.map((tone) => {
             const toneName = tone.name as NamedTone;
@@ -170,7 +170,7 @@ export const FourTonesExplorer: React.FC = () => {
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => handleToneSelect(toneName)}
-                className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border-2 text-xs sm:text-[13px] whitespace-nowrap font-semibold transition-all motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
+                className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl border-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
                   isActive
                     ? 'bg-sky-50/70 control-tone-selected text-gray-900 shadow-sm'
                     : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300 hover:bg-gray-50'
@@ -183,7 +183,7 @@ export const FourTonesExplorer: React.FC = () => {
           })}
         </div>
 
-        <div className="flex items-center justify-between lg:justify-end gap-3 px-3.5 py-2 rounded-xl bg-gray-50 border border-gray-200 shrink-0">
+        <div className="flex items-center justify-between sm:self-end gap-3 px-3.5 py-2 rounded-xl bg-gray-50 border border-gray-200 shrink-0">
           <span
             id={fewerWordsLabelId}
             className="text-xs sm:text-sm font-semibold text-gray-800 whitespace-nowrap"
