@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 import { HOMEPAGE_EXAMPLES } from '../constants/homepageExamples.ts';
@@ -275,3 +278,81 @@ test('hiddenDemandQuiz state machine handles token hits, idempotency, distractor
     assert.equal(emptyVm.isAllPromptsComplete, false);
   });
 });
+
+test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, and uses single announcePolite channel', async () => {
+  await withViteSsr(async (vite) => {
+    const [{ HiddenDemandQuiz }, { LiveAnnouncerProvider }] = await Promise.all([
+      vite.ssrLoadModule('/components/HiddenDemandQuiz.tsx'),
+      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+    ]);
+
+    const html = renderToStaticMarkup(
+      React.createElement(LiveAnnouncerProvider, null, React.createElement(HiddenDemandQuiz))
+    );
+
+    assert.match(
+      html,
+      /<section\b[^>]*\bid="hidden-demand-quiz"[^>]*\baria-labelledby="hidden-demand-quiz-heading"[^>]*\btabindex="-1"/
+    );
+    assert.match(html, /\bscroll-mt-32\b/);
+    assert.match(html, /\bmd:scroll-mt-24\b/);
+    assert.match(html, /<h2\b[^>]*id="hidden-demand-quiz-heading"[^>]*>Spot the Hidden Demand<\/h2>/);
+    assert.ok(html.includes('Interactive Quiz • Prompt 1 of 6'));
+    assert.ok(html.includes('Can you get your coat on'));
+    assert.ok(html.includes('right now?'));
+    assert.ok(html.includes('First coat, then tablet.'));
+    assert.ok(html.includes('Reveal all'));
+    assert.ok(html.includes('Previous'));
+    assert.ok(html.includes('Next'));
+
+    // Single live-announcement channel via useLiveAnnouncement (check quiz <section>, excluding LiveAnnouncerProvider siblings)
+    const sectionEnd = html.indexOf('</section>');
+    assert.ok(sectionEnd !== -1);
+    const quizSectionHtml = html.slice(0, sectionEnd + '</section>'.length);
+    assert.doesNotMatch(quizSectionHtml, /role="status"/);
+    assert.doesNotMatch(quizSectionHtml, /aria-live=/);
+    const quizSource = await fs.readFile(
+      path.join(ROOT_DIR, 'components/HiddenDemandQuiz.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(quizSource, /role="status"|aria-live=/);
+    assert.match(quizSource, /announcePolite\(/);
+  });
+});
+
+test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, and forced-colors Fewer Words switch', async () => {
+  await withViteSsr(async (vite) => {
+    const [{ FourTonesExplorer }, { LiveAnnouncerProvider }] = await Promise.all([
+      vite.ssrLoadModule('/components/FourTonesExplorer.tsx'),
+      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+    ]);
+
+    const html = renderToStaticMarkup(
+      React.createElement(LiveAnnouncerProvider, null, React.createElement(FourTonesExplorer))
+    );
+
+    assert.match(
+      html,
+      /<section\b[^>]*\bid="four-tones"[^>]*\baria-labelledby="four-tones-heading"[^>]*\btabindex="-1"/
+    );
+    assert.match(html, /\bscroll-mt-32\b/);
+    assert.match(html, /\bmd:scroll-mt-24\b/);
+    assert.match(html, /<h2\b[^>]*id="four-tones-heading"[^>]*>Same Moment, Four Tones<\/h2>/);
+    assert.match(html, /role="group"[^>]*aria-label="Choose an everyday moment"/);
+    assert.match(html, /role="group"[^>]*aria-label="Compare declarative tones"/);
+    assert.ok(html.includes('Leaving the park'));
+    assert.ok(html.includes('I bet you know the fastest shortcut back to the car — lead the way.'));
+    for (const tone of NAMED_TONE_GUIDES) {
+      assert.ok(html.includes(tone.name), `Missing tone "${tone.name}" in FourTonesExplorer`);
+    }
+    assert.ok(html.includes('Try this tone in Translator'));
+
+    const switchMatch = html.match(/<button\b[^>]*role="switch"[^>]*>[\s\S]*?<\/button>/);
+    assert.ok(switchMatch, 'Expected Fewer Words role="switch" button');
+    assert.match(switchMatch[0], /\baria-checked="false"/);
+    assert.match(switchMatch[0], /\bborder\s+border-transparent\b/);
+    assert.match(switchMatch[0], /forced-colors:border-\[ButtonText\]/);
+    assert.match(switchMatch[0], /<span[^>]*aria-hidden="true"[^>]*><\/span>/);
+  });
+});
+
