@@ -50,11 +50,11 @@ export const HomepageGuide: React.FC = () => {
             like a threat to autonomy. Shifting to low-pressure statements supports calm connection.
           </p>
           <p className="text-sm sm:text-base text-gray-600">
-            Explore the{' '}
+            Visit the{' '}
             <TextLink href="/learn" className="font-medium">
-              Learning Hub
+              Practice
             </TextLink>{' '}
-            for deeper guides and practice cards, or browse{' '}
+            page for interactive exercises and field guides, or browse{' '}
             <TextLink href="/other-tools" className="font-medium">
               Other Tools
             </TextLink>{' '}
@@ -112,7 +112,7 @@ export const HomepageGuide: React.FC = () => {
         </div>
         <p className="mt-5 text-sm sm:text-base text-gray-600">
           <TextLink href="/learn" className="font-medium">
-            Practice with 16 interactive Before &amp; After cards in the Learning Hub →
+            Build the habit with interactive exercises on the Practice page →
           </TextLink>
         </p>
       </section>

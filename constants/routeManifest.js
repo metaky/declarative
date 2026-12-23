@@ -46,7 +46,7 @@ export const ROUTES = [
           name: SITE_NAME,
           url: `${CANONICAL_ORIGIN}/`,
           description:
-            'AI-assisted declarative language translator, learning hub, and directory of PDA-affirming communication resources.',
+            'AI-assisted declarative language translator, practice hub, and directory of PDA-affirming communication resources.',
           publisher: PUBLISHER_PERSON,
         },
         {
@@ -78,7 +78,7 @@ export const ROUTES = [
     ogType: 'article',
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: DEFAULT_OG_IMAGE_ALT,
-    title: 'Learn Declarative Language | PDA Support & Education',
+    title: 'Practice Declarative Language | PDA Support & Education',
     description:
       'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
     includeInSitemap: true,
@@ -98,7 +98,7 @@ export const ROUTES = [
         },
         buildBreadcrumbList([
           { name: 'Translator', url: `${CANONICAL_ORIGIN}/` },
-          { name: 'Learn', url: `${CANONICAL_ORIGIN}/learn` },
+          { name: 'Practice', url: `${CANONICAL_ORIGIN}/learn` },
         ]),
       ],
     },
@@ -249,7 +249,7 @@ export const NOT_FOUND_ROUTE = {
   ogImageAlt: DEFAULT_OG_IMAGE_ALT,
   title: 'Page Not Found | Declarative',
   description:
-    'The page you were looking for could not be found. Return to the Declarative Language Translator or Learning Hub.',
+    'The page you were looking for could not be found. Return to the Declarative Language Translator or Practice page.',
   includeInSitemap: false,
   jsonLd: null,
 };

@@ -86,7 +86,7 @@ export const Header: React.FC = () => {
               />
               <NavLink
                 href="/learn"
-                label="Learn"
+                label="Practice"
                 isActive={currentRoute === 'learn'}
               />
               <NavLink

@@ -143,8 +143,12 @@ export const HiddenDemandQuiz: React.FC = () => {
           >
             Spot the Hidden Demand
           </h2>
+          <p className="text-sm text-gray-700 leading-relaxed">
+            <span className="font-semibold text-gray-900">What you&apos;re practicing:</span>{' '}
+            Catching subtle pressure hidden inside polite everyday phrasing before it triggers defensiveness.
+          </p>
           <p className="text-sm sm:text-base text-gray-600 leading-relaxed">
-            Tap the words or phrases that carry hidden pressure—even when they sound polite.
+            Tap the words or phrases that carry hidden pressure - even if they sound polite.
           </p>
         </div>
       </div>
@@ -170,11 +174,11 @@ export const HiddenDemandQuiz: React.FC = () => {
                 type="button"
                 aria-pressed={isFound}
                 onClick={() => handleTokenSelect(token.id)}
-                className={`inline-flex flex-col items-start text-left min-h-[32px] rounded-lg px-2 py-1 transition-colors motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
+                className={`inline-flex flex-col items-start text-left min-h-[32px] rounded-lg px-2 py-1 border border-transparent transition-colors motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
                   isFound && meta
                     ? `${meta.bgStyle} font-semibold`
                     : isNeutralSelected
-                    ? 'bg-slate-100 text-slate-800 border border-slate-300/80'
+                    ? 'bg-slate-100 text-slate-800 border-slate-300/80'
                     : 'text-gray-800 hover:bg-sky-50 hover:text-sky-900'
                 }`}
               >
@@ -234,7 +238,7 @@ export const HiddenDemandQuiz: React.FC = () => {
           ) : (
             <div className="space-y-1">
               <p className="font-semibold text-slate-900">
-                Good eye — that part is neutral context.
+                Good eye - that part is neutral context.
               </p>
               <p>{state.lastFeedback.message}</p>
             </div>

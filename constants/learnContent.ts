@@ -45,21 +45,21 @@ export interface FourTonesScenario {
 
 export interface CapacityLadderTier {
   readonly id: 'steady' | 'stressed' | 'meltdown';
+  readonly stepNumber: '01' | '02' | '03';
   readonly badge: string;
   readonly title: string;
   readonly description: string;
   readonly example: string;
   readonly whenToUse: string;
-  readonly cardClassName: string;
-  readonly badgeClassName: string;
-  readonly exampleClassName: string;
+  readonly railClassName: 'border-l-emerald-600' | 'border-l-amber-500' | 'border-l-rose-600';
+  readonly statusTextClassName: 'text-emerald-800' | 'text-amber-900' | 'text-rose-800';
+  readonly dotClassName: 'bg-emerald-600' | 'bg-amber-500' | 'bg-rose-600';
 }
 
 export interface HiddenDemandPattern {
   readonly id: string;
   readonly category: DemandCategory;
   readonly title: string;
-  readonly badgeLabel: string;
   readonly summary: string;
   readonly soundsLike: string;
   readonly tryInstead: string;
@@ -100,7 +100,7 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
         text: "We're heading to Nana's.",
         isDemand: false,
         neutralHint:
-          'That sentence simply shares the plan—pure information with no command attached.',
+          'That sentence simply shares the plan - pure information with no command attached.',
       },
       {
         id: 't4',
@@ -108,12 +108,12 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
         spaceAfter: false,
         isDemand: true,
         category: 'threat',
-        tagLabel: 'Ultimatum / First–Then',
+        tagLabel: 'Ultimatum / First-Then',
         coachingNote:
           'First/then contingencies feel like external control over privileges, which often triggers instant pushback.',
       },
     ],
-    swapText: "It looks chilly for the ride to Nana's — coats are on the hooks.",
+    swapText: "It looks chilly for the ride to Nana's - coats are on the hooks.",
     whyItWorks:
       'Shares weather and location facts while dropping the disguised question, urgency, and tablet condition.',
   },
@@ -152,7 +152,7 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
         text: "There's garlic bread on the counter.",
         spaceAfter: false,
         isDemand: false,
-        neutralHint: 'Just a tasty detail—zero expectation or command.',
+        neutralHint: 'Just a tasty detail - zero expectation or command.',
       },
     ],
     swapText: 'Pasta and garlic bread are on the counter. The warm soap is by the sink.',
@@ -169,7 +169,7 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
         id: 't1',
         text: 'There are Legos across the hallway.',
         isDemand: false,
-        neutralHint: "Just naming what's visible—factual and blame-free.",
+        neutralHint: "Just naming what's visible - factual and blame-free.",
       },
       {
         id: 't2',
@@ -212,7 +212,7 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
         id: 't1',
         text: 'Art time is wrapping up.',
         isDemand: false,
-        neutralHint: 'Neutral heads-up about a routine shift—no demand aimed at anyone.',
+        neutralHint: 'Neutral heads-up about a routine shift - no demand aimed at anyone.',
       },
       {
         id: 't2',
@@ -333,7 +333,7 @@ export const HIDDEN_DEMAND_PROMPTS: readonly HiddenDemandPrompt[] = [
       },
     ],
     swapText:
-      "Both of you wanted the red controller — that's a tough spot. My ears need a quick breather while we figure out a turn plan.",
+      "Both of you wanted the red controller - that's a tough spot. My ears need a quick breather while we figure out a turn plan.",
     whyItWorks:
       'Validates the tension, names your own sensory limit instead of criticizing, and leaves space for repair once everyone is calm.',
   },
@@ -347,7 +347,7 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
     sampleInterest: 'Minecraft',
     phrases: {
       Straightforward: {
-        standard: "We're heading to the car in five minutes — two more pushes if you want them.",
+        standard: "We're heading to the car in five minutes - two more pushes if you want them.",
         fewerWords: 'Five minutes until the car.',
         whyItHelps:
           'Gives a clear, neutral time anchor without bossiness, urgency, or a surprise transition.',
@@ -359,15 +359,15 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
           'Playful absurdity interrupts transition anxiety so shifting gears feels light instead of forced.',
       },
       Equalizing: {
-        standard: 'I bet you know the fastest shortcut back to the car — lead the way.',
+        standard: 'I bet you know the fastest shortcut back to the car - lead the way.',
         fewerWords: 'You pick our shortcut to the car.',
         whyItHelps:
           'Handing over leadership lowers the threat of adult authority and restores a sense of agency.',
       },
       'Interest Based': {
         standard:
-          'Feels like sunset in Minecraft — probably time to head back to home base before creepers spawn.',
-        fewerWords: 'Sunset soon — back to home base.',
+          'Feels like sunset in Minecraft - probably time to head back to home base before creepers spawn.',
+        fewerWords: 'Sunset soon - back to home base.',
         whyItHelps:
           'Framing the departure through a favorite world turns leaving into an engaging, familiar mission.',
       },
@@ -380,20 +380,20 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
     sampleInterest: 'Pokémon',
     phrases: {
       Straightforward: {
-        standard: 'The tablet timer wrapped up — the charger is plugged in on the kitchen counter.',
+        standard: 'The tablet timer wrapped up - the charger is plugged in on the kitchen counter.',
         fewerWords: "Timer's up. Charger's on the counter.",
         whyItHelps:
           'States the factual endpoint and where the tablet goes without scolding about the extra five minutes.',
       },
       Humorous: {
-        standard: "Whoa, the tablet looks sleepy — I think it's begging for a nap on the charger.",
+        standard: "Whoa, the tablet looks sleepy - I think it's begging for a nap on the charger.",
         fewerWords: "Tablet's getting sleepy for its charger.",
         whyItHelps:
           'Externalizes the transition onto a silly object so ending screen time feels collaborative rather than punitive.',
       },
       Equalizing: {
         standard:
-          "I'm terrible at spotting good save points — you decide the right spot to pause.",
+          "I'm terrible at spotting good save points - you decide the right spot to pause.",
         fewerWords: 'Your call on the save point.',
         whyItHelps:
           'Trusts their judgment and expertise, preventing the abrupt loss of control that spikes screen meltdowns.',
@@ -420,21 +420,21 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
       },
       Humorous: {
         standard:
-          'I think the sugar bugs are throwing a disco party in there — wonder if mint foam crashes it.',
+          'I think the sugar bugs are throwing a disco party in there - wonder if toothpaste is invited.',
         fewerWords: 'Sugar bugs are having a tooth party.',
         whyItHelps:
           'Breaks late-evening fatigue and resistance with a lighthearted mental picture.',
       },
       Equalizing: {
         standard:
-          'I always forget which teeth are hardest to reach — you could probably teach me the pro technique.',
+          'I always forget which teeth are hardest to reach - you could probably teach me the pro technique.',
         fewerWords: 'Show me the pro brushing trick.',
         whyItHelps:
           'Positions the child as the capable teacher, softening the end-of-day power struggle.',
       },
       'Interest Based': {
         standard:
-          'Even a T-Rex has to keep those giant chompers sharp — the bathroom is open for dino teeth.',
+          'Even a T-Rex has to keep those giant chompers sharp - the bathroom is open for dino teeth.',
         fewerWords: 'T-Rex chomper tune-up by the sink.',
         whyItHelps: 'Connects a boring hygiene demand directly to an exciting passion.',
       },
@@ -453,20 +453,20 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
           'Shares readiness facts without transferring morning panic onto a demand-sensitive nervous system.',
       },
       Humorous: {
-        standard: 'The minivan spaceship is idling on the launchpad — seatbelts are ready for takeoff.',
+        standard: 'The minivan spaceship is idling on the launchpad - seatbelts are ready for takeoff.',
         fewerWords: 'Spaceship is idling on the launchpad.',
         whyItHelps:
           'Lowers morning tension and invites play into one of the hardest daily transitions.',
       },
       Equalizing: {
-        standard: "I haven't picked the morning playlist yet — whoever buckles in first gets DJ duty.",
-        fewerWords: 'Front-seat DJ spot is open.',
+        standard: 'I bet you know the fastest way to get to school today - faster than me at least!',
+        fewerWords: 'You lead the fastest route to school.',
         whyItHelps:
-          'Offers real control over part of the ride instead of pushing harder on compliance.',
+          'Puts your child in the expert seat with a light challenge instead of pushing harder on compliance.',
       },
       'Interest Based': {
         standard:
-          "I wonder which LEGO build we're designing in our heads on the drive over today.",
+          'We could think about which LEGO build we want to do on our drive to school today.',
         fewerWords: 'Car ride is LEGO idea time.',
         whyItHelps:
           'Anchors the transition in curiosity and a favorite interest rather than the school demand.',
@@ -478,39 +478,42 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
 export const CAPACITY_LADDER_TIERS: readonly CapacityLadderTier[] = [
   {
     id: 'steady',
+    stepNumber: '01',
     badge: 'STEADY',
     title: 'Invite Curiosity',
     description:
       'When the nervous system feels safe and regulated, there is room for wondering, playful options, and teamwork.',
     example: '"I wonder which order feels best for our evening routine tonight."',
     whenToUse: 'Calm mornings, unhurried weekends, or planning ahead together.',
-    cardClassName: 'bg-emerald-50/60 border-emerald-200',
-    badgeClassName: 'bg-emerald-100 text-emerald-900',
-    exampleClassName: 'bg-white border-emerald-200/80 text-gray-800',
+    railClassName: 'border-l-emerald-600',
+    statusTextClassName: 'text-emerald-800',
+    dotClassName: 'bg-emerald-600',
   },
   {
     id: 'stressed',
+    stepNumber: '02',
     badge: 'STRESSED / TRANSITIONING',
     title: 'Keep It Brief & Factual',
     description:
       'As stress rises, drop questions, explanations, and follow-up nudges. Offer one calm, concrete fact and give space.',
     example: '"The library closes in ten minutes. Our tote bag is by the bench."',
     whenToUse: 'Rushed mornings, screen transitions, hunger, or after-school restraint collapse.',
-    cardClassName: 'bg-amber-50/60 border-amber-200',
-    badgeClassName: 'bg-amber-100 text-amber-900',
-    exampleClassName: 'bg-white border-amber-200/80 text-gray-800',
+    railClassName: 'border-l-amber-500',
+    statusTextClassName: 'text-amber-900',
+    dotClassName: 'bg-amber-500',
   },
   {
     id: 'meltdown',
+    stepNumber: '03',
     badge: 'MELTDOWN / SHUTDOWN',
     title: 'Minimal Words, Safety First',
     description:
       'Skip instructions and problem-solving completely. Focus on quiet presence, lowered sensory load, and felt safety.',
     example: '"I\'m right here. You\'re safe."',
     whenToUse: 'Acute overwhelm, fight/flight/freeze, yelling, hiding, or shutdown.',
-    cardClassName: 'bg-rose-50/60 border-rose-200',
-    badgeClassName: 'bg-rose-100 text-rose-900',
-    exampleClassName: 'bg-white border-rose-200/80 text-gray-800',
+    railClassName: 'border-l-rose-600',
+    statusTextClassName: 'text-rose-800',
+    dotClassName: 'bg-rose-600',
   },
 ];
 
@@ -519,9 +522,8 @@ export const HIDDEN_DEMAND_PATTERNS: readonly HiddenDemandPattern[] = [
     id: 'disguised-questions',
     category: 'rhetorical',
     title: 'Disguised & Pressure Questions',
-    badgeLabel: 'Question trap',
     summary:
-      'Questions where "no" isn\'t truly safe—or rhetorical questions rooted in frustration—corner a nervous system into defense.',
+      'Questions where "no" isn\'t truly safe - or rhetorical questions rooted in frustration - corner a nervous system into defense.',
     soundsLike: 'Can you pick up your backpack?',
     tryInstead: 'Your backpack is right by the mudroom bench.',
   },
@@ -529,27 +531,24 @@ export const HIDDEN_DEMAND_PATTERNS: readonly HiddenDemandPattern[] = [
     id: 'urgency-time-pressure',
     category: 'urgency',
     title: 'Urgency & Time Pressure',
-    badgeLabel: 'Time pressure',
     summary:
       'Rushing words and countdowns spike adrenaline, turning everyday shifts into threat-feeling emergencies.',
     soundsLike: "Hurry up, we're late!",
-    tryInstead: 'The car pulls out at eight — ten minutes left.',
+    tryInstead: 'The car pulls out at eight - ten minutes left.',
   },
   {
     id: 'adult-centered-frames',
     category: 'imperative',
     title: 'Adult-Centered & Obligation Frames',
-    badgeLabel: 'Hidden directive',
     summary:
       'Softened directives like "I need you to..." or "Let\'s..." still remove autonomy and add emotional weight.',
     soundsLike: 'I need you to put your coat on.',
-    tryInstead: 'It looks chilly outside — coats are on the hooks.',
+    tryInstead: 'It looks chilly outside - coats are on the hooks.',
   },
   {
     id: 'absolutes',
     category: 'absolute',
     title: 'Absolutes',
-    badgeLabel: 'All-or-nothing',
     summary:
       'Words like "always" or "never" feel accusatory and permanent, pushing focus toward self-defense instead of reset.',
     soundsLike: 'You never hang up your towel.',
@@ -559,7 +558,6 @@ export const HIDDEN_DEMAND_PATTERNS: readonly HiddenDemandPattern[] = [
     id: 'ultimatums-first-then',
     category: 'threat',
     title: 'Ultimatums & First/Then',
-    badgeLabel: 'Conditional',
     summary:
       'Countdowns and "first X, then Y" bargains signal that safety or privileges are controlled by someone else.',
     soundsLike: 'First homework, then tablet.',
@@ -569,9 +567,8 @@ export const HIDDEN_DEMAND_PATTERNS: readonly HiddenDemandPattern[] = [
     id: 'negative-praise-pressure',
     category: 'negative',
     title: 'Negative, Evaluative & Praise Pressure',
-    badgeLabel: 'Shame / comparison',
     summary:
-      'Telling someone what not to do—or comparing them to "good listeners"—raises mental load and shame.',
+      'Telling someone what not to do - or comparing them to "good listeners" - raises mental load and shame.',
     soundsLike: 'Good listeners get in line.',
     tryInstead: "We're heading toward the gym door in two minutes.",
   },

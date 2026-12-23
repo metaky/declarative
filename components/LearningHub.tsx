@@ -1,6 +1,5 @@
 import React from 'react';
 import { BrainIcon, ShieldIcon, HeartIcon } from './icons/Icons';
-import { BeforeAfterFlipCards } from './BeforeAfterFlipCards';
 import { HiddenDemandQuiz } from './HiddenDemandQuiz';
 import { FourTonesExplorer } from './FourTonesExplorer';
 import { CapacityLadder } from './CapacityLadder';
@@ -9,11 +8,11 @@ import { AppLink } from './AppLink';
 import { TextLink } from './ui/TextLink';
 
 const QUICK_JUMP_LINKS = [
+  { href: '#core-science', label: 'How It Works' },
   { href: '#hidden-demand-quiz', label: 'Spot the Demand' },
   { href: '#four-tones', label: 'Four Tones' },
   { href: '#capacity-ladder', label: 'Capacity Ladder' },
   { href: '#demand-patterns', label: '6 Patterns' },
-  { href: '#flip-cards', label: '16 Flip Cards' },
   { href: '#why-i-built-this', label: 'Why I Built This' },
 ] as const;
 
@@ -23,14 +22,14 @@ const InfoCard: React.FC<{
   children: React.ReactNode;
   colorClass: string;
 }> = ({ icon, title, children, colorClass }) => (
-  <div className={`p-6 rounded-2xl border ${colorClass} shadow-sm`}>
-    <div className="flex items-center mb-4">
+  <div className={`p-5 rounded-2xl border ${colorClass}`}>
+    <div className="flex items-center mb-3">
       <div className="p-2 bg-white rounded-full shadow-sm mr-3" aria-hidden="true">
         {icon}
       </div>
-      <h3 className="text-xl font-bold text-gray-800">{title}</h3>
+      <h3 className="text-lg font-bold text-gray-800">{title}</h3>
     </div>
-    <div className="text-gray-700 leading-relaxed">{children}</div>
+    <div className="text-sm sm:text-base text-gray-700 leading-relaxed">{children}</div>
   </div>
 );
 
@@ -69,44 +68,37 @@ export const LearningHub: React.FC = () => {
         ))}
       </nav>
 
-      {/* Section 1: Interactive Quiz — Spot the Hidden Demand */}
-      <HiddenDemandQuiz />
-
-      {/* Section 2: Interactive Explorer — Same Moment, Four Tones */}
-      <FourTonesExplorer />
-
-      {/* Section 3: Static Reference — The Capacity Ladder */}
-      <CapacityLadder />
-
-      {/* Section 4: Static Field Guide — 6 Hidden Demand Patterns */}
-      <HiddenDemandPatterns />
-
-      {/* Section 5: Preserved Core Science Cards */}
+      {/* Brief Explainer: Why Direct Demands Trigger Pushback */}
       <section
         id="core-science"
         aria-labelledby="core-science-heading"
         tabIndex={-1}
-        className="scroll-mt-32 md:scroll-mt-24 focus:outline-none w-full space-y-5"
+        className="scroll-mt-32 md:scroll-mt-24 focus:outline-none w-full bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-subtle space-y-5"
       >
-        <h2
-          id="core-science-heading"
-          className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight text-center"
-        >
-          Why Direct Demands Trigger Pushback
-        </h2>
-        <div className="grid md:grid-cols-2 gap-6 w-full">
+        <div className="space-y-1.5">
+          <h2
+            id="core-science-heading"
+            className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight"
+          >
+            Why Direct Demands Trigger Pushback
+          </h2>
+          <p className="text-sm sm:text-base text-gray-600 leading-relaxed max-w-3xl">
+            How declarative language works in brief: share calm information instead of issuing commands so the nervous system stays out of defense mode.
+          </p>
+        </div>
+        <div className="grid md:grid-cols-2 gap-4 w-full">
           <InfoCard
-            icon={<BrainIcon className="w-6 h-6 text-rose-500" />}
+            icon={<BrainIcon className="w-5 h-5 text-rose-500" />}
             title="The Threat Response"
             colorClass="bg-rose-50/50 border-rose-100"
           >
             <p>
-              For a PDA brain, a direct demand (like "Put on your shoes") isn't just annoying—it's perceived as a threat to autonomy. The amygdala activates the <strong>fight, flight, or freeze</strong> response before the child even processes the request.
+              For a PDA brain, a direct demand (like "Put on your shoes") isn't just annoying - it's perceived as a threat to autonomy. The amygdala activates the <strong>fight, flight, or freeze</strong> response before the child even processes the request.
             </p>
           </InfoCard>
 
           <InfoCard
-            icon={<ShieldIcon className="w-6 h-6 text-sky-500" />}
+            icon={<ShieldIcon className="w-5 h-5 text-sky-500" />}
             title="Creating Safety"
             colorClass="bg-sky-50/50 border-sky-100"
           >
@@ -117,10 +109,19 @@ export const LearningHub: React.FC = () => {
         </div>
       </section>
 
-      {/* Section 6: Standalone 16-Card Before & After Flip Deck */}
-      <BeforeAfterFlipCards standalone sectionId="flip-cards" headingAs="h2" />
+      {/* Section 1: Interactive Quiz - Spot the Hidden Demand */}
+      <HiddenDemandQuiz />
 
-      {/* Section 7: Why I Built This */}
+      {/* Section 2: Interactive Explorer - Same Moment, Four Tones */}
+      <FourTonesExplorer />
+
+      {/* Section 3: Static Reference - The Capacity Ladder */}
+      <CapacityLadder />
+
+      {/* Section 4: Static Field Guide - 6 Hidden Demand Patterns */}
+      <HiddenDemandPatterns />
+
+      {/* Section 5: Why I Built This */}
       <section
         id="why-i-built-this"
         aria-labelledby="why-i-built-this-heading"
@@ -137,7 +138,7 @@ export const LearningHub: React.FC = () => {
             </h2>
             <div className="text-slate-200 space-y-4 leading-relaxed">
               <p>
-                I’m a dad to a PDA autistic child. I know firsthand the delicate dance of co-regulation. I also know that in the heat of a meltdown, or the rush of the morning routine, my brain defaults to commands—even when I know they don't work.
+                I’m a dad to a PDA autistic child. I know firsthand the delicate dance of co-regulation. I also know that in the heat of a meltdown, or the rush of the morning routine, my brain defaults to commands - even when I know they don't work.
               </p>
               <p>
                 I built this tool because I needed a translator for myself. I needed a way to practice the "Give over Get" mindset until it became second nature.

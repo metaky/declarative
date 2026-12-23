@@ -148,6 +148,9 @@ test('learnContent integrity: prompts, four-tone scenarios, capacity ladder, 6 p
       ...HIDDEN_DEMAND_PROMPTS.map((p) => p.swapText),
       ...HIDDEN_DEMAND_PATTERNS.map((p) => p.tryInstead),
       ...CAPACITY_LADDER_TIERS.map((t) => t.example),
+      ...FOUR_TONES_SCENARIOS.flatMap((s) =>
+        toneNames.flatMap((t) => [s.phrases[t].standard, s.phrases[t].fewerWords])
+      ),
     ];
     for (const afterText of homepageAfterStrings) {
       for (const learnText of learnReferenceStrings) {
@@ -158,6 +161,29 @@ test('learnContent integrity: prompts, four-tone scenarios, capacity ladder, 6 p
         );
       }
     }
+
+    // 6. Zero em dashes or en dashes in learnContent.ts source and exact updated copy
+    const learnContentSource = await fs.readFile(
+      path.join(ROOT_DIR, 'constants/learnContent.ts'),
+      'utf8'
+    );
+    assert.equal(learnContentSource.includes('\u2014'), false, 'Found em dash in constants/learnContent.ts');
+    assert.equal(learnContentSource.includes('\u2013'), false, 'Found en dash in constants/learnContent.ts');
+    assert.ok(
+      learnContentSource.includes(
+        'I think the sugar bugs are throwing a disco party in there - wonder if toothpaste is invited.'
+      )
+    );
+    assert.ok(
+      learnContentSource.includes(
+        'We could think about which LEGO build we want to do on our drive to school today.'
+      )
+    );
+    assert.ok(
+      learnContentSource.includes(
+        'I bet you know the fastest way to get to school today - faster than me at least!'
+      )
+    );
   });
 });
 
@@ -297,6 +323,9 @@ test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, and uses 
     assert.match(html, /\bscroll-mt-32\b/);
     assert.match(html, /\bmd:scroll-mt-24\b/);
     assert.match(html, /<h2\b[^>]*id="hidden-demand-quiz-heading"[^>]*>Spot the Hidden Demand<\/h2>/);
+    const decodedQuiz = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    assert.ok(decodedQuiz.includes("What you're practicing:"));
+    assert.ok(decodedQuiz.includes('even if they sound polite.'));
     assert.ok(html.includes('Interactive Quiz • Prompt 1 of 6'));
     assert.ok(html.includes('Can you get your coat on'));
     assert.ok(html.includes('right now?'));
@@ -330,6 +359,7 @@ test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, an
     const html = renderToStaticMarkup(
       React.createElement(LiveAnnouncerProvider, null, React.createElement(FourTonesExplorer))
     );
+    const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
     assert.match(
       html,
@@ -338,10 +368,12 @@ test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, an
     assert.match(html, /\bscroll-mt-32\b/);
     assert.match(html, /\bmd:scroll-mt-24\b/);
     assert.match(html, /<h2\b[^>]*id="four-tones-heading"[^>]*>Same Moment, Four Tones<\/h2>/);
+    assert.ok(decoded.includes("What you're practicing:"));
+    assert.equal(decoded.includes('no API call needed'), false);
     assert.match(html, /role="group"[^>]*aria-label="Choose an everyday moment"/);
     assert.match(html, /role="group"[^>]*aria-label="Compare declarative tones"/);
     assert.ok(html.includes('Leaving the park'));
-    assert.ok(html.includes('I bet you know the fastest shortcut back to the car — lead the way.'));
+    assert.ok(html.includes('I bet you know the fastest shortcut back to the car - lead the way.'));
     for (const tone of NAMED_TONE_GUIDES) {
       assert.ok(html.includes(tone.name), `Missing tone "${tone.name}" in FourTonesExplorer`);
     }
@@ -356,7 +388,7 @@ test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, an
   });
 });
 
-test('CapacityLadder SSR renders 3 semantic tiers, badges, examples, and When to use cues', async () => {
+test('CapacityLadder SSR renders structured matrix headers, 3 semantic tiers, examples, and When to use cues', async () => {
   await withViteSsr(async (vite) => {
     const [{ CapacityLadder }, { CAPACITY_LADDER_TIERS }] = await Promise.all([
       vite.ssrLoadModule('/components/CapacityLadder.tsx'),
@@ -373,7 +405,13 @@ test('CapacityLadder SSR renders 3 semantic tiers, badges, examples, and When to
     assert.match(html, /\bmd:scroll-mt-24\b/);
     assert.match(html, /<h2\b[^>]*id="capacity-ladder-heading"[^>]*>The Capacity Ladder<\/h2>/);
     const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    assert.ok(decoded.includes("What you're practicing:"));
+    assert.ok(decoded.includes('Capacity State'));
+    assert.ok(decoded.includes('Communication Approach'));
+    assert.ok(decoded.includes('Example Phrase'));
+    assert.equal(decoded.includes('Reference Guide'), false);
     for (const tier of CAPACITY_LADDER_TIERS) {
+      assert.ok(decoded.includes(tier.stepNumber), `Missing step number "${tier.stepNumber}"`);
       assert.ok(decoded.includes(tier.badge), `Missing tier badge "${tier.badge}"`);
       assert.match(decoded, new RegExp(`<h3\\b[^>]*>${tier.title}</h3>`));
       assert.ok(decoded.includes(tier.example), `Missing tier example for "${tier.id}"`);
@@ -383,7 +421,7 @@ test('CapacityLadder SSR renders 3 semantic tiers, badges, examples, and When to
   });
 });
 
-test('HiddenDemandPatterns SSR renders 6 article cards with semantic StatusLabel tokens and exact examples', async () => {
+test('HiddenDemandPatterns SSR renders 6 clean article cards without colored label pills', async () => {
   await withViteSsr(async (vite) => {
     const [{ HiddenDemandPatterns }, { HIDDEN_DEMAND_PATTERNS }] = await Promise.all([
       vite.ssrLoadModule('/components/HiddenDemandPatterns.tsx'),
@@ -406,23 +444,41 @@ test('HiddenDemandPatterns SSR renders 6 article cards with semantic StatusLabel
     assert.match(html, /\btext-status-positive\b[^>]*>Try instead</);
 
     const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    assert.ok(decoded.includes("What you're practicing:"));
+    assert.equal(decoded.includes('Demand Radar Field Guide'), false);
+    for (const removedPill of [
+      'Question trap',
+      'Time pressure',
+      'Hidden directive',
+      'All-or-nothing',
+      'Conditional',
+      'Shame / comparison',
+    ]) {
+      assert.equal(
+        decoded.includes(removedPill),
+        false,
+        `Removed pill label "${removedPill}" should not appear in HiddenDemandPatterns`
+      );
+    }
     for (const pattern of HIDDEN_DEMAND_PATTERNS) {
-      assert.match(decoded, new RegExp(`<h3\\b[^>]*>${pattern.title.replace('&', '&')}</h3>`));
+      assert.match(decoded, new RegExp(`<h3\\b[^>]*>${pattern.title}</h3>`));
       assert.ok(decoded.includes(pattern.soundsLike), `Missing soundsLike for "${pattern.id}"`);
       assert.ok(decoded.includes(pattern.tryInstead), `Missing tryInstead for "${pattern.id}"`);
     }
   });
 });
 
-test('LearningHub SSR integration renders Practice-first outline, quick-jump anchors, preserved cards, and no duplicated intro', async () => {
+test('LearningHub SSR integration renders explainer-first outline, 6 sections without flip cards, no em dashes, and Practice route metadata', async () => {
   await withViteSsr(async (vite) => {
     const [
       { LearningHub },
+      { Header },
       { LiveAnnouncerProvider },
       { TranslatorStateProvider },
       { ROUTES_BY_ID },
     ] = await Promise.all([
       vite.ssrLoadModule('/components/LearningHub.tsx'),
+      vite.ssrLoadModule('/components/Header.tsx'),
       vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
       vite.ssrLoadModule('/hooks/useTranslatorState.tsx'),
       vite.ssrLoadModule('/constants/routeManifest.js'),
@@ -440,7 +496,12 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
       )
     );
 
+    const headerHtml = renderToStaticMarkup(React.createElement(Header));
+    assert.ok(headerHtml.includes('>Practice</a>'), 'Expected Header nav link to read "Practice"');
+    assert.equal(headerHtml.includes('>Learn</a>'), false, 'Header nav link should no longer read "Learn"');
+
     const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    assert.equal(decoded.includes('\u2014'), false, 'Rendered /learn HTML should contain zero em dashes');
 
     // Exactly one h1 with approved copy
     const h1Matches = [...decoded.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)];
@@ -461,32 +522,30 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
 
     const h2Texts = headings.filter((h) => h.level === 2).map((h) => h.text);
     for (const expectedH2 of [
+      'Why Direct Demands Trigger Pushback',
       'Spot the Hidden Demand',
       'Same Moment, Four Tones',
       'The Capacity Ladder',
       '6 Hidden Demand Patterns',
-      'Why Direct Demands Trigger Pushback',
-      'See the Shift in Everyday Moments',
       'Why I Built This',
     ]) {
       assert.ok(h2Texts.includes(expectedH2), `Missing h2 "${expectedH2}". Got: ${h2Texts.join(' | ')}`);
     }
 
-    // Practice-first DOM order
+    // Explainer-first DOM order without flip cards
     const sectionOrder = [
+      'core-science',
       'hidden-demand-quiz',
       'four-tones',
       'capacity-ladder',
       'demand-patterns',
-      'core-science',
-      'flip-cards',
       'why-i-built-this',
     ];
     let prevPos = -1;
     for (const id of sectionOrder) {
       const pos = html.indexOf(`id="${id}"`);
       assert.ok(pos !== -1, `Missing section id="${id}"`);
-      assert.ok(pos > prevPos, `Section id="${id}" is out of Practice-first order`);
+      assert.ok(pos > prevPos, `Section id="${id}" is out of expected order`);
       prevPos = pos;
     }
 
@@ -494,7 +553,7 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
     const navMatch = html.match(/<nav\b[^>]*aria-label="On this page"[^>]*>([\s\S]*?)<\/nav>/);
     assert.ok(navMatch, 'Missing <nav aria-label="On this page">');
     const quickJumpAnchors = [...navMatch[1].matchAll(/<a\b([^>]*href="#([^"]+)"[^>]*)>/g)];
-    assert.ok(quickJumpAnchors.length >= 6, `Expected at least 6 quick-jump links, got ${quickJumpAnchors.length}`);
+    assert.equal(quickJumpAnchors.length, 6, `Expected 6 quick-jump links, got ${quickJumpAnchors.length}`);
     for (const [, attrs, targetId] of quickJumpAnchors) {
       assert.match(attrs, /\bfocus-visible:outline-2\b/, `Quick-jump link #${targetId} missing focus-visible:outline-2`);
       assert.match(attrs, /\bfocus-visible:outline-offset-2\b/, `Quick-jump link #${targetId} missing focus-visible:outline-offset-2`);
@@ -506,13 +565,15 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
       assert.match(secMatch[0], /\bmd:scroll-mt-24\b/, `Section #${targetId} missing md:scroll-mt-24`);
     }
 
-    // No redundant nested <section> landmark around BeforeAfterFlipCards (7 sections total)
+    // Exactly 6 top-level <section> landmarks
     const sectionTags = html.match(/<section\b/g) || [];
-    assert.equal(sectionTags.length, 7, `Expected 7 top-level <section> landmarks, found ${sectionTags.length}`);
+    assert.equal(sectionTags.length, 6, `Expected 6 top-level <section> landmarks, found ${sectionTags.length}`);
 
-    // Duplicate intro and old coat comparison removed
+    // Duplicate intro, old coat comparison, and removed flip cards deck are absent
     assert.equal(decoded.includes('What is Declarative Language?'), false);
     assert.equal(decoded.includes('Put on your coat right now.'), false);
+    assert.equal(decoded.includes('See the Shift in Everyday Moments'), false);
+    assert.equal(decoded.includes('Before & After'), false);
 
     // Preserved navigation links
     assert.ok(html.includes('href="/"'), 'Missing link to /');
@@ -521,7 +582,7 @@ test('LearningHub SSR integration renders Practice-first outline, quick-jump anc
 
     // Route manifest metadata
     const learnRoute = ROUTES_BY_ID.learn;
-    assert.equal(learnRoute.title, 'Learn Declarative Language | PDA Support & Education');
+    assert.equal(learnRoute.title, 'Practice Declarative Language | PDA Support & Education');
     const expectedDesc =
       'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.';
     assert.equal(learnRoute.description, expectedDesc);

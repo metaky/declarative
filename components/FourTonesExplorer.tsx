@@ -113,8 +113,12 @@ export const FourTonesExplorer: React.FC = () => {
         >
           Same Moment, Four Tones
         </h2>
+        <p className="text-sm text-gray-700 leading-relaxed">
+          <span className="font-semibold text-gray-900">What you&apos;re practicing:</span>{' '}
+          Choosing a tone and word count that fits the moment instead of defaulting to the same script every time.
+        </p>
         <p className="text-sm sm:text-base text-gray-600 leading-relaxed">
-          Compare how the exact same demand shifts across tones and word length—no API call needed.
+          Compare how the exact same demand shifts across tones and word length.
         </p>
       </div>
 
@@ -166,7 +170,7 @@ export const FourTonesExplorer: React.FC = () => {
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => handleToneSelect(toneName)}
-                className={`min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border-2 text-xs sm:text-sm font-semibold transition-all motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
+                className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border-2 text-xs sm:text-[13px] whitespace-nowrap font-semibold transition-all motion-reduce:transition-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent ${
                   isActive
                     ? 'bg-sky-50/70 control-tone-selected text-gray-900 shadow-sm'
                     : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300 hover:bg-gray-50'

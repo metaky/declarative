@@ -10,69 +10,76 @@ export const CapacityLadder: React.FC = () => {
       tabIndex={-1}
       className="scroll-mt-32 md:scroll-mt-24 focus:outline-none w-full bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-subtle"
     >
-      <div className="mb-6">
-        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wide bg-slate-100 text-slate-700 border border-slate-200/80 mb-3">
-          Reference Guide
-        </span>
+      <div className="mb-6 space-y-1.5">
         <h2
           id="capacity-ladder-heading"
-          className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight"
+          className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight"
         >
           The Capacity Ladder
         </h2>
-        <StatusLabel tone="muted" as="p" className="mt-2 text-sm sm:text-base max-w-2xl leading-relaxed">
-          Match how much language you offer to nervous system capacity in the moment.
+        <p className="text-sm text-gray-700 leading-relaxed">
+          <span className="font-semibold text-gray-900">What you&apos;re practicing:</span>{' '}
+          Reading nervous system bandwidth in the moment and dialing back your words before things escalate.
+        </p>
+        <StatusLabel tone="muted" as="p" className="text-sm sm:text-base max-w-2xl leading-relaxed">
+          Use this quick reference to match how much language you offer to current capacity.
         </StatusLabel>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1fr] gap-4 items-stretch">
-        {CAPACITY_LADDER_TIERS.map((tier, index) => (
-          <React.Fragment key={tier.id}>
-            <article
-              className={`flex flex-col rounded-2xl border p-5 ${tier.cardClassName}`}
-            >
-              <span
-                className={`inline-flex self-start items-center px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider mb-3 ${tier.badgeClassName}`}
-              >
-                {tier.badge}
-              </span>
-              <h3 className="text-lg font-bold text-gray-900 mb-2">
-                {tier.title}
-              </h3>
-              <p className="text-sm text-gray-700 leading-relaxed mb-4">
-                {tier.description}
-              </p>
-              <div
-                className={`mt-auto rounded-xl border px-3.5 py-3 text-sm font-medium leading-relaxed ${tier.exampleClassName}`}
-              >
-                {tier.example}
+      <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-200">
+        <div
+          aria-hidden="true"
+          className="hidden md:grid md:grid-cols-[210px_1fr_270px] gap-6 bg-slate-50 border-b border-gray-200 px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-600"
+        >
+          <span>Capacity State</span>
+          <span>Communication Approach</span>
+          <span>Example Phrase</span>
+        </div>
+
+        {CAPACITY_LADDER_TIERS.map((tier) => (
+          <article
+            key={tier.id}
+            className={`grid grid-cols-1 md:grid-cols-[210px_1fr_270px] gap-4 md:gap-6 items-start bg-white px-5 py-4 sm:py-5 border-l-4 ${tier.railClassName}`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono font-semibold text-slate-500">
+                  {tier.stepNumber}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full shrink-0 ${tier.dotClassName}`}
+                />
+                <span
+                  className={`text-xs font-bold uppercase tracking-wider leading-snug ${tier.statusTextClassName}`}
+                >
+                  {tier.badge}
+                </span>
               </div>
-              <p className="mt-3 text-xs text-gray-700 leading-relaxed">
+              <p className="mt-2 text-xs text-gray-600 leading-relaxed">
                 <span className="font-semibold text-gray-900">When to use:</span>{' '}
                 {tier.whenToUse}
               </p>
-            </article>
-            {index < CAPACITY_LADDER_TIERS.length - 1 && (
-              <div
-                aria-hidden="true"
-                className="hidden md:flex items-center justify-center text-gray-500 px-0.5"
-              >
-                <svg
-                  className="w-5 h-5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 12h14" />
-                  <path d="m12 5 7 7-7 7" />
-                </svg>
+            </div>
+
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-gray-900">
+                {tier.title}
+              </h3>
+              <p className="mt-1 text-sm text-gray-700 leading-relaxed">
+                {tier.description}
+              </p>
+            </div>
+
+            <div className="min-w-0">
+              <span className="md:hidden block text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1">
+                Example
+              </span>
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-sm font-medium text-gray-900 leading-relaxed">
+                {tier.example}
               </div>
-            )}
-          </React.Fragment>
+            </div>
+          </article>
         ))}
       </div>
     </section>
