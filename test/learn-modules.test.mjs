@@ -356,3 +356,62 @@ test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, an
   });
 });
 
+test('CapacityLadder SSR renders 3 semantic tiers, badges, examples, and When to use cues', async () => {
+  await withViteSsr(async (vite) => {
+    const [{ CapacityLadder }, { CAPACITY_LADDER_TIERS }] = await Promise.all([
+      vite.ssrLoadModule('/components/CapacityLadder.tsx'),
+      vite.ssrLoadModule('/constants/learnContent.ts'),
+    ]);
+
+    const html = renderToStaticMarkup(React.createElement(CapacityLadder));
+
+    assert.match(
+      html,
+      /<section\b[^>]*\bid="capacity-ladder"[^>]*\baria-labelledby="capacity-ladder-heading"[^>]*\btabindex="-1"/
+    );
+    assert.match(html, /\bscroll-mt-32\b/);
+    assert.match(html, /\bmd:scroll-mt-24\b/);
+    assert.match(html, /<h2\b[^>]*id="capacity-ladder-heading"[^>]*>The Capacity Ladder<\/h2>/);
+    const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    for (const tier of CAPACITY_LADDER_TIERS) {
+      assert.ok(decoded.includes(tier.badge), `Missing tier badge "${tier.badge}"`);
+      assert.match(decoded, new RegExp(`<h3\\b[^>]*>${tier.title}</h3>`));
+      assert.ok(decoded.includes(tier.example), `Missing tier example for "${tier.id}"`);
+      assert.ok(decoded.includes(tier.whenToUse), `Missing whenToUse for "${tier.id}"`);
+    }
+    assert.ok(decoded.includes('When to use:'));
+  });
+});
+
+test('HiddenDemandPatterns SSR renders 6 article cards with semantic StatusLabel tokens and exact examples', async () => {
+  await withViteSsr(async (vite) => {
+    const [{ HiddenDemandPatterns }, { HIDDEN_DEMAND_PATTERNS }] = await Promise.all([
+      vite.ssrLoadModule('/components/HiddenDemandPatterns.tsx'),
+      vite.ssrLoadModule('/constants/learnContent.ts'),
+    ]);
+
+    const html = renderToStaticMarkup(React.createElement(HiddenDemandPatterns));
+
+    assert.match(
+      html,
+      /<section\b[^>]*\bid="demand-patterns"[^>]*\baria-labelledby="demand-patterns-heading"[^>]*\btabindex="-1"/
+    );
+    assert.match(html, /\bscroll-mt-32\b/);
+    assert.match(html, /\bmd:scroll-mt-24\b/);
+    assert.match(html, /<h2\b[^>]*id="demand-patterns-heading"[^>]*>6 Hidden Demand Patterns<\/h2>/);
+
+    const articleMatches = html.match(/<article\b/g) || [];
+    assert.equal(articleMatches.length, 6);
+    assert.match(html, /\btext-status-negative\b[^>]*>Sounds like</);
+    assert.match(html, /\btext-status-positive\b[^>]*>Try instead</);
+
+    const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    for (const pattern of HIDDEN_DEMAND_PATTERNS) {
+      assert.match(decoded, new RegExp(`<h3\\b[^>]*>${pattern.title.replace('&', '&')}</h3>`));
+      assert.ok(decoded.includes(pattern.soundsLike), `Missing soundsLike for "${pattern.id}"`);
+      assert.ok(decoded.includes(pattern.tryInstead), `Missing tryInstead for "${pattern.id}"`);
+    }
+  });
+});
+
+
