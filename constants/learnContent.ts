@@ -45,7 +45,6 @@ export interface FourTonesScenario {
 
 export interface CapacityLadderTier {
   readonly id: 'steady' | 'stressed' | 'meltdown';
-  readonly stepNumber: '01' | '02' | '03';
   readonly badge: string;
   readonly title: string;
   readonly description: string;
@@ -53,7 +52,6 @@ export interface CapacityLadderTier {
   readonly whenToUse: string;
   readonly railClassName: 'border-l-emerald-600' | 'border-l-amber-500' | 'border-l-rose-600';
   readonly statusTextClassName: 'text-emerald-800' | 'text-amber-900' | 'text-rose-800';
-  readonly dotClassName: 'bg-emerald-600' | 'bg-amber-500' | 'bg-rose-600';
 }
 
 export interface HiddenDemandPattern {
@@ -478,42 +476,38 @@ export const FOUR_TONES_SCENARIOS: readonly FourTonesScenario[] = [
 export const CAPACITY_LADDER_TIERS: readonly CapacityLadderTier[] = [
   {
     id: 'steady',
-    stepNumber: '01',
     badge: 'STEADY',
     title: 'Invite Curiosity',
     description:
       'When the nervous system feels safe and regulated, there is room for wondering, playful options, and teamwork.',
     example: '"I wonder which order feels best for our evening routine tonight."',
-    whenToUse: 'Calm mornings, unhurried weekends, or planning ahead together.',
+    whenToUse:
+      'Regulated and grounded - calm body, open to back-and-forth, unhurried mornings, or planning ahead together.',
     railClassName: 'border-l-emerald-600',
     statusTextClassName: 'text-emerald-800',
-    dotClassName: 'bg-emerald-600',
   },
   {
     id: 'stressed',
-    stepNumber: '02',
     badge: 'STRESSED / TRANSITIONING',
     title: 'Keep It Brief & Factual',
     description:
       'As stress rises, drop questions, explanations, and follow-up nudges. Offer one calm, concrete fact and give space.',
     example: '"The library closes in ten minutes. Our tote bag is by the bench."',
-    whenToUse: 'Rushed mornings, screen transitions, hunger, or after-school restraint collapse.',
+    whenToUse:
+      'Early dysregulation - rising tension, short answers, pacing, masking fatigue, hunger, or after-school restraint collapse.',
     railClassName: 'border-l-amber-500',
     statusTextClassName: 'text-amber-900',
-    dotClassName: 'bg-amber-500',
   },
   {
     id: 'meltdown',
-    stepNumber: '03',
     badge: 'MELTDOWN / SHUTDOWN',
     title: 'Minimal Words, Safety First',
     description:
       'Skip instructions and problem-solving completely. Focus on quiet presence, lowered sensory load, and felt safety.',
     example: '"I\'m right here. You\'re safe."',
-    whenToUse: 'Acute overwhelm, fight/flight/freeze, yelling, hiding, or shutdown.',
+    whenToUse: 'Acute overwhelm - fight/flight/freeze, yelling, hiding, or total shutdown.',
     railClassName: 'border-l-rose-600',
     statusTextClassName: 'text-rose-800',
-    dotClassName: 'bg-rose-600',
   },
 ];
 

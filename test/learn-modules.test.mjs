@@ -410,8 +410,18 @@ test('CapacityLadder SSR renders structured matrix headers, 3 semantic tiers, ex
     assert.ok(decoded.includes('Communication Approach'));
     assert.ok(decoded.includes('Example Phrase'));
     assert.equal(decoded.includes('Reference Guide'), false);
+    assert.equal(html.includes('rounded-full'), false, 'CapacityLadder should not render colored dots');
+    for (const removedStep of ['>01<', '>02<', '>03<']) {
+      assert.equal(html.includes(removedStep), false, `CapacityLadder should not render step ${removedStep}`);
+    }
+    for (const regulationCue of [
+      'Regulated and grounded',
+      'Early dysregulation',
+      'Acute overwhelm',
+    ]) {
+      assert.ok(decoded.includes(regulationCue), `Missing regulation cue "${regulationCue}"`);
+    }
     for (const tier of CAPACITY_LADDER_TIERS) {
-      assert.ok(decoded.includes(tier.stepNumber), `Missing step number "${tier.stepNumber}"`);
       assert.ok(decoded.includes(tier.badge), `Missing tier badge "${tier.badge}"`);
       assert.match(decoded, new RegExp(`<h3\\b[^>]*>${tier.title}</h3>`));
       assert.ok(decoded.includes(tier.example), `Missing tier example for "${tier.id}"`);

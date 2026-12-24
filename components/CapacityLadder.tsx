@@ -42,20 +42,11 @@ export const CapacityLadder: React.FC = () => {
             className={`grid grid-cols-1 md:grid-cols-[210px_1fr_270px] gap-4 md:gap-6 items-start bg-white px-5 py-4 sm:py-5 border-l-4 ${tier.railClassName}`}
           >
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-semibold text-slate-500">
-                  {tier.stepNumber}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`w-2 h-2 rounded-full shrink-0 ${tier.dotClassName}`}
-                />
-                <span
-                  className={`text-xs font-bold uppercase tracking-wider leading-snug ${tier.statusTextClassName}`}
-                >
-                  {tier.badge}
-                </span>
-              </div>
+              <span
+                className={`block text-xs font-bold uppercase tracking-wider leading-snug ${tier.statusTextClassName}`}
+              >
+                {tier.badge}
+              </span>
               <p className="mt-2 text-xs text-gray-600 leading-relaxed">
                 <span className="font-semibold text-gray-900">When to use:</span>{' '}
                 {tier.whenToUse}
