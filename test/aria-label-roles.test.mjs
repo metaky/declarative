@@ -369,6 +369,46 @@ test('SSR guard: DemandRadarPanel, Translator, and BeforeAfterFlipCards render v
       /<div[^>]*role="button"[^>]*data-testid="flip-card-interactive"/,
       'Expected flip card interactive element to preserve role="button"'
     );
+
+    const [
+      { HiddenDemandQuiz },
+      { FourTonesExplorer },
+      { CapacityLadder },
+      { HiddenDemandPatterns },
+      { LiveAnnouncerProvider },
+      { TranslatorStateProvider },
+    ] = await Promise.all([
+      vite.ssrLoadModule('/components/HiddenDemandQuiz.tsx'),
+      vite.ssrLoadModule('/components/FourTonesExplorer.tsx'),
+      vite.ssrLoadModule('/components/CapacityLadder.tsx'),
+      vite.ssrLoadModule('/components/HiddenDemandPatterns.tsx'),
+      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+      vite.ssrLoadModule('/hooks/useTranslatorState.tsx'),
+    ]);
+
+    const wrapWithLearnProviders = (Component) =>
+      React.createElement(
+        LiveAnnouncerProvider,
+        null,
+        React.createElement(TranslatorStateProvider, null, React.createElement(Component))
+      );
+
+    for (const [name, Component, needsProviders] of [
+      ['HiddenDemandQuiz', HiddenDemandQuiz, true],
+      ['FourTonesExplorer', FourTonesExplorer, true],
+      ['CapacityLadder', CapacityLadder, false],
+      ['HiddenDemandPatterns', HiddenDemandPatterns, false],
+    ]) {
+      const element = needsProviders
+        ? wrapWithLearnProviders(Component)
+        : React.createElement(Component);
+      const html = renderToStaticMarkup(element);
+      assert.deepEqual(
+        findProhibitedAriaLabelInHtml(html, name),
+        [],
+        `${name} SSR output should have no prohibited aria-label on div/span`
+      );
+    }
   } finally {
     await vite.close();
   }

@@ -33,7 +33,7 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
 
 // Unique content markers that belong exclusively to non-home routes or DemandRadarPanel
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
-  { name: 'LearningHub', marker: 'For neurodivergent nervous systems—especially those with a PDA profile' },
+  { name: 'LearningHub', marker: 'Practice spotting hidden demands, explore all four tones' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
   { name: 'flipCards.json (non-curated deck)', marker: 'The car leaves in five minutes.' },
   { name: 'OtherTools', marker: "Upload your child's IEP or 504 Plan" },
@@ -377,7 +377,7 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
     { file: 'index.html', expected: 'Statement to translate', expectedPreloadPrefixes: [] },
     {
       file: 'learn/index.html',
-      expected: 'Why Language Matters: What is Declarative Language?',
+      expected: 'Building Good Declarative Language Habits: Practice & Field Guide for PDA Communication',
       expectedPreloadPrefixes: ['LearningHub-', 'DemandRadarIcons-'],
     },
     {

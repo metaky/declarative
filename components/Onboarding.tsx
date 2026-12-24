@@ -66,13 +66,13 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           <InfoCircleIcon className="w-4 h-4" />
         </span>
         <p className="text-sm text-slate-700 leading-snug">
-          New to Declarative? Type a demand below for gentle alternatives, pick a tone, or explore the Learning Hub.{' '}
+          New to Declarative? Type a demand below for gentle alternatives, pick a tone, or explore Practice.{' '}
           <TextLink
             href="/learn"
             onClick={handleLearnMore}
             className="font-medium underline-offset-2 whitespace-nowrap focus-visible:ring-offset-sky-50"
           >
-            Learn more
+            Start practicing
           </TextLink>
         </p>
       </div>

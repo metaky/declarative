@@ -13,7 +13,7 @@ export const NotFound: React.FC = () => {
           Page not found
         </h1>
         <p className="text-gray-600 leading-relaxed">
-          That link doesn&apos;t seem to exist anymore. You can head back to the Declarative Language Translator or explore the Learning Hub.
+          That link doesn&apos;t seem to exist anymore. You can head back to the Declarative Language Translator or explore Practice.
         </p>
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
           <PrimaryButtonLink
@@ -26,7 +26,7 @@ export const NotFound: React.FC = () => {
             href="/learn"
             className="w-full sm:w-auto px-6 py-3 bg-white text-sky-700 font-semibold rounded-full border border-sky-200 hover:bg-sky-50 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
           >
-            Visit Learning Hub
+            Visit Practice
           </AppLink>
         </div>
       </div>

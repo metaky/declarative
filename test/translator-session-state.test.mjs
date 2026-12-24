@@ -337,3 +337,91 @@ test('App mounts TranslatorStateProvider and Translator does not abort in-flight
     'TranslatorStateProvider must restore sessionStorage state inside client useEffect'
   );
 });
+
+test('normalizeTranslatorPrefill validates tone and scopes interest strictly to Interest Based', async () => {
+  await withViteSsr(async (vite) => {
+    const { normalizeTranslatorPrefill } = await vite.ssrLoadModule('/hooks/useTranslatorState.tsx');
+
+    // Keeps valid Interest Based tone + interest + useFewerWords
+    assert.deepEqual(
+      normalizeTranslatorPrefill({
+        inputValue: 'Time to go!',
+        tone: 'Interest Based',
+        interest: 'Minecraft',
+        useFewerWords: true,
+      }),
+      {
+        inputValue: 'Time to go!',
+        tone: 'Interest Based',
+        interest: 'Minecraft',
+        useFewerWords: true,
+      }
+    );
+
+    // Non-Interest Based tone clears interest even when provided
+    assert.deepEqual(
+      normalizeTranslatorPrefill({
+        inputValue: 'Time to go!',
+        tone: 'Straightforward',
+        interest: 'Minecraft',
+        useFewerWords: false,
+      }),
+      {
+        inputValue: 'Time to go!',
+        tone: 'Straightforward',
+        interest: '',
+        useFewerWords: false,
+      }
+    );
+
+    // Invalid tone falls back to Default and clears interest
+    assert.deepEqual(
+      normalizeTranslatorPrefill({
+        inputValue: 'Time to go!',
+        tone: 'Sarcastic',
+        interest: 'Minecraft',
+      }),
+      {
+        inputValue: 'Time to go!',
+        tone: 'Default',
+        interest: '',
+        useFewerWords: false,
+      }
+    );
+  });
+});
+
+test('prefillTranslator aborts active requests, resets workspace state, and preserves localStorage history', async () => {
+  const providerSource = await fs.readFile(
+    path.join(ROOT_DIR, 'hooks/useTranslatorState.tsx'),
+    'utf8'
+  );
+
+  assert.match(providerSource, /prefillTranslator:\s*\(options:\s*TranslatorPrefillOptions\)\s*=>\s*void;/);
+  const fnMatch = providerSource.match(/const prefillTranslator = useCallback\(([\s\S]*?)\n  \}, \[\]\);/);
+  assert.ok(fnMatch, 'Expected prefillTranslator useCallback in hooks/useTranslatorState.tsx');
+  const body = fnMatch[1];
+
+  assert.match(body, /activeMoreIdeasRequestRef\.current\.controller\?\.abort\(\)/);
+  assert.match(body, /activeVariationRequestRef\.current\.controller\?\.abort\(\)/);
+  assert.match(body, /createIdleVariationRequest\(/);
+  assert.match(body, /activeTranslateRequestRef\.current\.requestId \+= 1/);
+  assert.match(body, /normalizeTranslatorPrefill\(options\)/);
+  assert.match(body, /setInputValue\(next\.inputValue\)/);
+  assert.match(body, /setTone\(next\.tone\)/);
+  assert.match(body, /setInterest\(next\.interest\)/);
+  assert.match(body, /setUseFewerWords\(next\.useFewerWords\)/);
+  assert.match(body, /translationsRef\.current = \[\]/);
+  assert.match(body, /setTranslations\(\[\]\)/);
+  assert.match(body, /setIsLoading\(false\)/);
+  assert.match(body, /setIsGeneratingMore\(false\)/);
+  assert.match(body, /setError\(null\)/);
+  assert.match(body, /activeRunIdRef\.current = null/);
+  assert.match(body, /setActiveRunSnapshot\(null\)/);
+  assert.match(body, /setVariationCache\(\{\}\)/);
+  assert.match(body, /setVariationStates\(\{\}\)/);
+  assert.match(body, /setSubmittedRadarText\(''\)/);
+  assert.match(body, /setPreviousSubmission\(null\)/);
+  assert.doesNotMatch(body, /clearHistoryEntries|translationHistory|localStorage/);
+});
+
