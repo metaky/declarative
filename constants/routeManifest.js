@@ -367,6 +367,10 @@ export function buildRouteHeadMarkup(route) {
     lines.push('', `  <link rel="canonical" href="${escapeHtmlAttr(route.canonicalUrl)}" />`);
   }
 
+  lines.push(
+    `  <link rel="alternate" type="text/plain" href="${escapeHtmlAttr(`${CANONICAL_ORIGIN}/llms.txt`)}" title="LLMs.txt" />`
+  );
+
   if (route.jsonLd) {
     lines.push(
       '',

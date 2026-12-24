@@ -30,12 +30,12 @@ async function main() {
     // 2. SSR bundle -> dist-ssr/entry-server.js
     runVite(['build', '--ssr', 'entry-server.tsx', '--outDir', 'dist-ssr']);
 
-    // 3. Prerender all static routes + 404.html + sitemap.xml into dist/
+    // 3. Prerender all static routes + 404.html + sitemap.xml + llms.txt + llms-full.txt into dist/
     const { writtenFiles } = await prerenderSite({
       distDir: DIST_DIR,
       ssrEntryPath: path.join(SSR_DIR, 'entry-server.js'),
     });
-    console.log(`Prerendered ${writtenFiles.length} HTML files and sitemap.xml`);
+    console.log(`Prerendered ${writtenFiles.length} HTML files, sitemap.xml, llms.txt, and llms-full.txt`);
   } finally {
     await Promise.all([
       fs.rm(SSR_DIR, { recursive: true, force: true }),

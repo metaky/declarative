@@ -815,6 +815,7 @@ const DISCOVERY_TEXT_FILES = new Set([
     'robots.txt',
     'sitemap.xml',
     'llms.txt',
+    'llms-full.txt',
 ]);
 
 function resolveCanonicalRedirect(reqPath, originalUrl) {
@@ -871,6 +872,9 @@ app.use(express.static(DIST_DIR, {
             res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
             res.setHeader('Cache-Control', 'public, max-age=86400');
         } else if (DISCOVERY_TEXT_FILES.has(basename)) {
+            if (basename.endsWith('.txt')) {
+                res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            }
             res.setHeader('Cache-Control', 'public, max-age=3600');
         }
     }
