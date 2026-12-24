@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import { CANONICAL_ORIGIN, ROUTES, SITE_NAME } from '../constants/routeManifest.js';
 import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
+import { TONE_DEFINITIONS } from '../constants/tones.ts';
+import {
+  CAPACITY_LADDER_TIERS,
+  HIDDEN_DEMAND_PATTERNS,
+} from '../constants/learnContent.ts';
 
 const DEFAULT_FLIP_CARDS = JSON.parse(
   fs.readFileSync(new URL('../constants/flipCards.json', import.meta.url), 'utf8')
@@ -10,7 +15,7 @@ const OPTIONAL_ROUTE_IDS = new Set(['support', 'privacy', 'terms']);
 
 const ROUTE_DISPLAY_NAMES = Object.freeze({
   translator: 'Declarative Language Translator',
-  learn: 'Learn Declarative Language',
+  learn: 'Practice Declarative Language',
   'other-tools': 'Other Tools for the Community',
   support: 'Support the Mission',
   privacy: 'Privacy Policy',
@@ -32,33 +37,17 @@ export const RELATED_COMMUNITY_TOOLS = Object.freeze([
   },
 ]);
 
-export const TRANSLATOR_TONES = Object.freeze([
-  {
-    name: 'Default',
-    description:
-      'Balanced, warm, everyday declarative phrasing that shares information without placing a direct demand.',
-  },
-  {
-    name: 'Straightforward',
-    description:
-      'Short, clear, and low-pressure phrasing that gets to the point without sounding bossy, playful, or overexplained.',
-  },
-  {
-    name: 'Humorous',
-    description:
-      'Playful, unexpected phrasing that breaks through anxiety, lowers defenses, and helps interactions feel safe and light.',
-  },
-  {
-    name: 'Equalizing',
-    description:
-      'Phrasing that helps the child feel capable or on equal footing with the adult, reducing the perceived threat of authority.',
-  },
-  {
-    name: 'Interest Based',
-    description:
-      'Phrasing that connects everyday transitions to a child’s passions and special interests to create safety and joy.',
-  },
-]);
+const DEFAULT_TONE_FALLBACK_DESCRIPTION =
+  'Balanced, warm, everyday declarative phrasing that shares information without placing a direct demand.';
+
+export const TRANSLATOR_TONES = Object.freeze(
+  TONE_DEFINITIONS.map((tone) =>
+    Object.freeze({
+      name: tone.name,
+      description: tone.description || DEFAULT_TONE_FALLBACK_DESCRIPTION,
+    })
+  )
+);
 
 const SUMMARY_BLOCKQUOTE =
   'Declarative is a free, community-built educational tool that helps parents, caregivers, and educators turn everyday commands into calm, declarative language for neurodivergent and Pathological Demand Avoidance (PDA) communication.';
@@ -108,6 +97,7 @@ export function generateLlmsTxt({
     '',
     '- Core translator: Enter an everyday imperative phrase (such as "Put your shoes on now") to receive multiple declarative alternatives, optional shorter phrasing via the Fewer Words toggle, and one-tap refinements (shorter, longer, warmer, more straightforward, or more playful).',
     '- Tone options: Default, Straightforward, Humorous, Equalizing, and Interest Based.',
+    '- Practice page (/learn): Interactive Spot the Hidden Demand quiz, Same Moment / Four Tones explorer, Capacity Ladder reference, and 6 Hidden Demand Patterns field guide.',
     '- Audience: Parents, caregivers, teachers, paraprofessionals, therapists, and neurodivergent adults seeking lower-pressure communication examples.',
     '- Educational guardrail: Declarative is an educational and communication-support tool only—not medical advice, diagnosis, therapy, crisis care, or a substitute for qualified professional support.',
     '',
@@ -117,7 +107,7 @@ export function generateLlmsTxt({
     '',
     '## Full Documentation',
     '',
-    `- [Declarative Full Reference (llms-full.txt)](${CANONICAL_ORIGIN}/llms-full.txt): Complete plain-text Markdown reference covering translator features, tone options, Learning Hub concepts, before-and-after examples, FAQs, related tools, and educational guardrails.`,
+    `- [Declarative Full Reference (llms-full.txt)](${CANONICAL_ORIGIN}/llms-full.txt): Complete plain-text Markdown reference covering translator features, tone options, Practice page guides (Capacity Ladder, 6 Hidden Demand Patterns, Spot the Demand, Four Tones), before-and-after examples, FAQs, related tools, and educational guardrails.`,
     '',
     '## Related Tools',
     '',
@@ -140,6 +130,8 @@ export function generateLlmsFullTxt({
   flipCards = DEFAULT_FLIP_CARDS,
   faqItems = HOMEPAGE_FAQ_ITEMS,
   tones = TRANSLATOR_TONES,
+  capacityLadder = CAPACITY_LADDER_TIERS,
+  demandPatterns = HIDDEN_DEMAND_PATTERNS,
   relatedTools = RELATED_COMMUNITY_TOOLS,
 } = {}) {
   const indexableRoutes = getIndexableRoutes(routes);
@@ -176,26 +168,33 @@ export function generateLlmsFullTxt({
     '- **One-tap refinements**: Adjust any generated suggestion to be similar, shorter, longer, warmer, more straightforward, or more playful.',
     '- **Demand Radar coaching**: Highlights common demand signals (such as imperatives, urgency, or absolutes) to help adults spot hidden pressure in everyday phrasing.',
     '',
-    '## Learning Hub Concepts',
+    '## Practice Page & Core Concepts',
     '',
-    '### What is Declarative Language?',
+    '### Why Direct Demands Trigger Pushback',
     '',
-    'At its simplest, declarative language is the art of sharing information without expecting a specific response. Unlike imperative language (commands, requests, or leading questions), which places a demand on the listener, declarative phrasing is an invitation.',
+    'Declarative language shares calm information instead of issuing commands so the nervous system stays out of defense mode.',
     '',
-    'For many people in the neurodivergent community—specifically those with a Pathological Demand Avoidance (PDA) profile—traditional demand-heavy communication can trigger anxiety. Declarative statements such as observations, narrating your own thoughts, or reflective listening create a low-pressure environment that prioritizes connection over compliance, supports co-regulation, and builds lasting trust.',
+    '- **The Threat Response**: For a PDA nervous system, a direct demand (like "Put on your shoes") is often perceived as a threat to autonomy rather than a simple instruction. The threat response (fight, flight, or freeze) can activate before the child even processes the request.',
+    '- **Creating Safety**: Declarative language helps bypass that threat detection. Stating an observation ("I see shoes by the door") instead of issuing a command removes immediate pressure and helps keep the nervous system in a state of safety and connection.',
     '',
-    '### The Threat Response',
+    '### Interactive Practice Modules (/learn)',
     '',
-    'For a PDA nervous system, a direct demand (like "Put on your shoes") is often perceived as a threat to autonomy rather than a simple instruction. The threat response (fight, flight, or freeze) can activate before the child even processes the request.',
+    '- **Spot the Hidden Demand**: Interactive phrase-spotting quiz where users tap hidden demand signals (disguised questions, urgency, ultimatums, absolutes, adult-centered frames, and evaluative pressure) and compare a calm declarative swap.',
+    '- **Same Moment, Four Tones**: Interactive explorer comparing how the same everyday transition sounds across Straightforward, Humorous, Equalizing, and Interest Based tones, with a Fewer Words toggle and one-tap handoff to the Translator.',
     '',
-    '### Creating Safety',
+    '### The Capacity Ladder',
     '',
-    'Declarative language helps bypass that threat detection. Stating an observation ("I see shoes by the door") instead of issuing a command removes immediate pressure and helps keep the nervous system in a state of safety and connection.',
+    ...capacityLadder.map(
+      (tier) =>
+        `- **${tier.badge} — ${tier.title}**: ${tier.description} Example: ${tier.example} Best used when: ${tier.whenToUse}`
+    ),
     '',
-    '### The Shift: Imperative vs. Declarative',
+    '### 6 Hidden Demand Patterns',
     '',
-    '- **Imperative (Command)**: "Put on your coat right now." — Speaker holds all the power, requires immediate compliance, and often triggers resistance.',
-    '- **Declarative (Invitation)**: "It\'s pretty cold outside today." — Shares information and control, invites problem solving, and maintains connection.',
+    ...demandPatterns.map(
+      (pattern) =>
+        `- **${pattern.title}**: ${pattern.summary} Sounds like: "${pattern.soundsLike}" Try instead: "${pattern.tryInstead}"`
+    ),
     '',
     '### Why This App Exists',
     '',
@@ -203,7 +202,7 @@ export function generateLlmsFullTxt({
     '',
     '## Representative Before-and-After Examples',
     '',
-    'The following examples are drawn directly from the Learning Hub practice deck:',
+    'The following everyday imperative-to-declarative examples illustrate how shifting from commands to calm observations lowers demand pressure:',
     '',
   ];
 

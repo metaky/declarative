@@ -17,6 +17,8 @@ import {
   normalizePathname,
 } from '../constants/routeManifest.js';
 import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
+import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
+import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';
 import { CORE_SHELL_URLS } from '../scripts/build-sw.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -202,11 +204,14 @@ test('llms.txt and llms-full.txt generators follow llmstxt.org format, stay in s
   assert.ok(optionalSection.includes(`${CANONICAL_ORIGIN}/privacy`));
   assert.ok(optionalSection.includes(`${CANONICAL_ORIGIN}/terms`));
 
-  // Absence of keyword stuffing and legacy hash URLs
+  // Absence of keyword stuffing, legacy hash URLs, and retired Learning Hub naming
   for (const doc of [llmsTxt, llmsFullTxt]) {
     assert.equal(doc.includes('Search Intents And Phrases'), false);
     assert.equal(doc.includes('#/'), false);
+    assert.equal(doc.includes('Learning Hub'), false);
   }
+
+  assert.ok(llmsTxt.includes(`[Practice Declarative Language](${CANONICAL_ORIGIN}/learn):`));
 
   // Dynamic route sync: adding a route automatically appears in both generated files
   const syntheticRoute = {
@@ -229,13 +234,23 @@ test('llms.txt and llms-full.txt generators follow llmstxt.org format, stay in s
     )
   );
 
-  // llms-full.txt includes tones, Learning Hub concepts, flip card examples, and non-clinical guardrails
-  for (const tone of ['Default', 'Straightforward', 'Humorous', 'Equalizing', 'Interest Based']) {
-    assert.ok(llmsFullTxt.includes(`**${tone}**`), `llms-full.txt missing tone ${tone}`);
+  // llms-full.txt stays in sync with canonical tones, Practice page guides, examples, and non-clinical guardrails
+  assert.ok(llmsFullTxt.includes('**Default**'), 'llms-full.txt missing tone Default');
+  for (const tone of NAMED_TONE_GUIDES) {
+    assert.ok(llmsFullTxt.includes(`**${tone.name}**: ${tone.description}`), `llms-full.txt missing canonical tone ${tone.name}`);
   }
-  assert.ok(llmsFullTxt.includes('### What is Declarative Language?'));
-  assert.ok(llmsFullTxt.includes('### The Threat Response'));
-  assert.ok(llmsFullTxt.includes('### Creating Safety'));
+  assert.ok(llmsFullTxt.includes('## Practice Page & Core Concepts'));
+  assert.ok(llmsFullTxt.includes('### Why Direct Demands Trigger Pushback'));
+  assert.ok(llmsFullTxt.includes('**The Threat Response**'));
+  assert.ok(llmsFullTxt.includes('**Creating Safety**'));
+  assert.ok(llmsFullTxt.includes('### The Capacity Ladder'));
+  for (const tier of CAPACITY_LADDER_TIERS) {
+    assert.ok(llmsFullTxt.includes(`**${tier.badge} — ${tier.title}**`), `llms-full.txt missing Capacity Ladder tier ${tier.title}`);
+  }
+  assert.ok(llmsFullTxt.includes('### 6 Hidden Demand Patterns'));
+  for (const pattern of HIDDEN_DEMAND_PATTERNS) {
+    assert.ok(llmsFullTxt.includes(`**${pattern.title}**`), `llms-full.txt missing demand pattern ${pattern.title}`);
+  }
   assert.ok(llmsFullTxt.includes('not medical advice, clinical diagnosis, therapy, crisis support'));
 
   const flipCards = JSON.parse(
@@ -375,7 +390,9 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     assert.match(llmsFullRes.body, /^# Declarative\n\n> .+/);
     assert.equal(llmsFullRes.body.includes('#/'), false, 'llms-full.txt must not reference legacy #/ URLs');
     assert.equal(llmsFullRes.body.includes('Search Intents And Phrases'), false, 'llms-full.txt must not include keyword stuffing');
-    assert.ok(llmsFullRes.body.includes('## Learning Hub Concepts'));
+    assert.ok(llmsFullRes.body.includes('## Practice Page & Core Concepts'));
+    assert.ok(llmsFullRes.body.includes('### The Capacity Ladder'));
+    assert.ok(llmsFullRes.body.includes('### 6 Hidden Demand Patterns'));
     assert.ok(llmsFullRes.body.includes('## Representative Before-and-After Examples'));
     assert.ok(llmsFullRes.body.includes('## Educational Guardrails and Privacy'));
     for (const route of ROUTES) {
