@@ -141,7 +141,7 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
 
   const expectedBodyContentById = {
     translator: 'Turn Demands into Connections',
-    learn: 'Why Language Matters',
+    learn: 'Building Good Declarative Language Habits',
     'other-tools': 'Other Tools for the Community',
     support: 'Support the Mission',
     privacy: 'Privacy Policy',

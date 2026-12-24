@@ -155,7 +155,7 @@ test('Onboarding refers to the translator below and gates view tracking on viewp
 
   assert.match(
     html,
-    /New to Declarative\? Type a demand below for gentle alternatives, pick a tone, or explore the Learning Hub\./
+    /New to Declarative\? Type a demand below for gentle alternatives, pick a tone, or explore Practice\./
   );
   assert.doesNotMatch(html, /Type a demand above/i);
 
