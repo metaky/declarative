@@ -1,11 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { resolveGeminiModelConfig } from '../services/geminiConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
 const resultsDir = path.join(repoRoot, 'evals', 'results');
+const activeModelConfig = resolveGeminiModelConfig({ nodeEnv: 'development' });
+const defaultModelLabel = `${activeModelConfig.id} (${activeModelConfig.model})`;
 
 const beforePath = path.join(resultsDir, 'gemini-model-comparison-2026-04-18T11-51-55-006Z.json');
 const afterPath = path.join(resultsDir, 'gemini-model-comparison-2026-04-18T12-02-46-754Z.json');
@@ -36,7 +39,7 @@ function avgPromptTokens(rows) {
 const lines = [];
 lines.push('# Gemini Prompt Trim Before vs After');
 lines.push('');
-lines.push('This report compares **Gemini 2.5 Flash before prompt trimming** vs **Gemini 2.5 Flash after prompt trimming** for the same 12 evaluation cases.');
+lines.push(`This report compares **${defaultModelLabel} before prompt trimming** vs **${defaultModelLabel} after prompt trimming** for the same 12 evaluation cases.`);
 lines.push('');
 lines.push('Use this document when reviewing Step 5. It avoids making you compare across separate model-comparison reports.');
 lines.push('');
@@ -50,7 +53,7 @@ lines.push('## Review Guidance');
 lines.push('');
 lines.push('- Treat any drop in authenticity, safety, completeness, or usefulness as more important than token savings.');
 lines.push('- Pay extra attention to Straightforward, Interest Based, Humorous, multi-part prompts, and `Get more ideas` follow-ups.');
-lines.push('- Use [gemini-quality-rubric.md](/Users/kyle.wegner/Dev%20Projects/declarative/evals/gemini-quality-rubric.md) while reviewing.');
+lines.push('- Use [evals/gemini-quality-rubric.md](evals/gemini-quality-rubric.md) while reviewing.');
 lines.push('');
 
 for (let index = 0; index < before.length; index += 1) {
@@ -73,7 +76,7 @@ for (let index = 0; index < before.length; index += 1) {
   lines.push(`- Review focus: ${beforeCase.reviewFocus.join('; ')}`);
   lines.push('');
 
-  lines.push('### Before Trim — Gemini 2.5 Flash');
+  lines.push(`### Before Trim — ${beforeFlash?.model ?? activeModelConfig.model}`);
   lines.push('');
   lines.push(`- Duration: ${beforeFlash.durationMs} ms`);
   lines.push(`- Usage: ${usageSummary(beforeFlash.usageMetadata)}`);
@@ -83,7 +86,7 @@ for (let index = 0; index < before.length; index += 1) {
   });
   lines.push('');
 
-  lines.push('### After Trim — Gemini 2.5 Flash');
+  lines.push(`### After Trim — ${afterFlash?.model ?? activeModelConfig.model}`);
   lines.push('');
   lines.push(`- Duration: ${afterFlash.durationMs} ms`);
   lines.push(`- Usage: ${usageSummary(afterFlash.usageMetadata)}`);

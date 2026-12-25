@@ -18,6 +18,7 @@
     "text": "Get your backpack and get your shoes on so we can get ready for school",
     "tone": "Straightforward",
     "useFewerWords": false,
+    "demandSignals": ["imperative"],
     "sourceTranslation": "Shoes and backpack are both part of getting out the door for school.",
     "reviewFocus": [
       "More straightforward does not become bossy",
@@ -97,6 +98,7 @@
     "text": "Stop running in the house",
     "tone": "Default",
     "useFewerWords": false,
+    "demandSignals": ["negative", "imperative"],
     "sourceTranslation": "Inside is a walking-speed space, and running has more room outside.",
     "reviewFocus": [
       "Shorter keeps safety, action, and location",
@@ -202,6 +204,76 @@
       "Shorter preserves the dinner sequence",
       "Warmer and playful variants do not become fake themed Interest Based output",
       "More straightforward remains low-pressure"
+    ]
+  },
+  {
+    "id": "variation-default-fewer-words-dinner",
+    "label": "Default tone Fewer Words dinner transition",
+    "text": "Please come down and wash your hands. It's dinner time.",
+    "tone": "Default",
+    "useFewerWords": true,
+    "demandSignals": ["imperative"],
+    "sourceTranslation": "Sink first, then dinner downstairs.",
+    "reviewFocus": [
+      "Matches Default tone with Fewer Words enabled",
+      "Longer expands naturally without filler",
+      "Warmer and playful stay compact and low-pressure"
+    ]
+  },
+  {
+    "id": "variation-default-fewer-words-shoes-urgent",
+    "label": "Default tone Fewer Words urgent school transition",
+    "text": "Hurry up, put your shoes on and grab your backpack right now.",
+    "tone": "Default",
+    "useFewerWords": true,
+    "demandSignals": ["urgency", "imperative"],
+    "sourceTranslation": "Shoes and backpack are waiting by the door.",
+    "reviewFocus": [
+      "Keeps urgency softened across all variation directions",
+      "Stays compact for Default tone with Fewer Words enabled",
+      "Preserves both shoes and backpack"
+    ]
+  },
+  {
+    "id": "variation-non-english-dutch-bedtime",
+    "label": "Dutch non-English bedtime cleanup variation",
+    "text": "Ruim nu je speelgoed op en ga naar bed.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["urgency", "imperative"],
+    "sourceTranslation": "Het speelgoed kan straks op zijn plek liggen en daarna is het bedtijd.",
+    "reviewFocus": [
+      "Both variations stay strictly in natural Dutch",
+      "Keeps urgency and imperative triggers softened",
+      "Preserves toy cleanup and bedtime sequence"
+    ]
+  },
+  {
+    "id": "variation-non-english-german-school",
+    "label": "German non-English school transition variation",
+    "text": "Zieh jetzt deine Schuhe an und komm zur Tür, wir kommen sonst zu spät.",
+    "tone": "Straightforward",
+    "useFewerWords": false,
+    "demandSignals": ["urgency", "imperative"],
+    "sourceTranslation": "Die Schuhe stehen schon an der Tür, damit wir bald losgehen können.",
+    "reviewFocus": [
+      "Both variations stay strictly in natural German",
+      "Softens urgency and imperative triggers",
+      "Preserves shoes and heading to the door"
+    ]
+  },
+  {
+    "id": "variation-non-english-chinese-bedtime",
+    "label": "Chinese non-Latin bedtime cleanup variation",
+    "text": "快把玩具收起来，准备刷牙睡觉了。",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["urgency", "imperative"],
+    "sourceTranslation": "玩具可以回盒子休息了，接着刷牙准备睡觉。",
+    "reviewFocus": [
+      "Both variations stay strictly in natural Simplified Chinese",
+      "Softens urgency and imperative triggers",
+      "Preserves toy cleanup, brushing teeth, and bedtime"
     ]
   }
 ]
