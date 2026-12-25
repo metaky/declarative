@@ -289,7 +289,14 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     for (const route of ROUTES) {
       const res = await requestHttp(port, route.path);
       assert.equal(res.statusCode, 200, `Expected 200 on ${route.path}`);
-      assert.equal(res.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(res.headers['cache-control'], 'public, max-age=0, must-revalidate');
+      assert.ok(res.headers.etag, `Expected weak ETag on ${route.path}`);
+
+      const revalidated = await requestHttp(port, route.path, {
+        'If-None-Match': res.headers.etag,
+      });
+      assert.equal(revalidated.statusCode, 304, `Expected 304 on ${route.path} with matching ETag`);
+      assert.equal(revalidated.headers['cache-control'], 'public, max-age=0, must-revalidate');
 
       const rootContentMatch = res.body.match(/<div id="root">([\s\S]*?)<\/div><script|(<div id="root">[\s\S]*?<\/footer>)/);
       assert.ok(rootContentMatch, `Missing prerendered root markup on ${route.path}`);

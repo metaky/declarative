@@ -798,11 +798,14 @@ app.get('/api/healthz', (req, res) => {
 // CRITICAL: HTML & SW CACHING RULES - DO NOT REMOVE OR MODIFY THESE CACHE HEADERS
 // ============================================================================
 // The live site experiences a "blank white screen" error after deployments if
-// HTML pages are allowed to be cached by browsers. Ensure ALL HTML routes and
-// sw.js ALWAYS get `no-cache, no-store, must-revalidate`, while hashed bundles
-// in `/assets/` get aggressively cached.
+// HTML pages are reused without revalidating against the origin. Public HTML
+// routes MUST send `public, max-age=0, must-revalidate` so browsers always
+// revalidate via ETag (`If-None-Match` -> 304) while still allowing bfcache.
+// `sw.js` and 404 responses keep `no-cache, no-store, must-revalidate`, and
+// hashed bundles in `/assets/` get aggressively cached.
 // ============================================================================
 const DIST_DIR = path.join(__dirname, 'dist');
+const PUBLIC_HTML_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 const PUBLIC_EMBEDDABLE_ASSETS = new Set([
     'og-image.png',
     'apple-touch-icon.png',
@@ -858,9 +861,12 @@ app.use(express.static(DIST_DIR, {
     setHeaders: (res, localPath) => {
         applyPrecompressedStaticHeaders(res);
         const basename = path.basename(localPath).replace(/\.(?:br|gz)$/i, '');
-        if (basename.endsWith('.html') || basename === 'sw.js') {
-            // Never cache HTML pages or the service worker script
+        if (basename === 'sw.js' || basename === '404.html') {
+            // Never cache the service worker script or 404 document
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (basename.endsWith('.html')) {
+            // Force ETag revalidation on every visit while allowing bfcache restoration
+            res.setHeader('Cache-Control', PUBLIC_HTML_CACHE_CONTROL);
         } else if (basename === 'manifest.json') {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
@@ -883,7 +889,7 @@ app.use(express.static(DIST_DIR, {
 // Explicit prerendered HTML routes
 for (const route of ROUTES) {
     app.get(route.path, (req, res) => {
-        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.set('Cache-Control', PUBLIC_HTML_CACHE_CONTROL);
         res.sendFile(path.join(DIST_DIR, route.htmlOutputPath));
     });
 }
