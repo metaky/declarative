@@ -31,7 +31,8 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
   'DemandRadarPanel-',
 ];
 
-// Unique content markers that belong exclusively to non-home routes or DemandRadarPanel
+// Unique content markers that belong exclusively to non-home routes, DemandRadarPanel,
+// or SSR-only JSON-LD schemas
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'LearningHub', marker: 'Practice spotting hidden demands, explore all four tones' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
@@ -43,6 +44,8 @@ const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'TermsOfService', marker: 'Nature of the Service (Disclaimer)' },
   { name: 'NotFound', marker: "We couldn't find that page" },
   { name: 'DemandRadarPanel', marker: 'demand-radar-details-drawer' },
+  { name: 'SSR JSON-LD FAQPage', marker: 'FAQPage' },
+  { name: 'SSR JSON-LD BreadcrumbList', marker: 'BreadcrumbList' },
 ];
 
 test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work and preserve Array Proxy invariants', async () => {
@@ -135,14 +138,21 @@ test('createLazyComponent supports synchronous preloading, stable lazy wrapper i
 });
 
 test('route error recovery, reduced-motion fallback, lazy hash observer, hydration fallback, and prefetch guards are wired', async () => {
-  const [errorBoundarySource, appSource, indexSource, appLinkSource, translatorSource] =
-    await Promise.all([
-      fs.readFile(path.join(ROOT_DIR, 'components/RouteErrorBoundary.tsx'), 'utf8'),
-      fs.readFile(path.join(ROOT_DIR, 'App.tsx'), 'utf8'),
-      fs.readFile(path.join(ROOT_DIR, 'index.tsx'), 'utf8'),
-      fs.readFile(path.join(ROOT_DIR, 'components/AppLink.tsx'), 'utf8'),
-      fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8'),
-    ]);
+  const [
+    errorBoundarySource,
+    appSource,
+    indexSource,
+    appLinkSource,
+    translatorSource,
+    routeManifestSource,
+  ] = await Promise.all([
+    fs.readFile(path.join(ROOT_DIR, 'components/RouteErrorBoundary.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'App.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'index.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'components/AppLink.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8'),
+    fs.readFile(path.join(ROOT_DIR, 'constants/routeManifest.js'), 'utf8'),
+  ]);
 
   assert.doesNotMatch(errorBoundarySource, /\bbg-sky-600\b/);
   assert.match(errorBoundarySource, /\bbg-sky-700\b/);
@@ -151,6 +161,17 @@ test('route error recovery, reduced-motion fallback, lazy hash observer, hydrati
 
   assert.match(appSource, /motion-reduce:animate-none/);
   assert.match(appSource, /new MutationObserver\(/);
+
+  assert.doesNotMatch(
+    routeManifestSource,
+    /homepageFaq\.js/,
+    'constants/routeManifest.js must not import homepageFaq.js'
+  );
+  assert.doesNotMatch(
+    routeManifestSource,
+    /\bjsonLd\b/,
+    'constants/routeManifest.js must not embed SSR-only jsonLd schemas'
+  );
 
   assert.match(indexSource, /if\s*\(\s*isPrerendered\s*&&\s*!preloadedRoutes\[initialRouteId\]\s*\)/);
 

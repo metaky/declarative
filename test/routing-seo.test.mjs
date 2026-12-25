@@ -12,10 +12,10 @@ import {
   CANONICAL_ORIGIN,
   NOT_FOUND_ROUTE,
   ROUTES,
-  buildRouteHeadMarkup,
   matchRouteByPath,
   normalizePathname,
 } from '../constants/routeManifest.js';
+import { buildRouteHeadMarkup, getRouteJsonLd } from '../constants/routeSeoSchemas.js';
 import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
 import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';
@@ -494,7 +494,7 @@ test('/other-tools metadata, CollectionPage JSON-LD, prerendered content, headin
   assert.match(otherToolsRoute.description, /behavior incident report/i);
 
   // CollectionPage JSON-LD ItemList entries include concise descriptions
-  const collectionNode = otherToolsRoute.jsonLd?.['@graph']?.find(
+  const collectionNode = getRouteJsonLd('other-tools')?.['@graph']?.find(
     (node) => node['@type'] === 'CollectionPage'
   );
   assert.ok(collectionNode, 'Expected CollectionPage node in /other-tools JSON-LD');

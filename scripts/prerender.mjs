@@ -4,8 +4,8 @@ import { pathToFileURL } from 'node:url';
 import {
   NOT_FOUND_ROUTE,
   ROUTES,
-  buildRouteHeadMarkup,
 } from '../constants/routeManifest.js';
+import { buildRouteHeadMarkup } from '../constants/routeSeoSchemas.js';
 import { generateLlmsFullTxt, generateLlmsTxt } from './llms.mjs';
 
 export { generateLlmsFullTxt, generateLlmsTxt };
