@@ -21,7 +21,6 @@ export interface RouteConfig {
   title: string;
   description: string;
   includeInSitemap: boolean;
-  jsonLd: Record<string, unknown> | null;
 }
 
 export const CANONICAL_ORIGIN: string;
@@ -39,4 +38,3 @@ export const LEGACY_PATH_REDIRECTS: Record<string, string>;
 export function normalizePathname(rawPath?: string): string;
 export function matchRouteByPath(pathname: string): RouteConfig | null;
 export function getRouteById(id: RouteId | string): RouteConfig;
-export function buildRouteHeadMarkup(route: RouteConfig): string;

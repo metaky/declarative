@@ -3,14 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 import flipCards from '../constants/flipCards.json' with { type: 'json' };
 import { HOMEPAGE_EXAMPLES } from '../constants/homepageExamples.ts';
 import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
-import { ROUTES_BY_ID } from '../constants/routeManifest.js';
+import { ROUTE_JSON_LD_BY_ID } from '../constants/routeSeoSchemas.js';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,11 +54,11 @@ function extractHeadings(html) {
   return headings;
 }
 
-test('Homepage routeManifest includes FAQPage JSON-LD matching HOMEPAGE_FAQ_ITEMS verbatim', () => {
-  const translatorRoute = ROUTES_BY_ID.translator;
-  assert.ok(translatorRoute?.jsonLd?.['@graph'], 'Expected @graph in translator route JSON-LD');
+test('Homepage routeSeoSchemas includes FAQPage JSON-LD matching HOMEPAGE_FAQ_ITEMS verbatim', () => {
+  const translatorJsonLd = ROUTE_JSON_LD_BY_ID.translator;
+  assert.ok(translatorJsonLd?.['@graph'], 'Expected @graph in translator route JSON-LD');
 
-  const faqNode = translatorRoute.jsonLd['@graph'].find((node) => node['@type'] === 'FAQPage');
+  const faqNode = translatorJsonLd['@graph'].find((node) => node['@type'] === 'FAQPage');
   assert.ok(faqNode, 'Expected FAQPage node in homepage JSON-LD @graph');
   assert.ok(Array.isArray(faqNode.mainEntity), 'Expected FAQPage.mainEntity array');
   assert.equal(faqNode.mainEntity.length, HOMEPAGE_FAQ_ITEMS.length);
@@ -83,8 +81,8 @@ test('Homepage SSR renders structured guide below Translator with valid headings
   });
 
   try {
-    const { default: App } = await vite.ssrLoadModule('/App.tsx');
-    const html = renderToStaticMarkup(React.createElement(App, { initialPath: '/' }));
+    const { renderRoute } = await vite.ssrLoadModule('/entry-server.tsx');
+    const html = renderRoute('/');
 
     // Guide appears strictly after Translator submit button
     const getIdeasIndex = html.indexOf('Get Ideas');

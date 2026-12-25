@@ -18,12 +18,18 @@ if (!rootElement) {
 
 const rootMarkup = rootElement.innerHTML.trim();
 const isPrerendered = Boolean(rootMarkup && rootMarkup !== '<!-- SSR_OUTLET -->');
+const initialHomepageGuideHtml = isPrerendered
+  ? document.getElementById('homepage-guide-slot')?.innerHTML || undefined
+  : undefined;
 
 function mountApp(routeComponents?: Partial<RouteComponentMap>) {
   const appTree = (
     <React.StrictMode>
       <ErrorBoundary>
-        <App routeComponents={routeComponents} />
+        <App
+          routeComponents={routeComponents}
+          initialHomepageGuideHtml={initialHomepageGuideHtml}
+        />
       </ErrorBoundary>
     </React.StrictMode>
   );

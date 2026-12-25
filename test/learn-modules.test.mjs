@@ -486,12 +486,14 @@ test('LearningHub SSR integration renders explainer-first outline, 6 sections wi
       { LiveAnnouncerProvider },
       { TranslatorStateProvider },
       { ROUTES_BY_ID },
+      { ROUTE_JSON_LD_BY_ID },
     ] = await Promise.all([
       vite.ssrLoadModule('/components/LearningHub.tsx'),
       vite.ssrLoadModule('/components/Header.tsx'),
       vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
       vite.ssrLoadModule('/hooks/useTranslatorState.tsx'),
       vite.ssrLoadModule('/constants/routeManifest.js'),
+      vite.ssrLoadModule('/constants/routeSeoSchemas.js'),
     ]);
 
     const html = renderToStaticMarkup(
@@ -596,7 +598,7 @@ test('LearningHub SSR integration renders explainer-first outline, 6 sections wi
     const expectedDesc =
       'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.';
     assert.equal(learnRoute.description, expectedDesc);
-    const article = learnRoute.jsonLd['@graph'][0];
+    const article = ROUTE_JSON_LD_BY_ID.learn['@graph'][0];
     assert.equal(
       article.headline,
       'Building Good Declarative Language Habits: Practice & Field Guide for PDA Communication'

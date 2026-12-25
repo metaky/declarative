@@ -12,10 +12,10 @@ import {
   CANONICAL_ORIGIN,
   NOT_FOUND_ROUTE,
   ROUTES,
-  buildRouteHeadMarkup,
   matchRouteByPath,
   normalizePathname,
 } from '../constants/routeManifest.js';
+import { buildRouteHeadMarkup } from '../constants/routeSeoSchemas.js';
 import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
 import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';

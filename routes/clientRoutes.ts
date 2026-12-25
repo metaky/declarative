@@ -98,6 +98,14 @@ export function getClientRouteComponent(routeId: LazyRouteId): React.ComponentTy
   return CLIENT_ROUTE_HANDLES[routeId].getComponent();
 }
 
+export const HOMEPAGE_GUIDE_HANDLE: LazyComponentHandle = createLazyComponent(() =>
+  import('../components/HomepageGuide').then((mod) => ({ default: mod.HomepageGuide }))
+);
+
+export function getHomepageGuideComponent(): React.ComponentType {
+  return HOMEPAGE_GUIDE_HANDLE.getComponent();
+}
+
 export function resolveInitialRouteId(pathname: string): RouteId {
   let normalized = normalizePathname(pathname);
   const legacyTarget = LEGACY_PATH_REDIRECTS[normalized];

@@ -6,7 +6,7 @@ export interface AppLinkProps extends React.AnchorHTMLAttributes<HTMLAnchorEleme
   href: string;
 }
 
-function isPlainPrimaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+export function isPlainPrimaryClick(event: React.MouseEvent): boolean {
   return (
     event.button === 0 &&
     !event.metaKey &&
@@ -14,6 +14,29 @@ function isPlainPrimaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolea
     !event.shiftKey &&
     !event.altKey
   );
+}
+
+export function resolveSameOriginPathname(
+  href: string,
+  options?: { target?: string | null; download?: string | boolean | null }
+): string | null {
+  if (!href) return null;
+  if (options?.target && options.target !== '_self') return null;
+  if (options?.download !== undefined && options.download !== null && options.download !== false) {
+    return null;
+  }
+  if (href.startsWith('mailto:') || href.startsWith('tel:')) return null;
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const targetUrl = new URL(href, window.location.origin);
+    if (targetUrl.origin !== window.location.origin) {
+      return null;
+    }
+    return targetUrl.pathname;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -32,22 +55,8 @@ export const AppLink: React.FC<AppLinkProps> = ({
 }) => {
   const { navigate } = useRouterContext();
 
-  const getSameOriginPathname = (): string | null => {
-    if (target && target !== '_self') return null;
-    if (download !== undefined) return null;
-    if (href.startsWith('mailto:') || href.startsWith('tel:')) return null;
-    if (typeof window === 'undefined') return null;
-
-    try {
-      const targetUrl = new URL(href, window.location.origin);
-      if (targetUrl.origin !== window.location.origin) {
-        return null;
-      }
-      return targetUrl.pathname;
-    } catch {
-      return null;
-    }
-  };
+  const getSameOriginPathname = (): string | null =>
+    resolveSameOriginPathname(href, { target, download });
 
   const maybePreloadTarget = () => {
     const pathname = getSameOriginPathname();
