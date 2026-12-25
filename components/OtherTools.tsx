@@ -40,7 +40,7 @@ export const OtherTools: React.FC = () => {
                 </div>
             </div>
 
-            <h3 className="text-2xl font-bold text-gray-900 mb-3 relative z-10">PDA Your IEP Assistant</h3>
+            <h2 className="text-2xl font-bold text-gray-900 mb-3 relative z-10">PDA Your IEP Assistant</h2>
             <p className="text-gray-600 leading-relaxed mb-6 flex-grow relative z-10">
                 Now Live! Upload your child's IEP or 504 Plan and get instant, privacy-conscious feedback on goals and supports through a PDA-affirming lens.
             </p>
@@ -98,7 +98,7 @@ export const OtherTools: React.FC = () => {
                 </div>
             </div>
 
-            <h3 className="text-2xl font-bold text-gray-900 mb-3 relative z-10">Behavior Report Analyzer</h3>
+            <h2 className="text-2xl font-bold text-gray-900 mb-3 relative z-10">Behavior Report Analyzer</h2>
             <p className="text-gray-600 leading-relaxed mb-6 flex-grow relative z-10">
                 Upload a Behavior Incident Report and the student's IEP to compare the incident response to IEP accommodations, outlining discrepancies and opportunities with specific PDA considerations for the future.
             </p>
@@ -150,7 +150,7 @@ export const OtherTools: React.FC = () => {
               <div className="p-4 bg-white rounded-full shadow-sm mb-6 text-text-muted" aria-hidden="true">
                   <HeartIcon className="w-10 h-10" />
               </div>
-              <StatusLabel as="h3" tone="muted" className="text-xl font-bold mb-3">
+              <StatusLabel as="h2" tone="muted" className="text-xl font-bold mb-3">
                   More Tools Coming Soon
               </StatusLabel>
               <StatusLabel as="p" tone="muted" className="leading-relaxed mb-6">

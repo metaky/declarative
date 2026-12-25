@@ -10,7 +10,7 @@ const TONE_CLASS_MAP: Record<StatusLabelTone, string> = {
 
 export interface StatusLabelProps extends React.HTMLAttributes<HTMLElement> {
   tone: StatusLabelTone;
-  as?: 'div' | 'span' | 'p' | 'h3';
+  as?: 'div' | 'span' | 'p' | 'h2' | 'h3';
 }
 
 /**
