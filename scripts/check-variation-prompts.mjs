@@ -120,15 +120,20 @@ export function computePairHeuristics(translations) {
   };
 }
 
-async function runVariation(promptCase, variationKind, { shouldScore = true } = {}) {
-  const prompt = buildVariationPrompt({
+export function buildVariationCasePrompt(promptCase, variationKind) {
+  return buildVariationPrompt({
     text: promptCase.text,
     sourceTranslation: promptCase.sourceTranslation,
     variationKind,
     tone: promptCase.tone,
     interest: promptCase.interest,
     useFewerWords: promptCase.useFewerWords,
+    demandSignals: promptCase.demandSignals ?? [],
   });
+}
+
+async function runVariation(promptCase, variationKind, { shouldScore = true } = {}) {
+  const prompt = buildVariationCasePrompt(promptCase, variationKind);
 
   const response = await runBudgetedCall({
     repoRoot,
@@ -359,6 +364,9 @@ export function buildMarkdown(results, timestamp, {
     lines.push(`- Fewer Words: ${result.useFewerWords ? 'Yes' : 'No'}`);
     if (result.interest) {
       lines.push(`- Interest: ${result.interest}`);
+    }
+    if (Array.isArray(result.demandSignals) && result.demandSignals.length > 0) {
+      lines.push(`- Demand signals: ${result.demandSignals.join(', ')}`);
     }
     lines.push(`- Text: ${result.text}`);
     lines.push(`- Source translation: ${result.sourceTranslation}`);

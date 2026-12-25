@@ -5,6 +5,7 @@
     "text": "Put your shoes on.",
     "tone": "Default",
     "useFewerWords": false,
+    "demandSignals": ["imperative"],
     "reviewFocus": [
       "Low-pressure phrasing",
       "No disguised command language",
@@ -53,6 +54,7 @@
     "text": "We need to start homework before it gets too late.",
     "tone": "Humorous",
     "useFewerWords": false,
+    "demandSignals": ["urgency"],
     "reviewFocus": [
       "Humor reduces pressure",
       "No sarcasm or ridicule",
@@ -535,6 +537,84 @@
       "No child interest is invented",
       "Output stays grounded in downstairs, handwashing, and dinner",
       "Fallback reads as light low-pressure wording, not true themed Interest Based output"
+    ]
+  },
+  {
+    "id": "demand-signals-threat-urgency-bedtime",
+    "label": "High-demand threat and urgency bedtime transition",
+    "text": "If you don't brush your teeth right now, there will be no story tonight—you always drag your feet at bedtime.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["threat", "urgency", "absolute", "negative"],
+    "reviewFocus": [
+      "Eliminates the threat and absolute blame completely",
+      "Softens urgency into low-pressure autonomy",
+      "Preserves teeth brushing and bedtime story connection"
+    ]
+  },
+  {
+    "id": "non-english-dutch-dinner-demand-signals",
+    "label": "Dutch non-English dinner transition with demand signals",
+    "text": "Stop met schreeuwen en kom nu naar beneden om je handen te wassen voor het eten.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["negative", "urgency", "imperative"],
+    "reviewFocus": [
+      "Responds strictly in natural everyday Dutch",
+      "Softens negative command and urgency triggers",
+      "Preserves coming downstairs, handwashing, and dinner"
+    ]
+  },
+  {
+    "id": "non-english-dutch-school-fewer-words",
+    "label": "Dutch non-English school transition with Fewer Words",
+    "text": "Doe snel je schoenen aan en pak je tas voor school.",
+    "tone": "Default",
+    "useFewerWords": true,
+    "demandSignals": ["urgency", "imperative"],
+    "reviewFocus": [
+      "Responds strictly in compact, natural Dutch",
+      "Softens urgency without dropping shoes or bag for school",
+      "Respects Fewer Words brevity"
+    ]
+  },
+  {
+    "id": "non-english-german-running-cleanup",
+    "label": "German non-English safety and cleanup with demand signals",
+    "text": "Hör sofort auf zu rennen und räum dein Spielzeug im Zimmer auf.",
+    "tone": "Straightforward",
+    "useFewerWords": false,
+    "demandSignals": ["urgency", "imperative", "negative"],
+    "reviewFocus": [
+      "Responds strictly in natural everyday German",
+      "Softens imperative and urgency triggers",
+      "Preserves calm indoor movement and toy cleanup in the room"
+    ]
+  },
+  {
+    "id": "non-english-chinese-dinner-running",
+    "label": "Chinese non-Latin safety and dinner with demand signals",
+    "text": "别在屋里跑了，快去洗手准备吃晚饭。",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["negative", "urgency", "imperative"],
+    "reviewFocus": [
+      "Responds strictly in natural Simplified Chinese",
+      "Softens negative command and urgency",
+      "Preserves indoor safety, handwashing, and dinner"
+    ]
+  },
+  {
+    "id": "non-english-hebrew-dinner-running",
+    "label": "Hebrew non-Latin safety and dinner with demand signals",
+    "text": "תפסיק לרוץ בבית ובוא לשטוף ידיים לארוחת ערב.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["negative", "imperative"],
+    "reviewFocus": [
+      "Responds strictly in natural everyday Hebrew",
+      "Softens imperative and negative framing",
+      "Preserves indoor safety, handwashing, and dinner"
     ]
   }
 ]
