@@ -61,6 +61,24 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ className }) => (
   </svg>
 );
 
+const StreamingPlaceholderCard: React.FC<{ label?: string }> = ({ label = 'Crafting more ideas...' }) => (
+  <article
+    role="status"
+    aria-live="polite"
+    data-testid="streaming-placeholder-card"
+    className="bg-white rounded-2xl border border-gray-200 shadow-subtle p-5"
+  >
+    <div className="flex items-center gap-2.5 mb-4">
+      <LoadingSpinner className="h-4 w-4 shrink-0" />
+      <span className="text-sm text-slate-500 font-medium">{label}</span>
+    </div>
+    <div className="space-y-2.5" aria-hidden="true">
+      <div className="h-3.5 bg-slate-100 rounded-full w-3/4 animate-pulse motion-reduce:animate-none" />
+      <div className="h-3.5 bg-slate-100 rounded-full w-1/2 animate-pulse motion-reduce:animate-none" />
+    </div>
+  </article>
+);
+
 interface CopyButtonProps {
   text: string;
   label?: string;
@@ -208,13 +226,14 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
   disableVariationControls = false,
   variationDisabledMessage,
 }) => {
-  const hasVariationResults = variationState?.displayKind
-    ? Boolean(variationCache[variationState.displayKind]?.length)
-    : false;
-  const activeResults = variationState?.displayKind
+  const streamingResults = variationState?.streamingResults || [];
+  const cachedActiveResults = variationState?.displayKind
     ? variationCache[variationState.displayKind] || []
     : [];
+  const activeResults = streamingResults.length > 0 ? streamingResults : cachedActiveResults;
+  const hasVariationResults = activeResults.length > 0;
   const isShowingPreviousResults = Boolean(
+    streamingResults.length === 0 &&
     variationState?.isLoading &&
     variationState?.displayKind &&
     variationState?.selectedKind &&
@@ -454,7 +473,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, []);
 
   useEffect(() => {
-    if (!isLoading && translations.length > 0 && shouldScrollToResults.current) {
+    if (translations.length > 0 && shouldScrollToResults.current) {
       if (resultsRef.current) {
         resultsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
         shouldScrollToResults.current = false;
@@ -791,6 +810,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         interest: currentInterest,
         useFewerWords,
         demandSignals: baseTelemetry.demandSignalCategories,
+        onSuggestion: (suggestion) => {
+          if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+            return;
+          }
+          setTranslations((previous) => {
+            const next = [...previous, suggestion];
+            translationsRef.current = next;
+            return next;
+          });
+        },
       });
       if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
         return;
@@ -828,6 +857,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
         return;
       }
+      translationsRef.current = [];
+      setTranslations([]);
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
       if (activeTranslateRequestRef.current.requestId === translateRequestId) {
@@ -849,12 +880,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [activeRunIdRef, activeTranslateRequestRef, analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, setActiveRunSnapshot, setError, setIsGeneratingMore, setIsLoading, setLoadingMessage, setPreviousSubmission, setSubmittedRadarText, setTranslations, submittedRadarText, tone, translationsRef, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
-  const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isGeneratingMore && !isActiveRunInterestMissing);
+  const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing);
 
   const handleGenerateMore = useCallback(async () => {
-    if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isGeneratingMore || isActiveRunInterestMissing) return;
+    if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
 
     const runSnapshot = activeRunSnapshot;
+    const baseTranslations = translationsRef.current;
     const controller = new AbortController();
     const requestId = activeMoreIdeasRequestRef.current.requestId + 1;
     activeMoreIdeasRequestRef.current = {
@@ -894,6 +926,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         useFewerWords: runSnapshot.useFewerWords,
         demandSignals: demandSignalCategories,
         signal: controller.signal,
+        onSuggestion: (suggestion) => {
+          if (
+            activeMoreIdeasRequestRef.current.requestId !== requestId ||
+            activeRunIdRef.current !== runSnapshot.runId
+          ) {
+            return;
+          }
+          setTranslations((previous) => {
+            const next = [...previous, suggestion];
+            translationsRef.current = next;
+            return next;
+          });
+        },
       });
 
       if (
@@ -903,7 +948,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return;
       }
 
-      const combinedTranslations = [...translationsRef.current, ...results];
+      const combinedTranslations = [...baseTranslations, ...results];
       translationsRef.current = combinedTranslations;
       setTranslations(combinedTranslations);
       saveRunState(runSnapshot, combinedTranslations);
@@ -933,6 +978,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       ) {
         return;
       }
+      translationsRef.current = baseTranslations;
+      setTranslations(baseTranslations);
       trackEvent('more_ideas_completed', {
         action: 'get_more_ideas',
         outcome: 'error',
@@ -959,7 +1006,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, announcePolite, getSnapshotTelemetry, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotTelemetry, isActiveRunInterestMissing, isGeneratingMore, isLoading, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -1158,6 +1205,25 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind,
         demandSignals: [...runSnapshot.demandSignals],
         signal: controller.signal,
+        onSuggestion: (suggestion) => {
+          if (
+            activeVariationRequestRef.current.requestId !== requestId ||
+            activeRunIdRef.current !== runSnapshot.runId
+          ) {
+            return;
+          }
+          setVariationStates((previous) => {
+            const current = previous[item.id];
+            if (!current) return previous;
+            return {
+              ...previous,
+              [item.id]: {
+                ...current,
+                streamingResults: [...(current.streamingResults || []), suggestion],
+              },
+            };
+          });
+        },
       });
 
       if (
@@ -1188,6 +1254,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           pendingKind: undefined,
           isLoading: false,
           error: null,
+          streamingResults: undefined,
         },
       }));
       activeVariationRequestRef.current = createIdleVariationRequest(requestId);
@@ -1236,6 +1303,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           ...(previous[item.id] || { isLoading: false, error: null }),
           isLoading: false,
           pendingKind: undefined,
+          streamingResults: undefined,
           error: errorValue instanceof Error ? errorValue.message : 'Could not create a variation right now.',
         },
       }));
@@ -1709,7 +1777,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           </RouteErrorBoundary>
         )}
 
-        {isLoading && (
+        {isLoading && translations.length === 0 && (
           <div className="flex flex-col items-center justify-center space-y-3 text-gray-600 py-8 bg-white/70 rounded-2xl border border-gray-100">
             <LoadingSpinner className="h-8 w-8" />
             <span className="text-lg">{loadingMessage}</span>
@@ -1724,7 +1792,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           )}
         </div>
 
-        {translations.length > 0 && !isLoading && (
+        {translations.length > 0 && (
           <>
             <h3 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h3>
         <div className="space-y-4 pt-4">
@@ -1740,11 +1808,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 disableVariationControls={isActiveRunInterestMissing}
                 variationDisabledMessage={isActiveRunInterestMissing ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
               />
-              {((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
+              {!isLoading && ((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
                 <InFeedSupporterCard />
               )}
             </React.Fragment>
           ))}
+          {(isLoading || isGeneratingMore) && <StreamingPlaceholderCard />}
         </div>
         {!isLoading && (
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8 pb-12">

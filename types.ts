@@ -33,6 +33,7 @@ export interface VariationPanelState {
   pendingKind?: VariationKind;
   isLoading: boolean;
   error: string | null;
+  streamingResults?: Translation[];
 }
 
 export interface ActiveVariationRequest {
