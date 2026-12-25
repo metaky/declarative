@@ -536,11 +536,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return current;
       }
       const activeText = current.imperativeText.trim();
-      if (!Object.hasOwn(aiSignalsByText, activeText)) {
-        return current;
-      }
       const effectiveIgnoredKeys =
-        debouncedTextRef.current.trim() === activeText ? ignoredKeysRef.current : new Set<string>();
+        submittedRadarText.trim() === activeText ? ignoredKeys : new Set<string>();
       const nextCategories = computeMergedDemandSignalCategories(
         activeText,
         aiSignalsByText,
@@ -557,7 +554,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         demandSignals: Object.freeze(nextCategories),
       });
     });
-  }, [aiSignalsByText]);
+  }, [aiSignalsByText, ignoredKeys, submittedRadarText]);
 
   const cancelActiveMoreIdeasRequest = useCallback(() => {
     if (activeMoreIdeasRequestRef.current.controller) {
