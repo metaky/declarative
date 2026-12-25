@@ -110,3 +110,202 @@ test('Translator exposes canonical non-translated PostHog capture attributes and
   assert.doesNotMatch(source, /data-ph-capture-attribute-[^=]+=\{(?:inputValue|interest|item\.translation|imperativeText)/);
   assert.doesNotMatch(source, /getTranslatorCaptureAttributes\([^)]*(?:inputValue|imperativeText|item\.translation|variation\.translation)/);
 });
+
+test('translatorTelemetry builders enforce schema parity across submitted/completed, variation requested/cache_hit, and translation_copied without leaking free text', async () => {
+  await withViteSsr(async (vite) => {
+    const telemetryMod = await vite.ssrLoadModule('/services/translatorTelemetry.ts');
+    const rephraseMod = await vite.ssrLoadModule('/services/rephraseTelemetry.ts');
+
+    const secretPrompt = 'Tommy please put away the secret Minecraft Lego castle before dinner';
+    const secretInterest = 'Super Secret Roblox Obby';
+
+    const segmentation = telemetryMod.buildPromptSegmentationProps({
+      imperativeText: secretPrompt,
+      tone: 'Interest Based',
+      useFewerWords: true,
+      interest: secretInterest,
+      demandSignalCategories: ['imperative', 'urgency'],
+      isExamplePrompt: false,
+    });
+
+    const SEGMENTATION_KEYS = [
+      'tone',
+      'use_fewer_words',
+      'has_interest',
+      'input_word_count_bucket',
+      'demand_signal_categories',
+      'is_example_prompt',
+    ];
+
+    assert.deepEqual(Object.keys(segmentation), SEGMENTATION_KEYS);
+    assert.deepEqual(segmentation, {
+      tone: 'Interest Based',
+      use_fewer_words: true,
+      has_interest: true,
+      input_word_count_bucket: '6_15',
+      demand_signal_categories: ['imperative', 'urgency'],
+      is_example_prompt: false,
+    });
+
+    const rephraseTelemetry = rephraseMod.evaluateRephraseTelemetry(
+      {
+        text: 'Tommy put away the secret Minecraft Lego castle now',
+        tone: 'Default',
+        useFewerWords: false,
+        submittedAt: 10_000,
+      },
+      {
+        text: secretPrompt,
+        tone: 'Interest Based',
+        useFewerWords: true,
+        interest: secretInterest,
+        submittedAt: 22_000,
+      }
+    );
+
+    const submitted = telemetryMod.buildTranslationSubmittedProps({
+      trigger: 'button',
+      segmentation,
+      rephraseTelemetry,
+    });
+
+    const completedSuccess = telemetryMod.buildTranslationCompletedProps({
+      outcome: 'success',
+      trigger: 'button',
+      segmentation,
+      suggestionCount: 3,
+      avgOutputWordCount: 8.5,
+      durationMs: 1420,
+      rephraseTelemetry,
+    });
+
+    const completedError = telemetryMod.buildTranslationCompletedProps({
+      outcome: 'error',
+      trigger: 'enter_key',
+      segmentation,
+      suggestionCount: 0,
+      avgOutputWordCount: null,
+      durationMs: -5,
+      rephraseTelemetry,
+      errorType: 'rate_limited',
+    });
+
+    // translation_completed must carry all RephraseTelemetry fields matching translation_submitted
+    for (const key of Object.keys(rephraseTelemetry)) {
+      assert.equal(completedSuccess[key], submitted[key], `Expected translation_completed success to include ${key}`);
+      assert.equal(completedError[key], submitted[key], `Expected translation_completed error to include ${key}`);
+    }
+    assert.equal(completedSuccess.changed_tone, true);
+    assert.equal(completedSuccess.changed_fewer_words, true);
+    assert.equal(completedSuccess.changed_interest, true);
+    assert.equal(completedSuccess.previous_tone, 'Default');
+    assert.equal(completedSuccess.previous_use_fewer_words, false);
+    assert.equal(completedSuccess.seconds_since_prev_bucket, '10s_30s');
+    assert.equal(Object.hasOwn(completedSuccess, 'error_type'), false);
+    assert.equal(completedError.error_type, 'rate_limited');
+    assert.equal(completedError.duration_ms, 0);
+
+    // variation_cache_hit must carry the exact same six segmentation fields as variation_requested
+    const variationRequested = telemetryMod.buildVariationRequestedProps({
+      variationKind: 'warmer',
+      segmentation,
+    });
+    const variationCacheHit = telemetryMod.buildVariationCacheHitProps({
+      variationKind: 'warmer',
+      sourceTranslationId: 't-1',
+      segmentation,
+    });
+    for (const key of SEGMENTATION_KEYS) {
+      assert.deepEqual(
+        variationCacheHit[key],
+        variationRequested[key],
+        `Expected variation_cache_hit to match variation_requested for ${key}`
+      );
+    }
+    assert.equal(variationCacheHit.cache_hit, true);
+    assert.equal(variationCacheHit.mode, 'variation');
+    assert.equal(variationCacheHit.source_translation_id, 't-1');
+    assert.equal(variationCacheHit.variation_kind, 'warmer');
+
+    // translation_copied must carry all six segmentation fields, source, optional variation_kind, and batch_origin
+    const copiedInitial = telemetryMod.buildTranslationCopiedProps({
+      source: 'primary',
+      batchOrigin: 'translate',
+      segmentation,
+    });
+    const copiedMoreIdeasVariation = telemetryMod.buildTranslationCopiedProps({
+      source: 'variation',
+      variationKind: 'shorter',
+      batchOrigin: 'more_ideas',
+      segmentation,
+    });
+    const copiedLegacyDefault = telemetryMod.buildTranslationCopiedProps({
+      source: 'primary',
+      segmentation,
+    });
+
+    for (const key of SEGMENTATION_KEYS) {
+      assert.deepEqual(copiedInitial[key], segmentation[key], `Expected translation_copied (initial) to include ${key}`);
+      assert.deepEqual(copiedMoreIdeasVariation[key], segmentation[key], `Expected translation_copied (more_ideas) to include ${key}`);
+    }
+    assert.equal(copiedInitial.batch_origin, 'translate');
+    assert.equal(Object.hasOwn(copiedInitial, 'variation_kind'), false);
+    assert.equal(copiedMoreIdeasVariation.batch_origin, 'more_ideas');
+    assert.equal(copiedMoreIdeasVariation.source, 'variation');
+    assert.equal(copiedMoreIdeasVariation.variation_kind, 'shorter');
+    assert.equal(copiedLegacyDefault.batch_origin, 'translate');
+
+    const moreIdeasRequested = telemetryMod.buildMoreIdeasRequestedProps({
+      segmentation,
+      existingCount: 3,
+    });
+    const moreIdeasCompleted = telemetryMod.buildMoreIdeasCompletedProps({
+      outcome: 'success',
+      segmentation,
+      suggestionCount: 3,
+      avgOutputWordCount: 7.3,
+      durationMs: 900,
+    });
+    const variationCompleted = telemetryMod.buildVariationCompletedProps({
+      outcome: 'success',
+      variationKind: 'warmer',
+      segmentation,
+      suggestionCount: 2,
+      avgOutputWordCount: 6.5,
+      durationMs: 750,
+    });
+
+    // Strict privacy check: zero raw free-text keys or values in any built payload
+    const allPayloads = [
+      submitted,
+      completedSuccess,
+      completedError,
+      moreIdeasRequested,
+      moreIdeasCompleted,
+      variationRequested,
+      variationCacheHit,
+      variationCompleted,
+      copiedInitial,
+      copiedMoreIdeasVariation,
+      copiedLegacyDefault,
+    ];
+    const forbiddenKeys = new Set([
+      'text',
+      'inputValue',
+      'imperativeText',
+      'interest',
+      'translation',
+      'previousSubmission',
+    ]);
+    for (const payload of allPayloads) {
+      for (const key of Object.keys(payload)) {
+        assert.equal(forbiddenKeys.has(key), false, `Forbidden free-text key "${key}" found in telemetry payload`);
+      }
+      assert.doesNotMatch(
+        JSON.stringify(payload),
+        /Tommy|Minecraft|Lego|castle|Roblox|Obby|dinner/i,
+        'Telemetry payload must never leak raw user free text'
+      );
+    }
+  });
+});

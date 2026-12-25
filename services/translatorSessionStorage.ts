@@ -1,6 +1,7 @@
 import type {
   ActiveRunSnapshot,
   Translation,
+  TranslationBatchOrigin,
   VariationCache,
   VariationHistoryMap,
   VariationKind,
@@ -8,7 +9,8 @@ import type {
 } from '../types';
 import { TONE_DEFINITIONS } from '../constants/tones';
 import type { DemandCategory, DemandSeverity, DemandSignal } from './demandRadar';
-import { cloneTranslations, ensureTranslations } from './translationUtils';
+import type { PreviousSubmission } from './rephraseTelemetry';
+import { cloneTranslations, ensureTranslations, isTranslationBatchOrigin } from './translationUtils';
 
 export const TRANSLATOR_SESSION_STORAGE_KEY = 'translatorWorkspaceState';
 export const TRANSLATOR_SESSION_STORAGE_VERSION = 1;
@@ -49,6 +51,7 @@ export interface TranslatorSessionState {
   interest: string;
   useFewerWords: boolean;
   activeRunSnapshot: ActiveRunSnapshot | null;
+  previousSubmission?: PreviousSubmission | null;
   variationCache: VariationHistoryMap;
   variationStates: Record<string, VariationPanelState>;
   submittedRadarText: string;
@@ -85,26 +88,37 @@ const normalizeTone = (value: unknown): string => (
   typeof value === 'string' && VALID_TONE_NAMES.has(value) ? value : 'Default'
 );
 
-const normalizeTranslation = (value: unknown): Translation | null => {
+const normalizeTranslation = (
+  value: unknown,
+  defaultBatchOrigin?: TranslationBatchOrigin
+): Translation | null => {
   if (!isRecord(value) || typeof value.translation !== 'string') {
     return null;
   }
 
+  const batchOrigin = isTranslationBatchOrigin(value.batchOrigin)
+    ? value.batchOrigin
+    : defaultBatchOrigin;
+
   const [translation] = ensureTranslations([{
     id: typeof value.id === 'string' ? value.id : undefined,
     translation: value.translation,
+    ...(batchOrigin ? { batchOrigin } : {}),
   }]);
 
   return translation || null;
 };
 
-const normalizeTranslationsList = (value: unknown): Translation[] => {
+const normalizeTranslationsList = (
+  value: unknown,
+  defaultBatchOrigin?: TranslationBatchOrigin
+): Translation[] => {
   if (!Array.isArray(value)) {
     return [];
   }
 
   return value
-    .map(normalizeTranslation)
+    .map((item) => normalizeTranslation(item, defaultBatchOrigin))
     .filter((translation): translation is Translation => translation !== null);
 };
 
@@ -221,6 +235,56 @@ const normalizeActiveRunSnapshot = (
   });
 };
 
+const normalizePreviousSubmission = (
+  value: unknown,
+  fallbackSnapshot: ActiveRunSnapshot | null
+): PreviousSubmission | null => {
+  if (value === undefined) {
+    if (!fallbackSnapshot) {
+      return null;
+    }
+
+    return {
+      text: fallbackSnapshot.imperativeText,
+      tone: fallbackSnapshot.tone,
+      useFewerWords: fallbackSnapshot.useFewerWords,
+      ...(fallbackSnapshot.interest ? { interest: fallbackSnapshot.interest } : {}),
+      submittedAt: Date.now(),
+    };
+  }
+
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const text = typeof value.text === 'string' ? value.text.trim().slice(0, MAX_INPUT_LENGTH) : '';
+  if (!text) {
+    return null;
+  }
+
+  if (
+    typeof value.submittedAt !== 'number' ||
+    !Number.isFinite(value.submittedAt) ||
+    value.submittedAt < 0
+  ) {
+    return null;
+  }
+
+  const tone = normalizeTone(value.tone);
+  const rawInterest = typeof value.interest === 'string'
+    ? value.interest.trim().slice(0, MAX_INTEREST_LENGTH)
+    : '';
+  const interest = tone === 'Interest Based' && rawInterest ? rawInterest : undefined;
+
+  return {
+    text,
+    tone,
+    useFewerWords: value.useFewerWords === true,
+    ...(interest ? { interest } : {}),
+    submittedAt: Math.floor(value.submittedAt),
+  };
+};
+
 const normalizeDemandSignal = (value: unknown): DemandSignal | null => {
   if (!isRecord(value)) {
     return null;
@@ -316,6 +380,7 @@ export const createDefaultTranslatorSessionState = (): TranslatorSessionState =>
   interest: '',
   useFewerWords: false,
   activeRunSnapshot: null,
+  previousSubmission: null,
   variationCache: {},
   variationStates: {},
   submittedRadarText: '',
@@ -330,6 +395,7 @@ export const isTranslatorSessionStateEmpty = (state: TranslatorSessionState): bo
   state.interest.length === 0 &&
   !state.useFewerWords &&
   state.activeRunSnapshot === null &&
+  (state.previousSubmission ?? null) === null &&
   Object.keys(state.variationCache).length === 0 &&
   Object.keys(state.variationStates).length === 0 &&
   state.submittedRadarText.length === 0 &&
@@ -345,13 +411,19 @@ export const normalizeTranslatorSessionState = (value: unknown): TranslatorSessi
   const inputValue = typeof value.inputValue === 'string'
     ? value.inputValue.slice(0, MAX_INPUT_LENGTH)
     : '';
-  const translations = normalizeTranslationsList(value.translations);
+  const translations = normalizeTranslationsList(value.translations, 'translate');
   const tone = normalizeTone(value.tone);
   const interest = typeof value.interest === 'string'
     ? value.interest.slice(0, MAX_INTEREST_LENGTH)
     : '';
   const useFewerWords = value.useFewerWords === true;
   const activeRunSnapshot = normalizeActiveRunSnapshot(value.activeRunSnapshot, translations);
+  const hasExplicitPreviousSubmission =
+    Object.hasOwn(value, 'previousSubmission') && value.previousSubmission !== undefined;
+  const previousSubmission = normalizePreviousSubmission(
+    hasExplicitPreviousSubmission ? value.previousSubmission : undefined,
+    activeRunSnapshot
+  );
   const variationCache = translations.length > 0 ? normalizeVariationCache(value.variationCache) : {};
   const validTranslationIds = new Set(translations.map((item) => item.id));
   const variationStates = translations.length > 0
@@ -370,6 +442,7 @@ export const normalizeTranslatorSessionState = (value: unknown): TranslatorSessi
     interest,
     useFewerWords,
     activeRunSnapshot,
+    previousSubmission,
     variationCache,
     variationStates,
     submittedRadarText,

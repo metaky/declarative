@@ -425,3 +425,166 @@ test('prefillTranslator aborts active requests, resets workspace state, and pres
   assert.doesNotMatch(body, /clearHistoryEntries|translationHistory|localStorage/);
 });
 
+test('translatorSessionStorage persists, normalizes, and bounds previousSubmission and Translation batchOrigin', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      const longText = 'a'.repeat(1200);
+      const longInterest = 'b'.repeat(200);
+      const submittedAt = 1_700_000_000_123.9;
+
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        inputValue: 'Put your shoes on',
+        translations: [
+          { id: 't-initial', translation: 'Your shoes are by the door.', batchOrigin: 'translate' },
+          { id: 't-more', translation: 'I am ready to head out when you are.', batchOrigin: 'more_ideas' },
+          { id: 't-legacy', translation: 'Legacy card without batchOrigin.' },
+        ],
+        previousSubmission: {
+          text: `  ${longText}  `,
+          tone: 'Interest Based',
+          useFewerWords: true,
+          interest: `  ${longInterest}  `,
+          submittedAt,
+        },
+      });
+
+      const restored = storageMod.loadTranslatorSessionState();
+      assert.ok(restored);
+      assert.equal(restored.translations[0].batchOrigin, 'translate');
+      assert.equal(restored.translations[1].batchOrigin, 'more_ideas');
+      assert.equal(restored.translations[2].batchOrigin, 'translate');
+
+      assert.ok(restored.previousSubmission);
+      assert.equal(restored.previousSubmission.text.length, 1000);
+      assert.equal(restored.previousSubmission.tone, 'Interest Based');
+      assert.equal(restored.previousSubmission.useFewerWords, true);
+      assert.equal(restored.previousSubmission.interest.length, 120);
+      assert.equal(restored.previousSubmission.submittedAt, Math.floor(submittedAt));
+
+      // Non-Interest Based tone strips interest and unknown tone normalizes to Default
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        previousSubmission: {
+          text: 'Failed attempt before reload',
+          tone: 'NotARealTone',
+          useFewerWords: false,
+          interest: 'Minecraft',
+          submittedAt: 123_456,
+        },
+      });
+
+      const failedOnly = storageMod.loadTranslatorSessionState();
+      assert.ok(failedOnly, 'previousSubmission alone should keep session state persisted');
+      assert.deepEqual(failedOnly.previousSubmission, {
+        text: 'Failed attempt before reload',
+        tone: 'Default',
+        useFewerWords: false,
+        submittedAt: 123_456,
+      });
+
+      // Invalid previousSubmission (negative or NaN submittedAt, or empty text) normalizes to null
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION,
+          state: {
+            inputValue: 'Draft',
+            previousSubmission: {
+              text: 'Valid text',
+              tone: 'Default',
+              useFewerWords: false,
+              submittedAt: -10,
+            },
+          },
+        })
+      );
+      const invalidTimestamp = storageMod.loadTranslatorSessionState();
+      assert.equal(invalidTimestamp?.previousSubmission, null);
+    });
+  });
+});
+
+test('translatorSessionStorage falls back to activeRunSnapshot when upgrading v1 payloads that omit previousSubmission', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      const before = Date.now();
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION,
+          state: {
+            inputValue: 'Put your shoes on now',
+            translations: [{ id: 't-1', translation: 'Your shoes are by the door.' }],
+            tone: 'Interest Based',
+            interest: 'Lego',
+            useFewerWords: true,
+            activeRunSnapshot: {
+              runId: 'run-legacy-v1',
+              imperativeText: 'Put your shoes on now',
+              tone: 'Interest Based',
+              interest: 'Lego',
+              useFewerWords: true,
+              demandSignals: ['imperative', 'urgency'],
+            },
+          },
+        })
+      );
+
+      const upgraded = storageMod.loadTranslatorSessionState();
+      const after = Date.now();
+      assert.ok(upgraded);
+      assert.equal(upgraded.translations[0].batchOrigin, 'translate');
+      assert.ok(upgraded.previousSubmission, 'Expected legacy v1 payload to derive previousSubmission from activeRunSnapshot');
+      assert.equal(upgraded.previousSubmission.text, 'Put your shoes on now');
+      assert.equal(upgraded.previousSubmission.tone, 'Interest Based');
+      assert.equal(upgraded.previousSubmission.interest, 'Lego');
+      assert.equal(upgraded.previousSubmission.useFewerWords, true);
+      assert.ok(
+        upgraded.previousSubmission.submittedAt >= before &&
+        upgraded.previousSubmission.submittedAt <= after
+      );
+
+      // Explicit previousSubmission: null must stay null and not fabricate from activeRunSnapshot
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION,
+          state: {
+            inputValue: 'Put your shoes on now',
+            translations: [{ id: 't-1', translation: 'Your shoes are by the door.' }],
+            activeRunSnapshot: {
+              runId: 'run-explicit-null',
+              imperativeText: 'Put your shoes on now',
+              tone: 'Default',
+              useFewerWords: false,
+              demandSignals: [],
+            },
+            previousSubmission: null,
+          },
+        })
+      );
+      const explicitNull = storageMod.loadTranslatorSessionState();
+      assert.equal(explicitNull?.previousSubmission, null);
+    });
+  });
+});
+
+test('useTranslatorState hydrates and persists previousSubmission alongside workspace fields', async () => {
+  const providerSource = await fs.readFile(
+    path.join(ROOT_DIR, 'hooks/useTranslatorState.tsx'),
+    'utf8'
+  );
+
+  assert.match(providerSource, /setPreviousSubmission\(restored\.previousSubmission \?\? null\);/);
+  const saveBlock = providerSource.match(/saveTranslatorSessionState\(\{[\s\S]*?\}\);/);
+  assert.ok(saveBlock, 'Expected saveTranslatorSessionState call in hooks/useTranslatorState.tsx');
+  assert.match(saveBlock[0], /\bpreviousSubmission,/);
+});
+
