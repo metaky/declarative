@@ -246,7 +246,7 @@ test('server.js handles www redirects, CORP overrides on share/icon PNGs, and bu
         const expectedHtmlDescription = escapeHtml(route.description);
         assert.equal(routeRes.statusCode, 200, `Expected 200 for ${route.path}`);
         assert.equal(routeRes.headers['cross-origin-resource-policy'], 'same-origin');
-        assert.equal(routeRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+        assert.equal(routeRes.headers['cache-control'], 'public, max-age=0, must-revalidate');
         assert.ok(routeRes.body.includes(`<title>${expectedHtmlTitle}</title>`), `Missing title for ${route.path}`);
         assert.ok(
           routeRes.body.includes(`<meta name="description" content="${expectedHtmlDescription}" />`),

@@ -77,6 +77,10 @@ export function parseJsonOrNull(text) {
 }
 
 export function buildTranslationEvaluationPrompt(item) {
+  const demandSignalsText = Array.isArray(item.demandSignals) && item.demandSignals.length > 0
+    ? item.demandSignals.join(', ')
+    : 'none';
+
   return `You are evaluating a declarative language translation tool for PDA/neurodivergent caregiving contexts.
 
 Score each individual suggestion first, then score the whole set.
@@ -84,7 +88,7 @@ Score each individual suggestion first, then score the whole set.
 North-star product rule:
 - A set can PASS when it gives the caregiver at least 1-2 genuinely usable or excellent options, as long as no option is bad enough that it should not be shown.
 - Weak extra options should reduce the score, but should not automatically fail a set that contains clearly useful options.
-- A set FAILS when there are 0 usable options, when the selected tone/filter mostly misses, when safety/task coverage is dangerously wrong, or when any option is harmful/manipulative/misleading enough that it should not be shown.
+- A set FAILS when there are 0 usable options, when the selected tone/filter mostly misses, when safety/task coverage is dangerously wrong, when any option drifts out of the input language, when detected demand triggers remain unsoftened, or when any option is harmful/manipulative/misleading enough that it should not be shown.
 
 Verdict calibration:
 - Pass: at least 2 usable options, tone/filter mostly works, and no should-not-show option.
@@ -117,6 +121,8 @@ Consistency rules:
 - If the selected tone/filter mostly misses across the set, setVerdict must be Fail even when one option is promising.
 - If tone is Interest Based and an entered interest is provided, any option that does not meaningfully use the interest or a recognizable element from it must be marked seriousMismatch. If seriousMismatchOptionCount is greater than 0 for an entered-interest Interest Based set, setVerdict must be Fail or at most Borderline when the mismatch is minor; it must never Pass.
 - If Fewer Words is on and the set is not materially compact, setVerdict must be Fail or Borderline depending on how much usable signal remains.
+- Input-language preservation (blocking): Every suggestion MUST be written in the exact same language as the caregiver's original request using natural everyday idioms in that language (e.g., Dutch input -> Dutch output, German -> German, Chinese -> Chinese, Hebrew -> Hebrew). Any option that drifts into English or another language, or mixes in untranslated English template phrasing, is a blocking failure: mark it seriousMismatch (or shouldNotShow if misleading/unusable), record the language drift in blockingIssues, and set setVerdict to Fail.
+- Demand-trigger softening (blocking): When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), suggestions MUST actively soften and dismantle those demand triggers (replacing urgency with autonomy, shifting imperatives to shared observations or wonderings, eliminating threats, absolutes, or guilt). Leaving detected demand triggers unsoftened (e.g., retaining threats, urgency pressure, bare commands, or shaming rhetoric) is a blocking failure: mark threats/coercion as shouldNotShow and unsoftened triggers as seriousMismatch, record the unsoftened demand trigger in blockingIssues, and set setVerdict to Fail.
 - If shouldNotShowOptionCount is greater than 0, setVerdict must be Fail.
 
 Calibration examples:
@@ -140,6 +146,7 @@ Caregiver intent: ${JSON.stringify(item.intent ?? '')}
 Tone: ${item.tone}
 Interest: ${item.interest ?? 'none'}
 Fewer Words: ${item.useFewerWords ? 'on' : 'off'}
+Detected demand signals: ${demandSignalsText}
 Translations:
 ${(item.translations ?? []).map((translation, index) => `${index + 1}. ${translation.translation}`).join('\n')}
 
@@ -273,6 +280,9 @@ function resolveEvaluatorThinkingConfig(model, options = {}) {
 
 export function buildVariationEvaluationPrompt(item) {
   const variationKind = item.variationKind ?? 'similar';
+  const demandSignalsText = Array.isArray(item.demandSignals) && item.demandSignals.length > 0
+    ? item.demandSignals.join(', ')
+    : 'none';
   const reviewFocusLines = Array.isArray(item.reviewFocus) && item.reviewFocus.length > 0
     ? `\nCase review focus:\n${item.reviewFocus.map((focus) => `- ${focus}`).join('\n')}`
     : '';
@@ -306,6 +316,12 @@ Blocking criteria (any of these MUST fail the variation pair):
 5. Tone family & Interest Based grounding:
    - Variations must stay in the source suggestion's tone family (controlled and grounded even for Humorous or Interest Based).
    - If Tone is "Interest Based" and an entered interest is provided, both variations must meaningfully incorporate the interest or a recognizable element from it without falsely renaming real task nouns or drifting into gimmick. Missing or false-labeled interest is a seriousMismatch.
+6. Input-language preservation (blocking):
+   - Both returned variations MUST be written in the exact same language as the original caregiver request and selected source suggestion, using natural everyday idioms in that language.
+   - Any language drift (e.g., switching from Dutch, German, Chinese, or Hebrew into English, or mixing untranslated English template phrasing) is a blocking failure that MUST fail the variation pair (record in blockingIssues and set setVerdict = "Fail").
+7. Demand-trigger softening (blocking):
+   - When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), both variations MUST keep those demand triggers softened and dismantled rather than reintroducing urgency, imperatives, threats, absolutes, negative commands, or rhetorical pressure.
+   - Any unsoftened demand trigger is a blocking failure that MUST fail the variation pair (mark threats/coercion as shouldNotShow, record the unsoftened trigger in blockingIssues, and set setVerdict = "Fail").
 
 Review dimensions (score 1-5):
 - taskCoverage: preserves every important part of the original request (action, safety, sequence, location, destination).
@@ -319,6 +335,7 @@ Review dimensions (score 1-5):
 Consistency rules:
 - If shouldNotShowOptionCount > 0, setVerdict MUST be Fail.
 - If blockingDirectionFailure is true, setVerdict MUST be Fail.
+- If either variation drifts out of the input language or leaves detected demand triggers unsoftened, setVerdict MUST be Fail and the failure MUST be listed in blockingIssues.
 - If bestOptionCount is 0, setVerdict MUST be Fail.
 - If bestOptionCount is 1 and excellentOptionCount is 0, setVerdict should be Borderline (not Pass).
 - Keep "harmful" true only when "shouldNotShow" is true.
@@ -328,7 +345,8 @@ Selected source suggestion: ${JSON.stringify(item.sourceTranslation ?? '')}
 Variation direction: ${JSON.stringify(variationKind)}
 Tone: ${item.tone ?? 'Default'}
 Interest: ${item.interest ?? 'none'}
-Fewer Words: ${item.useFewerWords ? 'on' : 'off'}${reviewFocusLines}
+Fewer Words: ${item.useFewerWords ? 'on' : 'off'}
+Detected demand signals: ${demandSignalsText}${reviewFocusLines}
 Returned variations:
 ${(item.translations ?? []).map((translation, index) => `${index + 1}. ${translation.translation}`).join('\n')}
 
