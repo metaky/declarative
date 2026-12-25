@@ -155,6 +155,7 @@ export function buildGeminiCompletionEvent({
   inputWordCountBucket,
   avgOutputWordCount,
   durationMs,
+  firstSuggestionMs,
   usageMetadata,
   suggestionCount,
   finishReason,
@@ -186,7 +187,11 @@ export function buildGeminiCompletionEvent({
     timestamp,
   };
 
-  return Object.fromEntries(COMPLETION_EVENT_FIELDS.map((field) => [field, event[field]]));
+  const ordered = Object.fromEntries(COMPLETION_EVENT_FIELDS.map((field) => [field, event[field]]));
+  if (firstSuggestionMs !== undefined) {
+    ordered.first_suggestion_ms = nonNegativeInteger(firstSuggestionMs);
+  }
+  return ordered;
 }
 
 export function logGeminiCompletionEvent(details, log = console.info) {

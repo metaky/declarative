@@ -76,7 +76,7 @@ export const CoffeePage: React.FC = () => {
                     <div className="p-2 bg-rose-100 rounded-full mr-3 text-rose-500">
                         <HeartIcon className="w-6 h-6" />
                     </div>
-                    <h3 className="text-xl font-bold text-gray-900">A Personal Note</h3>
+                    <h2 className="text-xl font-bold text-gray-900">A Personal Note</h2>
                 </div>
                 <div className="text-gray-700 space-y-4 leading-relaxed relative z-10">
                      <p>
@@ -95,7 +95,7 @@ export const CoffeePage: React.FC = () => {
                     <div className="p-2 bg-sky-100 rounded-full mr-3 text-sky-600">
                         <ShieldIcon className="w-6 h-6" />
                     </div>
-                    <h3 className="text-xl font-bold text-gray-900">Why Support?</h3>
+                    <h2 className="text-xl font-bold text-gray-900">Why Support?</h2>
                 </div>
                 <div className="text-gray-700 space-y-4 leading-relaxed relative z-10">
                     <p>
@@ -120,7 +120,7 @@ export const CoffeePage: React.FC = () => {
                      <div className="inline-block p-4 bg-white rounded-full shadow-sm mb-4">
                         <GiftIcon className="w-10 h-10 text-amber-600" />
                      </div>
-                     <h3 id="donate-section-heading" className="text-2xl font-bold text-gray-900">Make a donation</h3>
+                     <h2 id="donate-section-heading" className="text-2xl font-bold text-gray-900">Make a donation</h2>
                      <p className="text-amber-800 mt-2">A one-time gift helps keep this project free.</p>
                 </div>
 

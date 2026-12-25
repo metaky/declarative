@@ -47,9 +47,9 @@ export const InFeedSupporterCard: React.FC = () => {
       </button>
 
       <div className="pr-6">
-        <h4 className="text-sm font-semibold text-amber-950 flex items-center gap-1.5">
+        <h3 className="text-sm font-semibold text-amber-950 flex items-center gap-1.5">
           <span>💛</span> Kept free by sustaining families
-        </h4>
+        </h3>
         <p className="mt-1 text-xs text-amber-900/80 leading-relaxed">
           Running this site costs real server fees. If Declarative helps your home, join our monthly supporters.
         </p>

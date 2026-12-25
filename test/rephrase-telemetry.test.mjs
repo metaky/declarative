@@ -369,3 +369,30 @@ test('Translator lazy-loads DemandRadarPanel, keeps static core service imports,
   assert.equal(enterKeyCalls.length, 2, 'Expected both demand textarea and interest input to submit with enter_key trigger');
   assert.doesNotMatch(source, /handleTranslate\(\)/, 'Default handleTranslate() call without explicit trigger must not remain on inputs');
 });
+
+test('reload-restored and failed-submit previousSubmission preserve non-none timing and rephrase attribution', () => {
+  // Simulate a failed first attempt persisted in sessionStorage, followed by a retry 18s later after reload
+  const failedAttempt = {
+    text: 'Put your shoes on right now or we will be late for school',
+    tone: 'Default',
+    useFewerWords: false,
+    submittedAt: 1_700_000_000_000,
+  };
+  const retryAfterReload = {
+    text: 'Put your shoes on so we can leave for school',
+    tone: 'Humorous',
+    useFewerWords: true,
+    submittedAt: 1_700_000_018_000,
+  };
+
+  const rephrase = evaluateRephraseTelemetry(failedAttempt, retryAfterReload);
+  assert.deepEqual(Object.keys(rephrase), ALLOWED_REPHRASE_KEYS);
+  assert.equal(rephrase.is_rephrase, true);
+  assert.notEqual(rephrase.seconds_since_prev_bucket, 'none');
+  assert.equal(rephrase.seconds_since_prev_bucket, '10s_30s');
+  assert.equal(rephrase.changed_tone, true);
+  assert.equal(rephrase.changed_fewer_words, true);
+  assert.equal(rephrase.previous_tone, 'Default');
+  assert.equal(rephrase.previous_use_fewer_words, false);
+  assert.doesNotMatch(JSON.stringify(rephrase), /shoes|school|late/i);
+});

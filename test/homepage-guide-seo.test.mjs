@@ -172,6 +172,31 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       'FAQ guide should not link users to /privacy'
     );
 
+    // Interactive handoff buttons for each example and selectable tone buttons
+    const tryButtonMatches = guideHtml.match(/<span>Try in Translator<\/span>/g) ?? [];
+    assert.equal(
+      tryButtonMatches.length,
+      HOMEPAGE_EXAMPLES.length,
+      'Expected a Try in Translator button on every homepage example card'
+    );
+    const copyButtonMatches = guideHtml.match(/Copy declarative phrase:/g) ?? [];
+    assert.equal(
+      copyButtonMatches.length,
+      HOMEPAGE_EXAMPLES.length,
+      'Expected a Copy button on every homepage example card'
+    );
+    const toneButtonMatches = guideHtml.match(/<button\b[^>]*aria-pressed="false"[^>]*>/g) ?? [];
+    assert.equal(
+      toneButtonMatches.length,
+      NAMED_TONE_GUIDES.length,
+      'Expected selectable button with aria-pressed for every named tone guide card'
+    );
+    assert.doesNotMatch(
+      guideHtml,
+      /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?<h[1-6]\b/i,
+      'Guide buttons must not nest heading elements'
+    );
+
     // Privacy FAQ accurately discloses Gemini API processing and analytics without directing to /privacy
     const privacyFaq = HOMEPAGE_FAQ_ITEMS.find((item) =>
       item.question.toLowerCase().includes('private')
