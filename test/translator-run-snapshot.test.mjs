@@ -10,7 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-async function loadGeminiServiceModule() {
+async function loadViteModule(modulePath) {
   const vite = await createServer({
     root: ROOT_DIR,
     logLevel: 'silent',
@@ -19,10 +19,14 @@ async function loadGeminiServiceModule() {
   });
 
   try {
-    return await vite.ssrLoadModule('/services/geminiService.ts');
+    return await vite.ssrLoadModule(modulePath);
   } finally {
     await vite.close();
   }
+}
+
+async function loadGeminiServiceModule() {
+  return loadViteModule('/services/geminiService.ts');
 }
 
 test('getDeclarativeTranslations caps outbound existingTranslations to the latest MAX_EXISTING_TRANSLATIONS items', async () => {
@@ -198,10 +202,20 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   // Live form edits must not reset active-run variation UI
   assert.doesNotMatch(source, /resetVariationUi\(false\)/);
 
-  // Late AI Demand Radar results refresh activeRunSnapshot.demandSignals for the active run text only
+  // Late AI Demand Radar results and dismissed Demand Radar flags refresh activeRunSnapshot.demandSignals
+  // for both syntactic and AI signals whenever submittedRadarText matches the active run text
+  const snapshotSyncBlock = source.match(
+    /useEffect\(\(\) => \{\s*setActiveRunSnapshot\(\(current\) => \{[\s\S]*?\}\);\s*\}, \[aiSignalsByText, ignoredKeys, submittedRadarText\]\);/
+  );
+  assert.ok(snapshotSyncBlock, 'Expected activeRunSnapshot demandSignals sync effect with [aiSignalsByText, ignoredKeys, submittedRadarText]');
+  assert.doesNotMatch(snapshotSyncBlock[0], /Object\.hasOwn\(aiSignalsByText, activeText\)/);
   assert.match(
-    source,
-    /useEffect\(\(\) => \{\s*setActiveRunSnapshot\(\(current\) => \{[\s\S]*?Object\.hasOwn\(aiSignalsByText, activeText\)[\s\S]*?const effectiveIgnoredKeys =\s*debouncedTextRef\.current\.trim\(\) === activeText \? ignoredKeysRef\.current : new Set<string>\(\);[\s\S]*?computeMergedDemandSignalCategories\(\s*activeText,\s*aiSignalsByText,\s*effectiveIgnoredKeys\s*\)[\s\S]*?\}\);\s*\}, \[aiSignalsByText\]\);/
+    snapshotSyncBlock[0],
+    /const effectiveIgnoredKeys =\s*submittedRadarText\.trim\(\) === activeText \? ignoredKeys : new Set<string>\(\);/
+  );
+  assert.match(
+    snapshotSyncBlock[0],
+    /computeMergedDemandSignalCategories\(\s*activeText,\s*aiSignalsByText,\s*effectiveIgnoredKeys\s*\)/
   );
 
   // Restoring history must merge cached AI signals with scanDemand without leaking prior-draft ignoredKeysRef
@@ -213,4 +227,51 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   );
   assert.doesNotMatch(selectHistoryBlock[0], /scanDemand\(trimmedText,\s*ignoredKeysRef\.current\)/);
   assert.match(selectHistoryBlock[0], /cancelActiveMoreIdeasRequest\(\)/);
+});
+
+test('computeMergedDemandSignalCategories removes dismissed syntactic and AI demand signal categories', async () => {
+  const { computeMergedDemandSignalCategories } = await loadViteModule('/hooks/useDemandRadar.ts');
+
+  // Syntactic signals only (aiSignalsByText does not have an entry for this prompt)
+  const syntacticText = 'Put your shoes on immediately.';
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(syntacticText, {}, new Set()),
+    ['imperative', 'urgency']
+  );
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(syntacticText, {}, new Set(['imperative:put your shoes on'])),
+    ['urgency']
+  );
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(
+      syntacticText,
+      {},
+      new Set(['imperative:put your shoes on', 'urgency:immediately'])
+    ),
+    []
+  );
+
+  // AI signals merged with empty syntactic baseline
+  const aiText = 'Everyone else already cleaned up their table.';
+  const aiSignalsByText = {
+    [aiText]: [
+      {
+        phrase: 'Everyone else already cleaned up',
+        start: 0,
+        end: 32,
+        category: 'guilt_comparison',
+        note: 'Compares against others.',
+      },
+    ],
+  };
+
+  assert.deepEqual(computeMergedDemandSignalCategories(aiText, aiSignalsByText, new Set()), ['guilt_comparison']);
+  assert.deepEqual(
+    computeMergedDemandSignalCategories(
+      aiText,
+      aiSignalsByText,
+      new Set(['guilt_comparison:everyone else already cleaned up'])
+    ),
+    []
+  );
 });

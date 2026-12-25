@@ -1666,3 +1666,96 @@ test('Demand Radar - standalone autonomy tail resists ReDoS and preserves edge-c
   assert.equal(POSITIVE_DECLARATIVE_REGEX.test('if you want to go now'), false);
   assert.equal(AUTONOMY_CLAUSE_REGEX.test('if you want to go now'), false);
 });
+
+test('DemandRadarPanel omits aria-describedby when closed and clamps tooltips inside 320px viewports', async () => {
+  const vite = await createServer({
+    root: ROOT_DIR,
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+    appType: 'custom',
+  });
+
+  try {
+    const [{ default: React }, { renderToStaticMarkup }, panelMod] = await Promise.all([
+      import('react'),
+      import('react-dom/server'),
+      vite.ssrLoadModule('/components/DemandRadarPanel.tsx'),
+    ]);
+
+    const { DemandRadarPanel, computeClampedTooltipPosition } = panelMod;
+    const inputText = 'Put your shoes on now';
+    const result = scanDemand(inputText);
+    const html = renderToStaticMarkup(
+      React.createElement(DemandRadarPanel, {
+        result,
+        inputText,
+        onIgnoreSignal: () => {},
+      })
+    );
+
+    const signalButtons = [...html.matchAll(/<button\b[^>]*aria-expanded="false"[^>]*>/g)].map(
+      (match) => match[0]
+    );
+    assert.ok(signalButtons.length >= 2, 'Expected signal highlight buttons to render');
+
+    for (const buttonTag of signalButtons) {
+      assert.doesNotMatch(
+        buttonTag,
+        /\baria-describedby=/,
+        'Closed Demand Radar signal buttons must not set dangling aria-describedby IDs'
+      );
+    }
+
+    // Verify 320px mobile viewport clamping near left edge, center, and right edge
+    const viewportWidth = 320;
+    const tooltipWidth = 256;
+    const padding = 12;
+
+    const leftEdge = computeClampedTooltipPosition({
+      triggerLeft: 16,
+      triggerWidth: 48,
+      tooltipWidth,
+      viewportWidth,
+      viewportPadding: padding,
+    });
+    const leftEdgeTooltipLeft = 16 + leftEdge.offsetLeft;
+    assert.ok(leftEdgeTooltipLeft >= padding, `Left-edge tooltip clipped left: ${leftEdgeTooltipLeft}`);
+    assert.ok(
+      leftEdgeTooltipLeft + tooltipWidth <= viewportWidth - padding,
+      `Left-edge tooltip clipped right: ${leftEdgeTooltipLeft + tooltipWidth}`
+    );
+    assert.ok(leftEdge.arrowLeft >= 16 && leftEdge.arrowLeft <= tooltipWidth - 16);
+
+    const rightEdge = computeClampedTooltipPosition({
+      triggerLeft: 262,
+      triggerWidth: 42,
+      tooltipWidth,
+      viewportWidth,
+      viewportPadding: padding,
+    });
+    const rightEdgeTooltipLeft = 262 + rightEdge.offsetLeft;
+    assert.ok(rightEdgeTooltipLeft >= padding, `Right-edge tooltip clipped left: ${rightEdgeTooltipLeft}`);
+    assert.ok(
+      rightEdgeTooltipLeft + tooltipWidth <= viewportWidth - padding,
+      `Right-edge tooltip clipped right: ${rightEdgeTooltipLeft + tooltipWidth}`
+    );
+    assert.ok(rightEdge.arrowLeft >= 16 && rightEdge.arrowLeft <= tooltipWidth - 16);
+
+    const centered = computeClampedTooltipPosition({
+      triggerLeft: 140,
+      triggerWidth: 40,
+      tooltipWidth,
+      viewportWidth,
+      viewportPadding: padding,
+    });
+    const centeredTooltipLeft = 140 + centered.offsetLeft;
+    assert.equal(centeredTooltipLeft, 32);
+    assert.equal(centered.arrowLeft, 128);
+  } finally {
+    await vite.close();
+  }
+
+  const panelSource = await fs.readFile(path.join(ROOT_DIR, 'components/DemandRadarPanel.tsx'), 'utf8');
+  assert.match(panelSource, /aria-describedby=\{isTooltipOpen \? tooltipId : undefined\}/);
+  assert.doesNotMatch(panelSource, /isNearSentenceStart/);
+});

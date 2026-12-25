@@ -92,6 +92,7 @@ Required migration options:
 
 Options:
   --corpus=<path>        Corpus manifest (default: evals/gemini-migration-prompt-set.json)
+  --case-ids=<id,id>     Optional comma-separated stable case IDs to filter corpus
   --repeats=<n>          Repetitions per case/configuration (default: 1)
   --limit=<n>            Limit corpus cases before expansion
   --seed=<integer>       Deterministic plan seed (default: 20260813)
@@ -166,6 +167,7 @@ function loadCases(limit) {
     tone: item.tone,
     interest: item.interest,
     useFewerWords: item.useFewerWords,
+    demandSignals: item.demandSignals ?? [],
   }));
 }
 
@@ -177,6 +179,7 @@ function addWordCounts(translations = []) {
 }
 
 function buildRunPrompt(testCase, run, existingTranslations) {
+  const demandSignals = Array.isArray(testCase.demandSignals) ? testCase.demandSignals : [];
   if (run.operation === 'variation') {
     return buildVariationPrompt({
       text: testCase.text,
@@ -185,10 +188,12 @@ function buildRunPrompt(testCase, run, existingTranslations) {
       tone: testCase.tone,
       interest: testCase.interest,
       useFewerWords: testCase.useFewerWords,
+      demandSignals,
     });
   }
   return buildTranslationPrompt({
     ...testCase,
+    demandSignals,
     existingTranslations: run.operation === 'moreIdeas'
       ? existingTranslations
       : (testCase.existingTranslations ?? []),
@@ -266,6 +271,7 @@ async function generate(ai, candidate, testCase, run, options) {
     tone: testCase.tone,
     interest: testCase.interest,
     useFewerWords: Boolean(testCase.useFewerWords),
+    demandSignals: Array.isArray(testCase.demandSignals) ? testCase.demandSignals : [],
     provenance: testCase.provenance,
     isCalibrationCase: testCase.provenance?.some(({ source }) => source === 'evals/human-calibration-set.json') ?? false,
   };
@@ -657,6 +663,7 @@ function summarizeBakeoffResults(results, candidates = MODEL_CANDIDATES) {
 }
 
 export {
+  buildRunPrompt,
   normalizeBakeoffPayloadForCurrentRegistry,
   renderBakeoffMarkdown,
   summarizeBakeoffResults,
@@ -694,7 +701,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     requestedPath: options.ledgerPath ?? defaultSpendLedgerPath,
   });
   const corpus = await loadMigrationCorpus(corpusPath);
-  const cases = options.limit ? corpus.cases.slice(0, options.limit) : corpus.cases;
+  const caseIdFilter = getCaseIdFilter();
+  let filteredCases = corpus.cases;
+  if (caseIdFilter) {
+    filteredCases = corpus.cases.filter((item) => caseIdFilter.has(item.id));
+    const missing = [...caseIdFilter].filter((id) => !filteredCases.some((item) => item.id === id));
+    if (missing.length) {
+      throw new Error(`Unknown case id(s): ${missing.join(', ')}`);
+    }
+  }
+  const cases = options.limit ? filteredCases.slice(0, options.limit) : filteredCases;
   const casesById = new Map(cases.map((item) => [item.id, item]));
   const candidatesById = new Map(options.configurations.map((item) => [item.id, item]));
 

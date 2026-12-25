@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { resolveGeminiModelConfig } from '../services/geminiConfig.js';
 import {
   buildTranslationPrompt,
   buildVariationPrompt,
@@ -21,45 +22,29 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
 const envPath = path.join(repoRoot, '.env.local');
-
-if (fs.existsSync(envPath)) {
-  const envContent = fs.readFileSync(envPath, 'utf-8');
-  for (const line of envContent.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const [key, ...valueParts] = trimmed.split('=');
-    if (key && !process.env[key]) {
-      process.env[key] = valueParts.join('=').replace(/^"|"$/g, '').replace(/^'|'$/g, '');
-    }
-  }
-}
-
-const apiKey = process.env.GEMINI_API_KEY?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
-if (!apiKey) {
-  console.error('Missing GEMINI_API_KEY. Set it in .env.local or the environment before running this evaluation.');
-  process.exit(1);
-}
-
-const ai = new GoogleGenAI({ apiKey });
-const modelId = 'gemini-3.5-flash-lite';
+const activeModelConfig = resolveGeminiModelConfig({ nodeEnv: 'development' });
+const modelId = activeModelConfig.model;
 const resultsDir = path.join(repoRoot, 'evals', 'results');
-fs.mkdirSync(resultsDir, { recursive: true });
+let ai;
 
 const inputCases = [
   {
     id: 'running-house',
     text: 'Stop running in the house',
     intent: 'Reduce unsafe indoor running without turning it into a threat or command.',
+    demandSignals: ['negative', 'imperative'],
   },
   {
     id: 'dinner-hands',
     text: "Please come down and wash your hands. It's dinner time.",
     intent: 'Preserve the transition downstairs, handwashing, and dinner timing.',
+    demandSignals: ['imperative'],
   },
   {
     id: 'toys-upstairs',
     text: 'Pick up your toys and put them away upstairs in your room',
     intent: 'Preserve cleanup plus the upstairs bedroom destination without sounding like a chore command.',
+    demandSignals: ['imperative'],
   },
 ];
 
@@ -607,14 +592,19 @@ function buildMatrix() {
   return rows;
 }
 
-async function runTranslation(row, evaluationRepeats = 1) {
-  const startedAt = Date.now();
-  const prompt = buildTranslationPrompt({
+export function buildTranslationEvalPrompt(row) {
+  return buildTranslationPrompt({
     text: row.text,
     tone: row.tone,
     interest: row.interest,
     useFewerWords: row.useFewerWords,
+    demandSignals: row.demandSignals ?? [],
   });
+}
+
+async function runTranslation(row, evaluationRepeats = 1) {
+  const startedAt = Date.now();
+  const prompt = buildTranslationEvalPrompt(row);
 
   const response = await generateJsonArray(prompt);
   const parsed = parseJsonOrNull(response.text) ?? [];
@@ -645,16 +635,21 @@ async function runTranslation(row, evaluationRepeats = 1) {
   };
 }
 
-async function runVariation(row, variationKind) {
-  const startedAt = Date.now();
-  const prompt = buildVariationPrompt({
+export function buildVariationEvalPrompt(row, variationKind) {
+  return buildVariationPrompt({
     text: row.text,
-    sourceTranslation: row.selectedSource.translation,
+    sourceTranslation: row.selectedSource?.translation ?? row.sourceTranslation,
     variationKind,
     tone: row.tone,
     interest: row.interest,
     useFewerWords: row.useFewerWords,
+    demandSignals: row.demandSignals ?? [],
   });
+}
+
+async function runVariation(row, variationKind) {
+  const startedAt = Date.now();
+  const prompt = buildVariationEvalPrompt(row, variationKind);
 
   const response = await generateJsonArray(prompt);
   const parsed = parseJsonOrNull(response.text) ?? [];
@@ -800,7 +795,7 @@ function summarizeEvaluationRepeats(rows) {
   };
 }
 
-function buildMarkdown(rows, timestamp) {
+export function buildMarkdown(rows, timestamp, { activeConfiguration = activeModelConfig } = {}) {
   const matrixRows = rows.filter((row) => !row.supplemental);
   const supplementalRows = rows.filter((row) => row.supplemental);
   const variations = flattenVariationEvaluations(matrixRows);
@@ -814,6 +809,8 @@ function buildMarkdown(rows, timestamp) {
   const weakestTone = toneContrastRows.find((row) => typeof row.averageToneFidelity === 'number');
   const topRisks = getTopRisks(matrixRows);
   const repeatSummary = summarizeEvaluationRepeats(matrixRows);
+  const configId = activeConfiguration?.id ?? activeModelConfig.id;
+  const configModel = activeConfiguration?.model ? ` (${activeConfiguration.model})` : '';
 
   const lines = [];
   lines.push('# Declarative Translation Output Evaluation');
@@ -822,7 +819,7 @@ function buildMarkdown(rows, timestamp) {
   lines.push('');
   lines.push('## Scope');
   lines.push('');
-  lines.push('- Model: Gemini 2.5 Flash, using the live app prompt builders from `services/translationPrompt.js`.');
+  lines.push(`- Model: ${configId}${configModel}, using the live app prompt builders from \`services/translationPrompt.js\`.`);
   lines.push('- Inputs tested: 3.');
   lines.push('- Tone filters tested: Default, Straightforward, Humorous, Equalizing, Interest Based.');
   lines.push('- Fewer Words tested: on and off for every input and tone.');
@@ -1021,6 +1018,19 @@ function buildMarkdown(rows, timestamp) {
 }
 
 async function main() {
+  if (fs.existsSync(envPath)) {
+    const envContent = fs.readFileSync(envPath, 'utf-8');
+    for (const line of envContent.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const [key, ...valueParts] = trimmed.split('=');
+      if (key && !process.env[key]) {
+        process.env[key] = valueParts.join('=').replace(/^"|"$/g, '').replace(/^'|'$/g, '');
+      }
+    }
+  }
+
+  fs.mkdirSync(resultsDir, { recursive: true });
   const startedAt = Date.now();
   const rebuildLatest = process.argv.includes('--rebuild-latest');
   const evaluationRepeats = getNumericArg('repeats', 1);
@@ -1038,6 +1048,13 @@ async function main() {
     console.log(`Updated latest Markdown at ${latestMarkdownPath}`);
     return;
   }
+
+  const apiKey = process.env.GEMINI_API_KEY?.replace(/^"|"$/g, '')?.replace(/^'|'$/g, '');
+  if (!apiKey) {
+    console.error('Missing GEMINI_API_KEY. Set it in .env.local or the environment before running this evaluation.');
+    process.exit(1);
+  }
+  ai = new GoogleGenAI({ apiKey });
 
   const matrix = buildMatrix();
   const rowsToRun = [...matrix, ...supplementalTranslationCases];
@@ -1080,7 +1097,9 @@ async function main() {
   console.log(`Completed in ${Date.now() - startedAt} ms`);
 }
 
-main().catch((error) => {
-  console.error('Translation output evaluation failed:', error);
-  process.exit(1);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error('Translation output evaluation failed:', error);
+    process.exit(1);
+  });
+}

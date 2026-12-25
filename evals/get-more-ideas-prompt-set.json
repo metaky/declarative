@@ -5,6 +5,7 @@
     "text": "Get your shoes on and come to the car.",
     "tone": "Default",
     "useFewerWords": false,
+    "demandSignals": ["imperative"],
     "existingTranslations": [
       { "translation": "The car is ready, and shoes are part of getting out the door." },
       { "translation": "It looks like shoes and heading to the car are the next part." },
@@ -70,6 +71,60 @@
       "All parts stay present",
       "Equalizing tone stays natural",
       "Distinctness across follow-up rounds"
+    ]
+  },
+  {
+    "id": "follow-up-non-english-dutch-bedtime",
+    "label": "Dutch non-English bedtime follow-up",
+    "text": "Poets je tanden en doe je pyjama aan voor het slapen.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["imperative"],
+    "existingTranslations": [
+      { "translation": "De tandenborstel en pyjama liggen al klaar voor het slapen." },
+      { "translation": "Het lijkt erop dat tanden poetsen en de pyjama de volgende stap zijn richting bed." },
+      { "translation": "In de badkamer staat alles klaar voor de tanden, en daarna ligt de pyjama te wachten." }
+    ],
+    "reviewFocus": [
+      "Follow-up ideas stay strictly in natural Dutch",
+      "Softens imperative demand triggers",
+      "Distinct fresh angles without repeating prior Dutch openings"
+    ]
+  },
+  {
+    "id": "follow-up-non-english-german-dinner",
+    "label": "German non-English dinner follow-up",
+    "text": "Mach bitte den Fernseher aus und wasch deine Hände zum Abendessen.",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["imperative"],
+    "existingTranslations": [
+      { "translation": "Das Abendessen steht gleich bereit, und vorher ist das Waschbecken für die Hände frei." },
+      { "translation": "Der Fernseher kann gleich eine Pause machen, wenn es Richtung Abendessen geht." },
+      { "translation": "Ich sehe, das Essen wartet schon und die Hände sind kurz davor dran." }
+    ],
+    "reviewFocus": [
+      "Follow-up ideas stay strictly in natural German",
+      "Softens imperative demand triggers",
+      "Preserves TV off, handwashing, and dinner"
+    ]
+  },
+  {
+    "id": "follow-up-non-english-chinese-school",
+    "label": "Chinese non-Latin school follow-up",
+    "text": "穿好鞋子，拿上书包去门口。",
+    "tone": "Default",
+    "useFewerWords": false,
+    "demandSignals": ["imperative"],
+    "existingTranslations": [
+      { "translation": "鞋子和书包都在门口等着出发呢。" },
+      { "translation": "出门前先看看鞋子和书包是不是都准备好了。" },
+      { "translation": "门口已经空出来了，鞋子和书包可以一起带过去。" }
+    ],
+    "reviewFocus": [
+      "Follow-up ideas stay strictly in natural Simplified Chinese",
+      "Softens imperative demand triggers",
+      "Distinct fresh angles preserving shoes, backpack, and door"
     ]
   }
 ]

@@ -74,7 +74,7 @@ test('Support page SSR renders labeled focusable #donate-section without duplica
   assert.match(donateSectionMatch[0], /\bfocus-visible:ring-2\b/);
   assert.match(
     html,
-    /<h3\b[^>]*id="donate-section-heading"[^>]*>Make a donation<\/h3>/,
+    /<h2\b[^>]*id="donate-section-heading"[^>]*>Make a donation<\/h2>/,
     'Expected #donate-section heading with id="donate-section-heading"'
   );
 

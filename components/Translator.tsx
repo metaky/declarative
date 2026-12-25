@@ -5,10 +5,20 @@ import { getTranslatorCaptureAttributes, trackEvent } from '../services/analytic
 import {
   calculateAvgOutputWordCount,
   evaluateRephraseTelemetry,
-  getWordCountBucket,
   type PreviousSubmission,
   type RephraseTelemetry,
 } from '../services/rephraseTelemetry';
+import {
+  buildMoreIdeasCompletedProps,
+  buildMoreIdeasRequestedProps,
+  buildPromptSegmentationProps,
+  buildTranslationCompletedProps,
+  buildTranslationCopiedProps,
+  buildTranslationSubmittedProps,
+  buildVariationCacheHitProps,
+  buildVariationCompletedProps,
+  buildVariationRequestedProps,
+} from '../services/translatorTelemetry';
 import { getTranslationErrorType, type TranslationErrorType } from '../services/networkErrors';
 import {
   applyVariationStateWithAbortRecovery,
@@ -17,8 +27,11 @@ import {
   countSavedVariationSets,
   createEntityId,
   createIdleVariationRequest,
+  formatStaleRunSummary,
+  isTranslatorRunStale,
+  tagTranslationsWithBatchOrigin,
 } from '../services/translationUtils';
-import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationPanelState } from '../types';
+import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, TranslationBatchOrigin, VariationCache, VariationKind, VariationPanelState } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
@@ -193,7 +206,7 @@ interface TranslationItemProps {
   variationCache: VariationCache;
   variationState?: VariationPanelState;
   onVariationSelect: (item: Translation, kind: VariationKind) => void;
-  onCopyTranslation: (source: 'primary' | 'variation', variationKind?: VariationKind) => void;
+  onCopyTranslation: (source: 'primary' | 'variation', variationKind?: VariationKind, batchOrigin?: TranslationBatchOrigin) => void;
   disableVariationControls?: boolean;
   variationDisabledMessage?: string;
 }
@@ -229,7 +242,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
           <CopyButton
             text={item.translation}
             className="w-10 h-10"
-            onCopy={() => onCopyTranslation('primary')}
+            onCopy={() => onCopyTranslation('primary', undefined, item.batchOrigin)}
             captureAttributes={getTranslatorCaptureAttributes('copy_translation', { source: 'primary' })}
           />
         </div>
@@ -301,7 +314,7 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                     text={variation.translation}
                     label="Copy variation"
                     className="w-9 h-9"
-                    onCopy={() => onCopyTranslation('variation', variationState?.displayKind)}
+                    onCopy={() => onCopyTranslation('variation', variationState?.displayKind, item.batchOrigin)}
                     captureAttributes={getTranslatorCaptureAttributes('copy_translation', {
                       source: 'variation',
                       variationKind: variationState?.displayKind,
@@ -389,6 +402,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const clearConfirmDescriptionId = useId();
 
   const resultsRef = useRef<HTMLDivElement>(null);
+  const demandInputRef = useRef<HTMLTextAreaElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const recentButtonRef = useRef<HTMLButtonElement>(null);
   const historyCloseButtonRef = useRef<HTMLButtonElement>(null);
@@ -536,11 +550,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return current;
       }
       const activeText = current.imperativeText.trim();
-      if (!Object.hasOwn(aiSignalsByText, activeText)) {
-        return current;
-      }
       const effectiveIgnoredKeys =
-        debouncedTextRef.current.trim() === activeText ? ignoredKeysRef.current : new Set<string>();
+        submittedRadarText.trim() === activeText ? ignoredKeys : new Set<string>();
       const nextCategories = computeMergedDemandSignalCategories(
         activeText,
         aiSignalsByText,
@@ -557,7 +568,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         demandSignals: Object.freeze(nextCategories),
       });
     });
-  }, [aiSignalsByText]);
+  }, [aiSignalsByText, ignoredKeys, submittedRadarText]);
 
   const cancelActiveMoreIdeasRequest = useCallback(() => {
     if (activeMoreIdeasRequestRef.current.controller) {
@@ -612,11 +623,44 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     has_interest: nextTone === 'Interest Based' ? Boolean(interest.trim()) : false,
   }), [interest, tone, useFewerWords]);
 
-  const getSnapshotTelemetry = useCallback((runSnapshot: ActiveRunSnapshot) => ({
-    tone: runSnapshot.tone,
-    use_fewer_words: runSnapshot.useFewerWords,
-    has_interest: runSnapshot.tone === 'Interest Based' && Boolean(runSnapshot.interest?.trim()),
-  }), []);
+  const getSnapshotSegmentation = useCallback((runSnapshot: ActiveRunSnapshot) => (
+    buildPromptSegmentationProps({
+      imperativeText: runSnapshot.imperativeText,
+      tone: runSnapshot.tone,
+      useFewerWords: runSnapshot.useFewerWords,
+      interest: runSnapshot.interest,
+      demandSignalCategories: runSnapshot.demandSignals,
+      isExamplePrompt: examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText),
+    })
+  ), []);
+
+  const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
+    const effectiveIgnoredKeys = resetIgnoredForPrompt ? new Set<string>() : ignoredKeysRef.current;
+    const hasFreshAiSignals =
+      Object.hasOwn(aiSignalsByTextRef.current, requestText) &&
+      aiSignalsByTextRef.current[requestText].length > 0 &&
+      radarSignalsRef.current.length === 0;
+    const signals = !resetIgnoredForPrompt && !hasFreshAiSignals && debouncedTextRef.current.trim() === requestText
+      ? radarSignalsRef.current
+      : mergeWithAiSignals(
+          scanDemand(requestText, effectiveIgnoredKeys),
+          requestText,
+          aiSignalsByTextRef.current,
+          effectiveIgnoredKeys
+        ).signals;
+    const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
+    return {
+      demandSignalCategories,
+      props: buildPromptSegmentationProps({
+        imperativeText: requestText,
+        tone,
+        useFewerWords,
+        interest: getCurrentInterest(),
+        demandSignalCategories,
+        isExamplePrompt: examplePrompts.some((p) => p.inputText === requestText),
+      }),
+    };
+  }, [getCurrentInterest, tone, useFewerWords]);
 
   const handleToneSelect = useCallback((toneName: string) => {
     if (toneName === 'Interest Based') {
@@ -637,14 +681,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     }
   }, [getCommonTelemetry, supportsFinePointer, tone]);
 
-  const handleCopyTranslation = useCallback((source: 'primary' | 'variation', variationKind?: VariationKind) => {
-    trackEvent('translation_copied', {
-      action: 'copy_translation',
-      ...(activeRunSnapshot ? getSnapshotTelemetry(activeRunSnapshot) : getCommonTelemetry()),
+  const handleCopyTranslation = useCallback((
+    source: 'primary' | 'variation',
+    variationKind?: VariationKind,
+    batchOrigin?: TranslationBatchOrigin
+  ) => {
+    const segmentation = activeRunSnapshot
+      ? getSnapshotSegmentation(activeRunSnapshot)
+      : buildBaseTelemetry(getCurrentRequestText()).props;
+    trackEvent('translation_copied', buildTranslationCopiedProps({
       source,
-      ...(variationKind ? { variation_kind: variationKind } : {}),
-    });
-  }, [activeRunSnapshot, getCommonTelemetry, getSnapshotTelemetry]);
+      variationKind,
+      batchOrigin,
+      segmentation,
+    }));
+  }, [activeRunSnapshot, buildBaseTelemetry, getCurrentRequestText, getSnapshotSegmentation]);
 
   const handleInterestChipSelect = useCallback((chipValue: string) => {
     setInterest(chipValue);
@@ -659,6 +710,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       interestInputRef.current?.focus();
     }
   }, [supportsFinePointer]);
+
+  const handleClearStatement = useCallback(() => {
+    setInputValue('');
+    demandInputRef.current?.focus();
+  }, [setInputValue]);
+
+  const handleRevertToActiveRun = useCallback(() => {
+    if (!activeRunSnapshot) return;
+    setInputValue(activeRunSnapshot.imperativeText);
+    setTone(activeRunSnapshot.tone);
+    setInterest(activeRunSnapshot.tone === 'Interest Based' ? (activeRunSnapshot.interest ?? '') : '');
+    setUseFewerWords(activeRunSnapshot.useFewerWords);
+  }, [activeRunSnapshot, setInputValue, setInterest, setTone, setUseFewerWords]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -685,32 +749,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       variationUpdate: nextVariationUpdate,
     });
   }, [onHistorySave]);
-
-  const buildBaseTelemetry = useCallback((requestText: string, resetIgnoredForPrompt = false) => {
-    const effectiveIgnoredKeys = resetIgnoredForPrompt ? new Set<string>() : ignoredKeysRef.current;
-    const hasFreshAiSignals =
-      Object.hasOwn(aiSignalsByTextRef.current, requestText) &&
-      aiSignalsByTextRef.current[requestText].length > 0 &&
-      radarSignalsRef.current.length === 0;
-    const signals = !resetIgnoredForPrompt && !hasFreshAiSignals && debouncedTextRef.current.trim() === requestText
-      ? radarSignalsRef.current
-      : mergeWithAiSignals(
-          scanDemand(requestText, effectiveIgnoredKeys),
-          requestText,
-          aiSignalsByTextRef.current,
-          effectiveIgnoredKeys
-        ).signals;
-    const demandSignalCategories: string[] = Array.from(new Set(signals.map((s) => s.category)));
-    return {
-      demandSignalCategories,
-      props: {
-        ...getCommonTelemetry(),
-        input_word_count_bucket: getWordCountBucket(requestText),
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: examplePrompts.some((p) => p.inputText === requestText),
-      },
-    };
-  }, [getCommonTelemetry]);
 
   const prefetchDemandRadar = useCallback(() => {
     void demandRadarLazy.preload().catch(() => {});
@@ -780,10 +818,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     };
     const rephraseTelemetry: RephraseTelemetry = evaluateRephraseTelemetry(previousSubmission, currentSubmission);
 
-    trackEvent('translation_submitted', { action: 'get_ideas', trigger, ...baseProps, ...rephraseTelemetry });
+    trackEvent('translation_submitted', buildTranslationSubmittedProps({
+      trigger,
+      segmentation: baseProps,
+      rephraseTelemetry,
+    }));
+    setPreviousSubmission(currentSubmission);
 
     try {
-      const results = await getDeclarativeTranslations({
+      const rawResults = await getDeclarativeTranslations({
         imperativeText: requestText,
         mode: 'translate',
         existingTranslations: [],
@@ -795,7 +838,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
         return;
       }
-      setPreviousSubmission(currentSubmission);
+      const results = tagTranslationsWithBatchOrigin(rawResults, 'translate');
       const snapshotDemandSignals = computeMergedDemandSignalCategories(
         requestText,
         aiSignalsByTextRef.current,
@@ -831,18 +874,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setError(e instanceof Error ? e.message : 'An unexpected error occurred.');
     } finally {
       if (activeTranslateRequestRef.current.requestId === translateRequestId) {
-        trackEvent('translation_completed', {
-          action: 'get_ideas',
+        trackEvent('translation_completed', buildTranslationCompletedProps({
           outcome,
           trigger,
-          ...baseProps,
-          suggestion_count: suggestionCount,
-          avg_output_word_count: avgOutputWordCount,
-          duration_ms: Math.max(0, Date.now() - startedAt),
-          is_rephrase: rephraseTelemetry.is_rephrase,
-          rephrase_similarity_bucket: rephraseTelemetry.rephrase_similarity_bucket,
-          ...(errorType ? { error_type: errorType } : {}),
-        });
+          segmentation: baseProps,
+          suggestionCount,
+          avgOutputWordCount,
+          durationMs: Date.now() - startedAt,
+          rephraseTelemetry,
+          errorType,
+        }));
         setIsLoading(false);
       }
     }
@@ -871,21 +912,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     const startedAt = Date.now();
     const demandSignalCategories = [...runSnapshot.demandSignals];
-    const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
-    const inputWordCountBucket = getWordCountBucket(runSnapshot.imperativeText);
-    const isExamplePrompt = examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText);
+    const snapshotSegmentation = getSnapshotSegmentation(runSnapshot);
 
     try {
-      trackEvent('more_ideas_requested', {
-        action: 'get_more_ideas',
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-        existing_count: translations.length,
-      });
+      trackEvent('more_ideas_requested', buildMoreIdeasRequestedProps({
+        segmentation: snapshotSegmentation,
+        existingCount: translations.length,
+      }));
 
-      const results = await getDeclarativeTranslations({
+      const rawResults = await getDeclarativeTranslations({
         imperativeText: runSnapshot.imperativeText,
         mode: 'moreIdeas',
         existingTranslations: translations.slice(-MAX_EXISTING_TRANSLATIONS),
@@ -903,6 +938,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return;
       }
 
+      const results = tagTranslationsWithBatchOrigin(rawResults, 'more_ideas');
       const combinedTranslations = [...translationsRef.current, ...results];
       translationsRef.current = combinedTranslations;
       setTranslations(combinedTranslations);
@@ -914,17 +950,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             ? `Added 1 more idea. ${combinedTranslations.length} ideas total.`
             : `Added ${results.length} more ideas. ${combinedTranslations.length} ideas total.`
       );
-      trackEvent('more_ideas_completed', {
-        action: 'get_more_ideas',
+      trackEvent('more_ideas_completed', buildMoreIdeasCompletedProps({
         outcome: 'success',
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-        suggestion_count: results.length,
-        avg_output_word_count: calculateAvgOutputWordCount(results),
-        duration_ms: Math.max(0, Date.now() - startedAt),
-      });
+        segmentation: snapshotSegmentation,
+        suggestionCount: results.length,
+        avgOutputWordCount: calculateAvgOutputWordCount(results),
+        durationMs: Date.now() - startedAt,
+      }));
     } catch (e: unknown) {
       if (
         (e as { name?: string } | undefined)?.name === 'AbortError' ||
@@ -933,18 +965,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       ) {
         return;
       }
-      trackEvent('more_ideas_completed', {
-        action: 'get_more_ideas',
+      trackEvent('more_ideas_completed', buildMoreIdeasCompletedProps({
         outcome: 'error',
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-        suggestion_count: 0,
-        avg_output_word_count: null,
-        duration_ms: Math.max(0, Date.now() - startedAt),
-        error_type: getTranslationErrorType(e),
-      });
+        segmentation: snapshotSegmentation,
+        suggestionCount: 0,
+        avgOutputWordCount: null,
+        durationMs: Date.now() - startedAt,
+        errorType: getTranslationErrorType(e),
+      }));
       if (e instanceof Error) {
         setError(e.message);
       } else {
@@ -959,7 +987,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, announcePolite, getSnapshotTelemetry, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -1085,6 +1113,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
     const currentVariationCache = variationCache[item.id] || {};
     const cachedResults = currentVariationCache[variationKind];
+    const snapshotSegmentation = getSnapshotSegmentation(runSnapshot);
 
     if (cachedResults && cachedResults.length > 0) {
       setVariationStates((previous) => applyVariationStateWithAbortRecovery(
@@ -1099,13 +1128,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           error: null,
         }
       ));
-      trackEvent('variation_cache_hit', {
-        action: 'variation_select',
-        mode: 'variation',
-        cache_hit: true,
-        variation_kind: variationKind,
-        source_translation_id: item.id,
-      });
+      trackEvent('variation_cache_hit', buildVariationCacheHitProps({
+        variationKind,
+        sourceTranslationId: item.id,
+        segmentation: snapshotSegmentation,
+      }));
       return;
     }
 
@@ -1133,20 +1160,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     ));
 
     const startedAt = Date.now();
-    const snapshotTelemetry = getSnapshotTelemetry(runSnapshot);
-    const inputWordCountBucket = getWordCountBucket(runSnapshot.imperativeText);
-    const demandSignalCategories = [...runSnapshot.demandSignals];
-    const isExamplePrompt = examplePrompts.some((p) => p.inputText === runSnapshot.imperativeText);
 
     try {
-      trackEvent('variation_requested', {
-        action: 'variation_select',
-        variation_kind: variationKind,
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-      });
+      trackEvent('variation_requested', buildVariationRequestedProps({
+        variationKind,
+        segmentation: snapshotSegmentation,
+      }));
 
       const results = await getDeclarativeTranslations({
         imperativeText: runSnapshot.imperativeText,
@@ -1196,18 +1215,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         variationKind,
         translations: results,
       });
-      trackEvent('variation_completed', {
-        action: 'variation_select',
+      trackEvent('variation_completed', buildVariationCompletedProps({
         outcome: 'success',
-        variation_kind: variationKind,
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-        suggestion_count: results.length,
-        avg_output_word_count: calculateAvgOutputWordCount(results),
-        duration_ms: Math.max(0, Date.now() - startedAt),
-      });
+        variationKind,
+        segmentation: snapshotSegmentation,
+        suggestionCount: results.length,
+        avgOutputWordCount: calculateAvgOutputWordCount(results),
+        durationMs: Date.now() - startedAt,
+      }));
     } catch (errorValue: unknown) {
       if (
         (errorValue as { name?: string } | undefined)?.name === 'AbortError' ||
@@ -1217,19 +1232,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return;
       }
 
-      trackEvent('variation_completed', {
-        action: 'variation_select',
+      trackEvent('variation_completed', buildVariationCompletedProps({
         outcome: 'error',
-        variation_kind: variationKind,
-        ...snapshotTelemetry,
-        input_word_count_bucket: inputWordCountBucket,
-        demand_signal_categories: demandSignalCategories,
-        is_example_prompt: isExamplePrompt,
-        suggestion_count: 0,
-        avg_output_word_count: null,
-        duration_ms: Math.max(0, Date.now() - startedAt),
-        error_type: getTranslationErrorType(errorValue),
-      });
+        variationKind,
+        segmentation: snapshotSegmentation,
+        suggestionCount: 0,
+        avgOutputWordCount: null,
+        durationMs: Date.now() - startedAt,
+        errorType: getTranslationErrorType(errorValue),
+      }));
       setVariationStates((previous) => ({
         ...previous,
         [item.id]: {
@@ -1241,15 +1252,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }));
       activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
-  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotTelemetry, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
+  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(activeRunSnapshot?.useFewerWords ?? useFewerWords);
+  const liveControls = {
+    imperativeText: getCurrentRequestText(),
+    tone,
+    interest: getCurrentInterest(),
+    useFewerWords,
+  };
+  const isResultsStale = isTranslatorRunStale(activeRunSnapshot, liveControls, translations.length);
+  const staleRunSummary = isResultsStale && activeRunSnapshot
+    ? formatStaleRunSummary(activeRunSnapshot, liveControls)
+    : '';
   const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
-  const shouldMountStickySubmit = Boolean(inputValue.trim()) && translations.length === 0;
+  const shouldMountStickySubmit = Boolean(inputValue.trim()) && (translations.length === 0 || isResultsStale);
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
   const interestGuidanceId = 'interest-based-guidance';
   const demandInputId = 'demand-statement-input';
   const demandCharCountId = 'demand-statement-char-count';
+  const toneGroupLabelId = 'tone-selector-label';
   const fewerWordsLabelId = 'fewer-words-label';
   const fewerWordsDescriptionId = 'fewer-words-description';
   const showDemandCharCount = inputValue.length >= 800;
@@ -1271,25 +1293,38 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <label htmlFor={demandInputId} className="block font-semibold text-gray-800">
               Statement to translate
             </label>
-            <textarea
-              id={demandInputId}
-              value={inputValue}
-              onFocus={prefetchDemandRadar}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  handleTranslate('enter_key');
-                }
-              }}
-              placeholder="e.g., 'Brush your teeth'"
-              aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
-              data-ph-mask="true"
-              maxLength={1000}
-              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500"
-              rows={3}
-              disabled={isLoading}
-            />
+            <div className="relative">
+              <textarea
+                ref={demandInputRef}
+                id={demandInputId}
+                value={inputValue}
+                onFocus={prefetchDemandRadar}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    handleTranslate('enter_key');
+                  }
+                }}
+                placeholder="e.g., 'Brush your teeth'"
+                aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
+                data-ph-mask="true"
+                maxLength={1000}
+                className={`ph-no-capture w-full py-4 pl-4 ${inputValue.length > 0 && !isLoading ? 'pr-11' : 'pr-4'} text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500`}
+                rows={3}
+                disabled={isLoading}
+              />
+              {inputValue.length > 0 && !isLoading && (
+                <button
+                  type="button"
+                  onClick={handleClearStatement}
+                  aria-label="Clear statement"
+                  className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full control-icon-btn-neutral hover:bg-gray-200/70 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  ×
+                </button>
+              )}
+            </div>
             {showDemandCharCount && (
               <p id={demandCharCountId} className="text-right text-xs text-gray-500">
                 {inputValue.length} / 1,000 characters
@@ -1322,7 +1357,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
           <div ref={toneSectionRef} className="space-y-4 pt-5 border-t border-gray-200 mt-2 animate-fade-in">
             <div className="flex justify-between items-center mb-2">
-              <label className="block font-semibold text-gray-800">Choose a Tone</label>
+              <span id={toneGroupLabelId} className="block font-semibold text-gray-800">Choose a Tone</span>
               <button
                 ref={recentButtonRef}
                 type="button"
@@ -1339,7 +1374,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               </button>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3">
+            <div
+              className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3"
+              role="group"
+              aria-labelledby={toneGroupLabelId}
+            >
               {TONE_OPTIONS.map(({ name, Icon, iconClassName, description }) => {
                 const isHelpOpen = openToneHelp === name;
                 const toneHelpId = `tone-help-${name.toLowerCase().replace(/\s+/g, '-')}`;
@@ -1349,6 +1388,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   <div key={name} className="relative">
                     <button
                       type="button"
+                      aria-pressed={tone === name}
                       onClick={() => handleToneSelect(name)}
                       disabled={isLoading}
                       {...getTranslatorCaptureAttributes('tone_select', { tone: name })}
@@ -1381,16 +1421,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                           type="button"
                           aria-label={`Learn more about the ${name} tone`}
                           aria-expanded={isHelpOpen}
-                          aria-controls={toneHelpId}
+                          aria-controls={isHelpOpen ? toneHelpId : undefined}
                           onPointerDown={(event) => {
                             toneHelpPointerIntentRef.current = true;
                             event.stopPropagation();
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            if (!supportsHover && toneHelpPointerIntentRef.current) {
-                              handleToneHelpToggle(name);
-                            }
+                            handleToneHelpToggle(name);
                             window.setTimeout(() => {
                               toneHelpPointerIntentRef.current = false;
                             }, 0);
@@ -1417,7 +1455,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                             id={toneHelpId}
                             role="tooltip"
                             onPointerDown={(event) => event.stopPropagation()}
-                            className="absolute right-0 top-full z-30 mt-2 w-56 max-w-[calc(100vw-3rem)] rounded-2xl border border-sky-100 bg-white/95 p-3 text-left text-sm leading-relaxed text-slate-600 shadow-xl shadow-sky-100/70 backdrop-blur-sm"
+                            className="absolute right-0 top-full z-30 mt-2 w-56 max-w-[calc(100vw-3rem)] rounded-2xl border border-sky-100 bg-white/95 p-3 text-left text-sm leading-relaxed text-slate-600 shadow-xl shadow-sky-100/70 backdrop-blur-sm before:content-[''] before:absolute before:-top-2 before:inset-x-0 before:h-2"
                           >
                             <div className="absolute -top-1 right-3 h-2.5 w-2.5 rotate-45 border-l border-t border-sky-100 bg-white" aria-hidden="true" />
                             <p className="italic">{description}</p>
@@ -1561,7 +1599,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
-              {isLoading ? 'Translating...' : 'Get Ideas'}
+              {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
             </PrimaryButton>
           </div>
         </div>
@@ -1580,7 +1618,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       >
         <div className="p-6 border-b border-gray-200 flex justify-between items-center gap-4">
           <div>
-            <h3 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h3>
+            <h2 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h2>
             <p id={historyDescriptionId} className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
           </div>
           <button
@@ -1666,7 +1704,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         dialogClassName="w-[calc(100%-2rem)] max-w-sm"
         panelClassName="relative w-full bg-white rounded-3xl shadow-2xl p-8 text-center"
       >
-        <h4 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h4>
+        <h2 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h2>
         <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
         <div className="mt-6 flex justify-center space-x-3">
           <button
@@ -1726,7 +1764,43 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
         {translations.length > 0 && !isLoading && (
           <>
-            <h3 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h3>
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className={isResultsStale ? 'w-full' : '!my-0'}
+              data-testid="stale-results-banner"
+            >
+              {isResultsStale && activeRunSnapshot && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left">
+                  <p className="text-sm font-medium text-amber-900 leading-snug">
+                    {staleRunSummary}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Refinements and Get more ideas apply to the displayed run.
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                    <PrimaryButton
+                      type="button"
+                      onClick={() => handleTranslate('button')}
+                      disabled={!canSubmitInitialTranslation}
+                      {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                    >
+                      Update ideas
+                    </PrimaryButton>
+                    <button
+                      type="button"
+                      onClick={handleRevertToActiveRun}
+                      className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                    >
+                      Revert
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <h2 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h2>
         <div className="space-y-4 pt-4">
           {translations.map((item, index) => (
             <React.Fragment key={item.id}>
@@ -1789,9 +1863,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
             {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
-            className="pointer-events-auto w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto"
+            className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
-            {isLoading ? 'Translating...' : 'Get Ideas'}
+            {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
           </PrimaryButton>
         </div>
       )}
