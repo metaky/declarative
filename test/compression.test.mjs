@@ -357,7 +357,7 @@ test('built dist and server.js serve pre-compressed /assets/* and dynamically co
       const isAsset = targetPath.startsWith('/assets/');
       const expectedCacheControl = isAsset
         ? 'public, max-age=31536000, immutable'
-        : 'no-cache, no-store, must-revalidate';
+        : 'public, max-age=0, must-revalidate';
 
       const [brRes, gzRes, idRes] = await Promise.all([
         requestHttp(port, targetPath, { 'Accept-Encoding': 'br, gzip' }),

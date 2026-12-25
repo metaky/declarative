@@ -12,7 +12,9 @@ const CONTENT_BLOCKING_FINISH_REASONS = new Set([
 ]);
 
 function normalizeForComparison(value) {
-    return value.trim().toLowerCase();
+    const collapsed = value.trim().replace(/\s+/g, ' ').toLowerCase();
+    const withoutTrailingPunctuation = collapsed.replace(/[.!?]+$/g, '').trimEnd();
+    return withoutTrailingPunctuation || collapsed;
 }
 
 function getTranslationText(item) {

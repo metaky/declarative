@@ -175,6 +175,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
       setInterest(restored.interest);
       setUseFewerWords(restored.useFewerWords);
       setActiveRunSnapshot(restored.activeRunSnapshot);
+      setPreviousSubmission(restored.previousSubmission ?? null);
       setVariationCache(restored.variationCache);
       setVariationStates(restored.variationStates);
       setSubmittedRadarText(restored.submittedRadarText);
@@ -202,6 +203,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
       interest,
       useFewerWords,
       activeRunSnapshot,
+      previousSubmission,
       variationCache,
       variationStates,
       submittedRadarText,
@@ -217,6 +219,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     interest,
     useFewerWords,
     activeRunSnapshot,
+    previousSubmission,
     variationCache,
     variationStates,
     submittedRadarText,

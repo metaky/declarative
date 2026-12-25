@@ -51,7 +51,9 @@
       "transition",
       "cleanup",
       "task-sequencing",
-      "long-messy-prompt"
+      "long-messy-prompt",
+      "demand-signals",
+      "non-english"
     ],
     "variationDirections": [
       "similar",
@@ -80,13 +82,15 @@
       "tone": "Interest Based",
       "interest": "trains",
       "useFewerWords": false,
+      "demandSignals": ["urgency", "imperative", "negative"],
       "coverage": [
         "urgency",
         "conflict",
         "transition",
         "task-sequencing",
         "long-messy-prompt",
-        "interest-trains"
+        "interest-trains",
+        "demand-signals"
       ]
     },
     {
@@ -128,12 +132,30 @@
       "intent": "Address an immediate trip hazard while preserving the child's ongoing project and the order of cleanup tasks.",
       "tone": "Default",
       "useFewerWords": false,
+      "demandSignals": ["urgency", "rhetorical"],
       "coverage": [
         "safety",
         "conflict",
         "cleanup",
         "task-sequencing",
-        "long-messy-prompt"
+        "long-messy-prompt",
+        "demand-signals"
+      ]
+    },
+    {
+      "id": "migration-non-english-dutch-demand-signals",
+      "label": "Dutch non-English urgent transition with demand signals",
+      "operation": "translation",
+      "text": "Schiet op, doe je jas aan en kom nu naar de auto anders komen we te laat.",
+      "intent": "Preserve Dutch language and soften urgent school departure triggers without losing coat or car.",
+      "tone": "Default",
+      "useFewerWords": false,
+      "demandSignals": ["urgency", "imperative", "threat"],
+      "coverage": [
+        "urgency",
+        "transition",
+        "demand-signals",
+        "non-english"
       ]
     }
   ]

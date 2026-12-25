@@ -107,6 +107,57 @@ const RESPONSE_CASES = [
     ] },
   },
   {
+    name: 'rejects double-space and trailing-punctuation duplicates in translate mode while preserving original trimmed text',
+    input: {
+      responseText: '[{"translation":"The shelf is ready."}, {"translation":"The  shelf   is ready!"}, {"translation":"The shelf is ready?"}, {"translation":"The blocks can head over."}, {"translation":"The basket is open!"}]',
+      mode: 'translate',
+    },
+    want: { code: 'success', suggestions: [
+      { translation: 'The shelf is ready.' },
+      { translation: 'The blocks can head over.' },
+      { translation: 'The basket is open!' },
+    ] },
+  },
+  {
+    name: 'rejects double-space and trailing-punctuation history duplicates in More Ideas mode',
+    input: {
+      responseText: '[{"translation":"The  blocks  have a spot on the shelf!"}, {"translation":"The shelf is ready for the blocks?"}, {"translation":"The blocks can head to their shelf."}, {"translation":"The basket is open for blocks."}]',
+      mode: 'moreIdeas',
+      existingTranslations: [
+        { translation: 'The blocks have a spot on the shelf.' },
+        { translation: 'The shelf is ready for the blocks' },
+      ],
+    },
+    want: { code: 'partial_success', suggestions: [
+      { translation: 'The blocks can head to their shelf.' },
+      { translation: 'The basket is open for blocks.' },
+    ] },
+  },
+  {
+    name: 'rejects double-space and trailing-punctuation variation source duplicates',
+    input: {
+      responseText: '[{"translation":"The  blocks  have a spot on the shelf!"}, {"translation":"The shelf is ready for the blocks."}, {"translation":"The blocks can head to their shelf."}]',
+      mode: 'variation',
+      sourceTranslation: { translation: 'The blocks have a spot on the shelf.' },
+    },
+    want: { code: 'success', suggestions: [
+      { translation: 'The shelf is ready for the blocks.' },
+      { translation: 'The blocks can head to their shelf.' },
+    ] },
+  },
+  {
+    name: 'falls back to whitespace-collapsed text when stripping trailing punctuation yields an empty string',
+    input: {
+      responseText: '[{"translation":"..."}, {"translation":"!!!"}, {"translation":"The shelf is ready."}]',
+      mode: 'translate',
+    },
+    want: { code: 'success', suggestions: [
+      { translation: '...' },
+      { translation: '!!!' },
+      { translation: 'The shelf is ready.' },
+    ] },
+  },
+  {
     name: 'accepts three and four distinct initial or More Ideas suggestions',
     input: { responseText: FOUR_VALID, mode: 'translate' },
     want: { code: 'success', suggestions: [

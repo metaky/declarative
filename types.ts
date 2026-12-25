@@ -1,9 +1,11 @@
 export type RequestMode = 'translate' | 'moreIdeas' | 'variation';
 export type VariationKind = 'similar' | 'shorter' | 'longer' | 'warmer' | 'more_straightforward' | 'more_playful';
+export type TranslationBatchOrigin = 'translate' | 'more_ideas';
 
 export interface Translation {
   id: string;
   translation: string;
+  batchOrigin?: TranslationBatchOrigin;
 }
 
 export type VariationCache = Partial<Record<VariationKind, Translation[]>>;

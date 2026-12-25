@@ -123,9 +123,9 @@ export const BeforeAfterFlipCards: React.FC<BeforeAfterFlipCardsProps> = ({
         <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-sky-50 text-sky-800 border border-sky-200/80">
           Interactive Practice Deck
         </span>
-        <h4 className="text-xl md:text-2xl font-bold text-gray-900">
+        <h3 className="text-xl md:text-2xl font-bold text-gray-900">
           See the Shift in Everyday Moments
-        </h4>
+        </h3>
         <p className="text-sm md:text-base text-gray-600 leading-relaxed">
           Tap any card to flip from what we all say in the heat of the moment to a low-pressure declarative try.
         </p>

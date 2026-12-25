@@ -1,5 +1,11 @@
 import type { HistoryEntryInput, HistoryItem, Translation, VariationHistoryMap } from '../types';
-import { cloneTranslations, cloneVariationCache, createEntityId, ensureTranslations } from './translationUtils';
+import {
+  cloneTranslations,
+  cloneVariationCache,
+  createEntityId,
+  ensureTranslations,
+  isTranslationBatchOrigin,
+} from './translationUtils';
 
 const HISTORY_STORAGE_KEY = 'translationHistory';
 const HISTORY_STORAGE_VERSION = 3;
@@ -24,6 +30,7 @@ const normalizeTranslation = (value: unknown): Translation | null => {
   const [translation] = ensureTranslations([{
     id: typeof value.id === 'string' ? value.id : undefined,
     translation: value.translation,
+    batchOrigin: isTranslationBatchOrigin(value.batchOrigin) ? value.batchOrigin : undefined,
   }]);
 
   return translation || null;

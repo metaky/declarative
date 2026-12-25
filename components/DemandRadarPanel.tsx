@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import type { DemandRadarResult, DemandSignal } from '../services/demandRadar';
 import { CATEGORY_METADATA } from '../services/demandRadar';
 import {
@@ -7,6 +7,52 @@ import {
   IgnoreIcon,
   CategoryIcon,
 } from './DemandRadarIcons';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+export interface ClampedTooltipPositionInput {
+  triggerLeft: number;
+  triggerWidth: number;
+  tooltipWidth: number;
+  viewportWidth: number;
+  viewportPadding?: number;
+}
+
+export interface ClampedTooltipPosition {
+  offsetLeft: number;
+  arrowLeft: number;
+}
+
+export function computeClampedTooltipPosition({
+  triggerLeft,
+  triggerWidth,
+  tooltipWidth,
+  viewportWidth,
+  viewportPadding = 12,
+}: ClampedTooltipPositionInput): ClampedTooltipPosition {
+  const triggerCenter = triggerLeft + triggerWidth / 2;
+  const unclampedLeft = triggerCenter - tooltipWidth / 2;
+  const maxTooltipWidth = Math.max(0, viewportWidth - viewportPadding * 2);
+
+  let clampedLeft: number;
+  if (tooltipWidth >= maxTooltipWidth) {
+    clampedLeft = (viewportWidth - tooltipWidth) / 2;
+  } else {
+    const minLeft = viewportPadding;
+    const maxLeft = viewportWidth - viewportPadding - tooltipWidth;
+    clampedLeft = Math.min(Math.max(unclampedLeft, minLeft), maxLeft);
+  }
+
+  const arrowEdgeInset = 16;
+  const rawArrowLeft = triggerCenter - clampedLeft;
+  const maxArrowLeft = Math.max(arrowEdgeInset, tooltipWidth - arrowEdgeInset);
+  const arrowLeft = Math.min(Math.max(rawArrowLeft, arrowEdgeInset), maxArrowLeft);
+
+  return {
+    offsetLeft: clampedLeft - triggerLeft,
+    arrowLeft,
+  };
+}
 
 interface DemandRadarPanelProps {
   result: DemandRadarResult;
@@ -24,15 +70,55 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
   className = '',
 }) => {
   const [activeTooltipSignalId, setActiveTooltipSignalId] = useState<string | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState<ClampedTooltipPosition | null>(null);
   const [isDetailsExpanded, setIsDetailsExpanded] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
+  const activeTriggerRef = useRef<HTMLSpanElement | null>(null);
+  const activeTooltipRef = useRef<HTMLDivElement | null>(null);
+  const pointerIntentRef = useRef(false);
   const detailsDrawerId = 'demand-radar-details-drawer';
 
   // Reset open drawer and tooltips when a new statement is submitted so results stay compact
   useEffect(() => {
     setIsDetailsExpanded(false);
     setActiveTooltipSignalId(null);
+    setTooltipPosition(null);
   }, [inputText]);
+
+  // Clamp active tooltip horizontally inside viewport bounds (left and right edges)
+  useIsomorphicLayoutEffect(() => {
+    if (!activeTooltipSignalId) {
+      setTooltipPosition(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      const triggerEl = activeTriggerRef.current;
+      const tooltipEl = activeTooltipRef.current;
+      if (!triggerEl || !tooltipEl) return;
+
+      const triggerRect = triggerEl.getBoundingClientRect();
+      const tooltipWidth = tooltipEl.offsetWidth || tooltipEl.getBoundingClientRect().width;
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      if (!tooltipWidth || !viewportWidth) return;
+
+      setTooltipPosition(
+        computeClampedTooltipPosition({
+          triggerLeft: triggerRect.left,
+          triggerWidth: triggerRect.width,
+          tooltipWidth,
+          viewportWidth,
+        })
+      );
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [activeTooltipSignalId, inputText, result.signals.length]);
 
   // Dismiss open tooltip on outside tap/click or Escape key
   useEffect(() => {
@@ -143,25 +229,45 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
         const phrase = inputText.slice(sig.start, sig.end);
         const isTooltipOpen = activeTooltipSignalId === sig.id;
         const tooltipId = `radar-tooltip-${sig.id}`;
-        // Anchor left-aligned when near the start of the sentence so mobile viewports never clip on the left edge
-        const isNearSentenceStart = sig.start <= 12;
 
         elements.push(
           <span
             key={`highlight-${sig.id || i}`}
+            ref={isTooltipOpen ? activeTriggerRef : undefined}
             className="relative inline-block mx-0.5 align-baseline"
-            onMouseEnter={() => setActiveTooltipSignalId(sig.id)}
-            onMouseLeave={() => setActiveTooltipSignalId(null)}
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'mouse') {
+                setActiveTooltipSignalId(sig.id);
+              }
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === 'mouse') {
+                setActiveTooltipSignalId((current) => (current === sig.id ? null : current));
+              }
+            }}
           >
             <button
               type="button"
-              aria-describedby={tooltipId}
+              aria-describedby={isTooltipOpen ? tooltipId : undefined}
               aria-expanded={isTooltipOpen}
-              onClick={() =>
-                setActiveTooltipSignalId((current) => (current === sig.id ? null : sig.id))
-              }
-              onFocus={() => setActiveTooltipSignalId(sig.id)}
-              onBlur={() => setActiveTooltipSignalId(null)}
+              onPointerDown={() => {
+                pointerIntentRef.current = true;
+              }}
+              onClick={() => {
+                setActiveTooltipSignalId((current) => (current === sig.id ? null : sig.id));
+                window.setTimeout(() => {
+                  pointerIntentRef.current = false;
+                }, 0);
+              }}
+              onFocus={(event) => {
+                if (!pointerIntentRef.current && event.currentTarget.matches(':focus-visible')) {
+                  setActiveTooltipSignalId(sig.id);
+                }
+              }}
+              onBlur={() => {
+                pointerIntentRef.current = false;
+                setActiveTooltipSignalId((current) => (current === sig.id ? null : current));
+              }}
               className={`ph-no-capture inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold text-sm md:text-base transition-all focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer ${meta.bgStyle} ${meta.underlineStyle}`}
             >
               <CategoryIcon category={sig.category} className="w-3.5 h-3.5 inline-block opacity-85 flex-shrink-0" />
@@ -170,11 +276,13 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
 
             {isTooltipOpen && (
               <div
+                ref={activeTooltipRef}
                 id={tooltipId}
                 role="tooltip"
+                style={tooltipPosition ? { left: `${tooltipPosition.offsetLeft}px` } : undefined}
                 className={`absolute ${
-                  isNearSentenceStart ? 'left-0' : 'left-1/2 -translate-x-1/2'
-                } bottom-full mb-2 z-30 w-64 sm:w-72 max-w-[calc(100vw-2.5rem)] p-3 bg-white/98 backdrop-blur-sm rounded-xl border border-gray-200 shadow-xl text-left text-xs text-gray-700 animate-fade-in`}
+                  tooltipPosition ? '' : 'left-1/2 -translate-x-1/2'
+                } bottom-full mb-2 z-30 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] p-3 bg-white/98 backdrop-blur-sm rounded-xl border border-gray-200 shadow-xl text-left text-xs text-gray-700 animate-fade-in after:content-[''] after:absolute after:top-full after:inset-x-0 after:h-2`}
               >
                 {sameSpanSignals.map((spanSig, idx) => {
                   const spanMeta = CATEGORY_METADATA[spanSig.category] || CATEGORY_METADATA.imperative;
@@ -203,8 +311,10 @@ export const DemandRadarPanel: React.FC<DemandRadarPanelProps> = ({
                   );
                 })}
                 <div
+                  aria-hidden="true"
+                  style={tooltipPosition ? { left: `${tooltipPosition.arrowLeft}px` } : undefined}
                   className={`absolute ${
-                    isNearSentenceStart ? 'left-6' : 'left-1/2 -translate-x-1/2'
+                    tooltipPosition ? '-translate-x-1/2' : 'left-1/2 -translate-x-1/2'
                   } -bottom-1 w-2 h-2 bg-white border-b border-r border-gray-200 rotate-45`}
                 />
               </div>
