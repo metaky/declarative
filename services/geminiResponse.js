@@ -169,3 +169,352 @@ export function validateGeminiResponse({
 
     return { ok: true, code: 'success', suggestions };
 }
+
+function isJsonWhitespace(ch) {
+    return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+function isJsonValueStart(ch) {
+    return ch === '{' || ch === '"' || ch === '-' || ch === 't' || ch === 'f' || ch === 'n' || (ch >= '0' && ch <= '9');
+}
+
+function buildExcludedSet({ mode, existingTranslations = [], sourceTranslation }) {
+    const excluded = new Set();
+    if (mode === 'variation') {
+        const source = getTranslationText(sourceTranslation);
+        if (source === null || !source.trim()) {
+            return { ok: false, code: 'schema_failure' };
+        }
+        excluded.add(normalizeForComparison(source));
+        return { ok: true, excluded };
+    }
+
+    const dedupeHistory = Array.isArray(existingTranslations)
+        ? existingTranslations.slice(-MAX_EXISTING_TRANSLATIONS)
+        : [];
+    for (const item of dedupeHistory) {
+        const translation = getTranslationText(item);
+        if (translation && translation.trim()) {
+            excluded.add(normalizeForComparison(translation));
+        }
+    }
+    return { ok: true, excluded };
+}
+
+export function createIncrementalTranslationParser() {
+    let rawText = '';
+    let phase = 'before_array';
+    let prefixBuf = '';
+    let suffixBuf = '';
+    let hasOpeningFence = false;
+    let objectBuf = '';
+    let braceDepth = 0;
+    let inString = false;
+    let escapeNext = false;
+    let failureCode = null;
+    let drainingNonArray = false;
+
+    function processChar(ch, items) {
+        if (phase === 'failed') {
+            return false;
+        }
+
+        if (phase === 'draining_non_array') {
+            return true;
+        }
+
+        if (phase === 'before_array') {
+            prefixBuf += ch;
+            const trimmed = prefixBuf.trimStart();
+            if (!trimmed) {
+                return true;
+            }
+            if (trimmed[0] === '[') {
+                phase = 'in_array_expect_item_or_end';
+                return true;
+            }
+            if (trimmed[0] === '`') {
+                if ('```json'.startsWith(trimmed.toLowerCase()) || /^```(?:json)?[ \t\r\n]*$/i.test(trimmed)) {
+                    return true;
+                }
+                const fenceMatch = /^```(?:json)?\s*\n?\s*\[/i.exec(trimmed);
+                if (fenceMatch) {
+                    hasOpeningFence = true;
+                    phase = 'in_array_expect_item_or_end';
+                    return true;
+                }
+                const fenceNonArrayMatch = /^```(?:json)?\s*\n?\s*([^\s`])/i.exec(trimmed);
+                if (fenceNonArrayMatch) {
+                    hasOpeningFence = true;
+                    if (isJsonValueStart(fenceNonArrayMatch[1])) {
+                        drainingNonArray = true;
+                        phase = 'draining_non_array';
+                        return true;
+                    }
+                    failureCode = 'json_parse_failure';
+                    phase = 'failed';
+                    return false;
+                }
+                failureCode = 'json_parse_failure';
+                phase = 'failed';
+                return false;
+            }
+            if (isJsonValueStart(trimmed[0])) {
+                drainingNonArray = true;
+                phase = 'draining_non_array';
+                return true;
+            }
+            failureCode = 'json_parse_failure';
+            phase = 'failed';
+            return false;
+        }
+
+        if (phase === 'in_array_expect_item_or_end' || phase === 'in_array_expect_item') {
+            if (isJsonWhitespace(ch)) {
+                return true;
+            }
+            if (ch === ']' && phase === 'in_array_expect_item_or_end') {
+                phase = 'after_array';
+                return true;
+            }
+            if (ch === '{') {
+                phase = 'in_object';
+                objectBuf = '{';
+                braceDepth = 1;
+                inString = false;
+                escapeNext = false;
+                return true;
+            }
+            if (isJsonValueStart(ch) || ch === '[') {
+                drainingNonArray = true;
+                phase = 'draining_non_array';
+                return true;
+            }
+            failureCode = 'json_parse_failure';
+            phase = 'failed';
+            return false;
+        }
+
+        if (phase === 'in_object') {
+            objectBuf += ch;
+            if (inString) {
+                if (escapeNext) {
+                    escapeNext = false;
+                } else if (ch === '\\') {
+                    escapeNext = true;
+                } else if (ch === '"') {
+                    inString = false;
+                }
+                return true;
+            }
+            if (ch === '"') {
+                inString = true;
+                return true;
+            }
+            if (ch === '{') {
+                braceDepth += 1;
+                return true;
+            }
+            if (ch === '}') {
+                braceDepth -= 1;
+                if (braceDepth === 0) {
+                    let parsed;
+                    try {
+                        parsed = JSON.parse(objectBuf);
+                    } catch {
+                        failureCode = 'json_parse_failure';
+                        phase = 'failed';
+                        return false;
+                    }
+                    objectBuf = '';
+                    items.push(parsed);
+                    phase = 'in_array_expect_comma_or_end';
+                }
+                return true;
+            }
+            return true;
+        }
+
+        if (phase === 'in_array_expect_comma_or_end') {
+            if (isJsonWhitespace(ch)) {
+                return true;
+            }
+            if (ch === ',') {
+                phase = 'in_array_expect_item';
+                return true;
+            }
+            if (ch === ']') {
+                phase = 'after_array';
+                return true;
+            }
+            failureCode = 'json_parse_failure';
+            phase = 'failed';
+            return false;
+        }
+
+        if (phase === 'after_array') {
+            suffixBuf += ch;
+            const trimmedSuffix = suffixBuf.trim();
+            if (!trimmedSuffix) {
+                return true;
+            }
+            if (hasOpeningFence && ('```'.startsWith(trimmedSuffix) || trimmedSuffix === '```')) {
+                return true;
+            }
+            failureCode = 'json_parse_failure';
+            phase = 'failed';
+            return false;
+        }
+
+        return false;
+    }
+
+    return {
+        feed(chunk) {
+            if (phase === 'failed') {
+                return failure(failureCode || 'json_parse_failure');
+            }
+            if (typeof chunk !== 'string' || chunk.length === 0) {
+                return { ok: true, items: [] };
+            }
+            rawText += chunk;
+            const items = [];
+            for (let i = 0; i < chunk.length; i += 1) {
+                if (!processChar(chunk[i], items)) {
+                    return failure(failureCode || 'json_parse_failure');
+                }
+            }
+            return { ok: true, items };
+        },
+        finalize() {
+            if (!rawText.trim()) {
+                return failure('empty_response');
+            }
+            if (phase === 'failed') {
+                return failure(failureCode || 'json_parse_failure');
+            }
+            if (drainingNonArray) {
+                const parsed = parseResponseText(rawText);
+                if (!parsed.ok) {
+                    return parsed;
+                }
+                return failure('schema_failure');
+            }
+            if (phase !== 'after_array') {
+                return failure('json_parse_failure');
+            }
+            if (hasOpeningFence) {
+                const trimmedSuffix = suffixBuf.trim();
+                if (trimmedSuffix !== '' && trimmedSuffix !== '```') {
+                    return failure('json_parse_failure');
+                }
+            }
+            return { ok: true };
+        },
+    };
+}
+
+export function createStreamingTranslationValidator({
+    mode,
+    existingTranslations = [],
+    sourceTranslation,
+} = {}) {
+    if (!isValidMode(mode)) {
+        return {
+            feed: () => failure('schema_failure'),
+            finalize: () => failure('schema_failure'),
+            getAcceptedSuggestions: () => [],
+        };
+    }
+
+    const excludedResult = buildExcludedSet({ mode, existingTranslations, sourceTranslation });
+    if (!excludedResult.ok) {
+        return {
+            feed: () => excludedResult,
+            finalize: () => excludedResult,
+            getAcceptedSuggestions: () => [],
+        };
+    }
+
+    const excluded = excludedResult.excluded;
+    const parser = createIncrementalTranslationParser();
+    const acceptedSuggestions = [];
+    let failedResult = null;
+    const maxAllowed = mode === 'variation' ? 2 : 4;
+
+    return {
+        feed(chunk) {
+            if (failedResult) {
+                return failedResult;
+            }
+            const parsed = parser.feed(chunk);
+            if (!parsed.ok) {
+                failedResult = parsed;
+                return failedResult;
+            }
+
+            const newSuggestions = [];
+            for (const item of parsed.items) {
+                const translation = getTranslationText(item);
+                if (translation === null || !translation.trim()) {
+                    failedResult = failure('schema_failure');
+                    return failedResult;
+                }
+                const trimmed = translation.trim();
+                const key = normalizeForComparison(trimmed);
+                if (excluded.has(key)) {
+                    continue;
+                }
+                excluded.add(key);
+
+                if (acceptedSuggestions.length >= maxAllowed) {
+                    if (mode === 'moreIdeas') {
+                        // More Ideas trims >4 unique suggestions to the first 4
+                        continue;
+                    }
+                    failedResult = failure('output_count_failure');
+                    return failedResult;
+                }
+
+                const suggestion = { translation: trimmed };
+                const index = acceptedSuggestions.length;
+                acceptedSuggestions.push(suggestion);
+                newSuggestions.push({ index, translation: trimmed });
+            }
+
+            return { ok: true, suggestions: newSuggestions };
+        },
+        finalize() {
+            if (failedResult) {
+                return failedResult;
+            }
+            const closed = parser.finalize();
+            if (!closed.ok) {
+                failedResult = closed;
+                return failedResult;
+            }
+
+            if (mode === 'moreIdeas') {
+                if (acceptedSuggestions.length === 0) {
+                    failedResult = failure('output_count_failure');
+                    return failedResult;
+                }
+                const code = acceptedSuggestions.length < 3 ? 'partial_success' : 'success';
+                return { ok: true, code, suggestions: acceptedSuggestions };
+            }
+
+            const hasExpectedCount = mode === 'variation'
+                ? acceptedSuggestions.length === 2
+                : acceptedSuggestions.length >= 3 && acceptedSuggestions.length <= 4;
+            if (!hasExpectedCount) {
+                failedResult = failure('output_count_failure');
+                return failedResult;
+            }
+
+            return { ok: true, code: 'success', suggestions: acceptedSuggestions };
+        },
+        getAcceptedSuggestions() {
+            return acceptedSuggestions;
+        },
+    };
+}

@@ -32,6 +32,7 @@ interface TranslateRequestOptions {
   variationKind?: VariationKind;
   signal?: AbortSignal;
   demandSignals?: string[];
+  onSuggestion?: (suggestion: Translation, index: number) => void;
 }
 
 interface ClientRateLimitState {
@@ -221,6 +222,7 @@ export const getDeclarativeTranslations = async (
     const response = await fetch('/api/translate', {
       method: 'POST',
       headers: {
+        'Accept': 'application/x-ndjson, application/json',
         'Content-Type': 'application/json',
         'X-Challenge-Id': challengeId || '',
       },
@@ -242,6 +244,13 @@ export const getDeclarativeTranslations = async (
         errorData.error || `Server error: ${response.status}`,
         classifyHttpErrorType(response.status)
       );
+    }
+
+    const contentType = response.headers?.get?.('content-type') || '';
+    const isNdjson = contentType.toLowerCase().includes('application/x-ndjson');
+    if (isNdjson && response.body && typeof response.body.getReader === 'function') {
+      const { readNdjsonTranslationStream } = await import('./ndjsonStream');
+      return await readNdjsonTranslationStream(response.body, options.onSuggestion);
     }
 
     const payload = await response.json();
