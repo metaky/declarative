@@ -17,6 +17,8 @@ import {
   countSavedVariationSets,
   createEntityId,
   createIdleVariationRequest,
+  formatStaleRunSummary,
+  isTranslatorRunStale,
 } from '../services/translationUtils';
 import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, VariationCache, VariationKind, VariationPanelState } from '../types';
 import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
@@ -389,6 +391,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const clearConfirmDescriptionId = useId();
 
   const resultsRef = useRef<HTMLDivElement>(null);
+  const demandInputRef = useRef<HTMLTextAreaElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const recentButtonRef = useRef<HTMLButtonElement>(null);
   const historyCloseButtonRef = useRef<HTMLButtonElement>(null);
@@ -656,6 +659,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       interestInputRef.current?.focus();
     }
   }, [supportsFinePointer]);
+
+  const handleClearStatement = useCallback(() => {
+    setInputValue('');
+    demandInputRef.current?.focus();
+  }, [setInputValue]);
+
+  const handleRevertToActiveRun = useCallback(() => {
+    if (!activeRunSnapshot) return;
+    setInputValue(activeRunSnapshot.imperativeText);
+    setTone(activeRunSnapshot.tone);
+    setInterest(activeRunSnapshot.tone === 'Interest Based' ? (activeRunSnapshot.interest ?? '') : '');
+    setUseFewerWords(activeRunSnapshot.useFewerWords);
+  }, [activeRunSnapshot, setInputValue, setInterest, setTone, setUseFewerWords]);
 
   const handleToneHelpToggle = useCallback((toneName: string) => {
     setOpenToneHelp(current => current === toneName ? null : toneName);
@@ -1241,8 +1257,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotTelemetry, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(activeRunSnapshot?.useFewerWords ?? useFewerWords);
+  const liveControls = {
+    imperativeText: getCurrentRequestText(),
+    tone,
+    interest: getCurrentInterest(),
+    useFewerWords,
+  };
+  const isResultsStale = isTranslatorRunStale(activeRunSnapshot, liveControls, translations.length);
+  const staleRunSummary = isResultsStale && activeRunSnapshot
+    ? formatStaleRunSummary(activeRunSnapshot, liveControls)
+    : '';
   const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
-  const shouldMountStickySubmit = Boolean(inputValue.trim()) && translations.length === 0;
+  const shouldMountStickySubmit = Boolean(inputValue.trim()) && (translations.length === 0 || isResultsStale);
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
   const interestGuidanceId = 'interest-based-guidance';
   const demandInputId = 'demand-statement-input';
@@ -1269,25 +1295,38 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <label htmlFor={demandInputId} className="block font-semibold text-gray-800">
               Statement to translate
             </label>
-            <textarea
-              id={demandInputId}
-              value={inputValue}
-              onFocus={prefetchDemandRadar}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  handleTranslate('enter_key');
-                }
-              }}
-              placeholder="e.g., 'Brush your teeth'"
-              aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
-              data-ph-mask="true"
-              maxLength={1000}
-              className="ph-no-capture w-full p-4 text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500"
-              rows={3}
-              disabled={isLoading}
-            />
+            <div className="relative">
+              <textarea
+                ref={demandInputRef}
+                id={demandInputId}
+                value={inputValue}
+                onFocus={prefetchDemandRadar}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    handleTranslate('enter_key');
+                  }
+                }}
+                placeholder="e.g., 'Brush your teeth'"
+                aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
+                data-ph-mask="true"
+                maxLength={1000}
+                className={`ph-no-capture w-full py-4 pl-4 ${inputValue.length > 0 && !isLoading ? 'pr-11' : 'pr-4'} text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500`}
+                rows={3}
+                disabled={isLoading}
+              />
+              {inputValue.length > 0 && !isLoading && (
+                <button
+                  type="button"
+                  onClick={handleClearStatement}
+                  aria-label="Clear statement"
+                  className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full control-icon-btn-neutral hover:bg-gray-200/70 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  ×
+                </button>
+              )}
+            </div>
             {showDemandCharCount && (
               <p id={demandCharCountId} className="text-right text-xs text-gray-500">
                 {inputValue.length} / 1,000 characters
@@ -1562,7 +1601,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
-              {isLoading ? 'Translating...' : 'Get Ideas'}
+              {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
             </PrimaryButton>
           </div>
         </div>
@@ -1727,6 +1766,42 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
         {translations.length > 0 && !isLoading && (
           <>
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className={isResultsStale ? 'w-full' : '!my-0'}
+              data-testid="stale-results-banner"
+            >
+              {isResultsStale && activeRunSnapshot && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left">
+                  <p className="text-sm font-medium text-amber-900 leading-snug">
+                    {staleRunSummary}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Refinements and Get more ideas apply to the displayed run.
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                    <PrimaryButton
+                      type="button"
+                      onClick={() => handleTranslate('button')}
+                      disabled={!canSubmitInitialTranslation}
+                      {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                    >
+                      Update ideas
+                    </PrimaryButton>
+                    <button
+                      type="button"
+                      onClick={handleRevertToActiveRun}
+                      className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                    >
+                      Revert
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             <h2 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h2>
         <div className="space-y-4 pt-4">
           {translations.map((item, index) => (
@@ -1790,9 +1865,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
             {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
-            className="pointer-events-auto w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto"
+            className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
-            {isLoading ? 'Translating...' : 'Get Ideas'}
+            {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
           </PrimaryButton>
         </div>
       )}

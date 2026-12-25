@@ -1,6 +1,89 @@
-import type { ActiveVariationRequest, Translation, VariationCache, VariationHistoryMap, VariationPanelState } from '../types';
+import type { ActiveRunSnapshot, ActiveVariationRequest, Translation, VariationCache, VariationHistoryMap, VariationPanelState } from '../types';
 
 export type { ActiveVariationRequest, VariationPanelState };
+
+export interface TranslatorLiveControls {
+  imperativeText: string;
+  tone: string;
+  interest?: string;
+  useFewerWords: boolean;
+}
+
+const normalizeOptionalInterest = (tone: string, interest?: string): string | undefined => {
+  if (tone !== 'Interest Based') return undefined;
+  const trimmed = interest?.trim();
+  return trimmed ? trimmed : undefined;
+};
+
+export const isTranslatorRunStale = (
+  activeRunSnapshot: ActiveRunSnapshot | null,
+  liveControls: TranslatorLiveControls,
+  translationsCount: number
+): boolean => {
+  if (translationsCount <= 0 || !activeRunSnapshot) return false;
+
+  const liveText = liveControls.imperativeText.trim();
+  const snapshotText = activeRunSnapshot.imperativeText.trim();
+  const liveInterest = normalizeOptionalInterest(liveControls.tone, liveControls.interest);
+  const snapshotInterest = normalizeOptionalInterest(activeRunSnapshot.tone, activeRunSnapshot.interest);
+
+  return (
+    liveText !== snapshotText ||
+    liveControls.tone !== activeRunSnapshot.tone ||
+    liveInterest !== snapshotInterest ||
+    liveControls.useFewerWords !== activeRunSnapshot.useFewerWords
+  );
+};
+
+const formatRunControlLabel = (tone: string, interest: string | undefined, useFewerWords: boolean): string => {
+  const base = tone === 'Interest Based' && interest ? `${tone} (${interest})` : tone;
+  return useFewerWords ? `${base}, Fewer Words` : base;
+};
+
+export const formatStaleRunSummary = (
+  activeRunSnapshot: ActiveRunSnapshot,
+  liveControls: TranslatorLiveControls
+): string => {
+  const snapshotInterest = normalizeOptionalInterest(activeRunSnapshot.tone, activeRunSnapshot.interest);
+  const liveInterest = normalizeOptionalInterest(liveControls.tone, liveControls.interest);
+  const activeLabel = formatRunControlLabel(
+    activeRunSnapshot.tone,
+    snapshotInterest,
+    activeRunSnapshot.useFewerWords
+  );
+
+  const textChanged = liveControls.imperativeText.trim() !== activeRunSnapshot.imperativeText.trim();
+  const toneChanged = liveControls.tone !== activeRunSnapshot.tone;
+  const interestChanged = liveInterest !== snapshotInterest;
+  const fewerWordsChanged = liveControls.useFewerWords !== activeRunSnapshot.useFewerWords;
+  const controlsChanged = toneChanged || interestChanged || fewerWordsChanged;
+
+  if (!textChanged && controlsChanged) {
+    if (toneChanged) {
+      const nextLabel = formatRunControlLabel(liveControls.tone, liveInterest, liveControls.useFewerWords);
+      return `Showing ${activeLabel} ideas. Controls changed to ${nextLabel}.`;
+    }
+    if (interestChanged && !fewerWordsChanged) {
+      return liveInterest
+        ? `Showing ${activeLabel} ideas. Interest changed to ${liveInterest}.`
+        : `Showing ${activeLabel} ideas. Interest cleared.`;
+    }
+    if (fewerWordsChanged && !interestChanged) {
+      return `Showing ${activeLabel} ideas. Fewer Words turned ${liveControls.useFewerWords ? 'on' : 'off'}.`;
+    }
+    const nextLabel = formatRunControlLabel(liveControls.tone, liveInterest, liveControls.useFewerWords);
+    return `Showing ${activeLabel} ideas. Controls changed to ${nextLabel}.`;
+  }
+
+  if (textChanged && !controlsChanged) {
+    return liveControls.imperativeText.trim()
+      ? `Showing ${activeLabel} ideas. Statement text edited.`
+      : `Showing ${activeLabel} ideas. Statement cleared.`;
+  }
+
+  const nextLabel = formatRunControlLabel(liveControls.tone, liveInterest, liveControls.useFewerWords);
+  return `Showing ${activeLabel} ideas. Statement and controls changed to ${nextLabel}.`;
+};
 
 export const createIdleVariationRequest = (requestId = 0): ActiveVariationRequest => ({
   controller: null,
