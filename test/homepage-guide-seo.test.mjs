@@ -168,13 +168,32 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       guideHtml.includes('href="/other-tools"'),
       'Expected internal link to /other-tools in guide'
     );
-    assert.equal(
+    assert.ok(
       guideHtml.includes('href="/privacy"'),
-      false,
-      'FAQ guide should not link users to /privacy'
+      'Expected internal link to /privacy beneath the privacy FAQ'
     );
 
-    // Privacy FAQ accurately discloses Gemini API processing and analytics without directing to /privacy
+    // Interactive handoff buttons for each example and selectable tone buttons
+    const tryButtonMatches = guideHtml.match(/<span>Try in Translator<\/span>/g) ?? [];
+    assert.equal(
+      tryButtonMatches.length,
+      HOMEPAGE_EXAMPLES.length,
+      'Expected a Try in Translator button on every homepage example card'
+    );
+    const copyButtonMatches = guideHtml.match(/Copy declarative phrase:/g) ?? [];
+    assert.equal(
+      copyButtonMatches.length,
+      HOMEPAGE_EXAMPLES.length,
+      'Expected a Copy button on every homepage example card'
+    );
+    const toneButtonMatches = guideHtml.match(/<button\b[^>]*aria-pressed="false"[^>]*>/g) ?? [];
+    assert.equal(
+      toneButtonMatches.length,
+      NAMED_TONE_GUIDES.length,
+      'Expected selectable button with aria-pressed for every named tone guide card'
+    );
+
+    // Privacy FAQ accurately discloses Gemini API processing and analytics while keeping FAQ answer text untouched
     const privacyFaq = HOMEPAGE_FAQ_ITEMS.find((item) =>
       item.question.toLowerCase().includes('private')
     );
