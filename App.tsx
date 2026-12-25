@@ -7,16 +7,11 @@ import { LiveAnnouncerProvider } from './components/LiveAnnouncer';
 import { RouteAnnouncer } from './components/RouteAnnouncer';
 import { DonationBanner } from './components/DonationBanner';
 import { Translator } from './components/Translator';
-import { isPlainPrimaryClick, resolveSameOriginPathname } from './components/AppLink';
+import { HomepageGuide } from './components/HomepageGuide';
 import { Footer } from './components/Footer';
 import { Onboarding } from './components/Onboarding';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
-import {
-  getClientRouteComponent,
-  getHomepageGuideComponent,
-  preloadRouteForPath,
-  type RouteComponentMap,
-} from './routes/clientRoutes';
+import { getClientRouteComponent, type RouteComponentMap } from './routes/clientRoutes';
 import {
   clearHistoryEntries,
   loadHistoryEntries,
@@ -29,25 +24,6 @@ import type { HistoryEntryInput, HistoryItem } from './types';
 export interface AppProps {
   initialPath?: string;
   routeComponents?: Partial<RouteComponentMap>;
-  homepageGuideComponent?: React.ComponentType;
-  initialHomepageGuideHtml?: string;
-}
-
-function getDelegatedInternalAnchor(
-  target: EventTarget | null
-): { href: string; pathname: string } | null {
-  if (!(target instanceof Element)) return null;
-  const anchor = target.closest('a[href]');
-  if (!(anchor instanceof HTMLAnchorElement)) return null;
-
-  const href = anchor.getAttribute('href') || '';
-  const pathname = resolveSameOriginPathname(href, {
-    target: anchor.getAttribute('target'),
-    download: anchor.hasAttribute('download'),
-  });
-  if (!pathname) return null;
-
-  return { href, pathname };
 }
 
 const RouteLoadingFallback: React.FC = () => (
@@ -82,12 +58,7 @@ const RouteLoadingFallback: React.FC = () => (
   </div>
 );
 
-const App: React.FC<AppProps> = ({
-  initialPath,
-  routeComponents,
-  homepageGuideComponent,
-  initialHomepageGuideHtml,
-}) => {
+const App: React.FC<AppProps> = ({ initialPath, routeComponents }) => {
   const router = useRouter({ initialPath });
   const { currentRoute, hash, navigationCount } = router;
   const mainRef = useRef<HTMLElement>(null);
@@ -277,39 +248,6 @@ const App: React.FC<AppProps> = ({
     clearHistoryEntries();
   }, []);
 
-  const handleHomepageGuideClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
-      const internalAnchor = getDelegatedInternalAnchor(event.target);
-      if (!internalAnchor) return;
-
-      event.preventDefault();
-      router.navigate(internalAnchor.href);
-    },
-    [router]
-  );
-
-  const handleHomepageGuidePreload = useCallback((target: EventTarget | null) => {
-    const internalAnchor = getDelegatedInternalAnchor(target);
-    if (internalAnchor) {
-      void preloadRouteForPath(internalAnchor.pathname);
-    }
-  }, []);
-
-  const handleHomepageGuideMouseOver = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      handleHomepageGuidePreload(event.target);
-    },
-    [handleHomepageGuidePreload]
-  );
-
-  const handleHomepageGuideFocus = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
-      handleHomepageGuidePreload(event.target);
-    },
-    [handleHomepageGuidePreload]
-  );
-
   return (
     <LiveAnnouncerProvider>
       <RouterContext.Provider value={router}>
@@ -357,37 +295,7 @@ const App: React.FC<AppProps> = ({
                     onClearHistory={handleClearHistory}
                     onTranslationSubmit={handleTranslationSubmit}
                   />
-                  {(() => {
-                    if (homepageGuideComponent) {
-                      const SsrHomepageGuide = homepageGuideComponent;
-                      return (
-                        <div id="homepage-guide-slot">
-                          <SsrHomepageGuide />
-                        </div>
-                      );
-                    }
-                    if (initialHomepageGuideHtml) {
-                      return (
-                        <div
-                          id="homepage-guide-slot"
-                          onClick={handleHomepageGuideClick}
-                          onMouseOver={handleHomepageGuideMouseOver}
-                          onFocus={handleHomepageGuideFocus}
-                          dangerouslySetInnerHTML={{ __html: initialHomepageGuideHtml }}
-                        />
-                      );
-                    }
-                    const LazyHomepageGuide = getHomepageGuideComponent();
-                    return (
-                      <div id="homepage-guide-slot">
-                        <RouteErrorBoundary resetKey="homepage-guide">
-                          <Suspense fallback={null}>
-                            <LazyHomepageGuide />
-                          </Suspense>
-                        </RouteErrorBoundary>
-                      </div>
-                    );
-                  })()}
+                  <HomepageGuide />
                 </div>
               )}
               {currentRoute !== 'translator' && (

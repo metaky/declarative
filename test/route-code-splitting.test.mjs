@@ -22,7 +22,6 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 const EXPECTED_LAZY_CHUNK_PREFIXES = [
-  'HomepageGuide-',
   'LearningHub-',
   'OtherTools-',
   'CoffeePage-',
@@ -33,7 +32,7 @@ const EXPECTED_LAZY_CHUNK_PREFIXES = [
 ];
 
 // Unique content markers that belong exclusively to non-home routes, DemandRadarPanel,
-// SSR-only JSON-LD schemas, or the static-slot/lazy HomepageGuide
+// or SSR-only JSON-LD schemas
 const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'LearningHub', marker: 'Practice spotting hidden demands, explore all four tones' },
   { name: 'BeforeAfterFlipCards', marker: 'Before & After Flip Cards' },
@@ -47,13 +46,6 @@ const FORBIDDEN_HOMEPAGE_ENTRY_MARKERS = [
   { name: 'DemandRadarPanel', marker: 'demand-radar-details-drawer' },
   { name: 'SSR JSON-LD FAQPage', marker: 'FAQPage' },
   { name: 'SSR JSON-LD BreadcrumbList', marker: 'BreadcrumbList' },
-  { name: 'HomepageGuide (overview)', marker: 'homepage-guide-overview-heading' },
-  { name: 'HOMEPAGE_EXAMPLES', marker: 'Shoes are waiting by the door.' },
-  { name: 'NAMED_TONE_GUIDES (HomepageGuide)', marker: 'homepage-guide-tones-heading' },
-  {
-    name: 'HOMEPAGE_FAQ_ITEMS',
-    marker: 'What makes a statement declarative instead of a hidden demand?',
-  },
 ];
 
 test('flipCards, privacyPolicy, and termsOfService avoid eager module-load work and preserve Array Proxy invariants', async () => {
@@ -169,14 +161,6 @@ test('route error recovery, reduced-motion fallback, lazy hash observer, hydrati
 
   assert.match(appSource, /motion-reduce:animate-none/);
   assert.match(appSource, /new MutationObserver\(/);
-  assert.doesNotMatch(
-    appSource,
-    /import\s*\{[^}]*HomepageGuide[^}]*\}\s*from\s*['"]\.\/components\/HomepageGuide['"]/,
-    'App.tsx must not statically import HomepageGuide'
-  );
-  assert.match(appSource, /id="homepage-guide-slot"/);
-  assert.match(appSource, /onMouseOver=\{handleHomepageGuideMouseOver\}/);
-  assert.match(appSource, /onFocus=\{handleHomepageGuideFocus\}/);
 
   assert.doesNotMatch(
     routeManifestSource,
@@ -190,7 +174,6 @@ test('route error recovery, reduced-motion fallback, lazy hash observer, hydrati
   );
 
   assert.match(indexSource, /if\s*\(\s*isPrerendered\s*&&\s*!preloadedRoutes\[initialRouteId\]\s*\)/);
-  assert.match(indexSource, /getElementById\(['"]homepage-guide-slot['"]\)\?\.innerHTML/);
 
   assert.match(appLinkSource, /onMouseEnter=\{handleMouseEnter\}/);
   assert.match(appLinkSource, /onFocus=\{handleFocus\}/);
