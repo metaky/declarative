@@ -168,9 +168,10 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       guideHtml.includes('href="/other-tools"'),
       'Expected internal link to /other-tools in guide'
     );
-    assert.ok(
+    assert.equal(
       guideHtml.includes('href="/privacy"'),
-      'Expected internal link to /privacy beneath the privacy FAQ'
+      false,
+      'FAQ guide should not link users to /privacy'
     );
 
     // Interactive handoff buttons for each example and selectable tone buttons
@@ -192,8 +193,13 @@ test('Homepage SSR renders structured guide below Translator with valid headings
       NAMED_TONE_GUIDES.length,
       'Expected selectable button with aria-pressed for every named tone guide card'
     );
+    assert.doesNotMatch(
+      guideHtml,
+      /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?<h[1-6]\b/i,
+      'Guide buttons must not nest heading elements'
+    );
 
-    // Privacy FAQ accurately discloses Gemini API processing and analytics while keeping FAQ answer text untouched
+    // Privacy FAQ accurately discloses Gemini API processing and analytics without directing to /privacy
     const privacyFaq = HOMEPAGE_FAQ_ITEMS.find((item) =>
       item.question.toLowerCase().includes('private')
     );

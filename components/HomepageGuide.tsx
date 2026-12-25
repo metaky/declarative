@@ -32,6 +32,10 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function supportsFinePointer(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: fine)').matches);
+}
+
 function scrollAndFocusElement(elementId: string, fallbackElementId?: string): void {
   if (typeof document === 'undefined') return;
   const target =
@@ -43,7 +47,9 @@ function scrollAndFocusElement(elementId: string, fallbackElementId?: string): v
     behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     block: 'center',
   });
-  target.focus({ preventScroll: true });
+  if (supportsFinePointer()) {
+    target.focus({ preventScroll: true });
+  }
 }
 
 interface ExampleCopyButtonProps {
@@ -104,7 +110,7 @@ const ExampleCopyButton: React.FC<ExampleCopyButtonProps> = ({ exampleId, text }
 };
 
 export const HomepageGuide: React.FC = () => {
-  const { setInputValue, tone, setTone, interest, isLoading } = useTranslatorState();
+  const { setInputValue, setError, tone, setTone, interest, isLoading } = useTranslatorState();
   const { announcePolite } = useLiveAnnouncement();
   const pendingFocusFrameRef = useRef<number | null>(null);
 
@@ -135,12 +141,13 @@ export const HomepageGuide: React.FC = () => {
 
   const handleTryExample = useCallback(
     (exampleId: string, beforeText: string) => {
+      setError(null);
       setInputValue(beforeText);
       announcePolite('Loaded example into translator.');
       trackEvent('homepage_guide_example_try', { example_id: exampleId });
       scheduleScrollAndFocus('demand-statement-input');
     },
-    [announcePolite, scheduleScrollAndFocus, setInputValue]
+    [announcePolite, scheduleScrollAndFocus, setError, setInputValue]
   );
 
   const handleSelectTone = useCallback(
@@ -304,43 +311,41 @@ export const HomepageGuide: React.FC = () => {
             const Icon = TONE_GUIDE_ICONS[guide.name as Exclude<ToneName, 'Default'>];
             const isSelected = tone === guide.name;
             return (
-              <button
+              <article
                 key={guide.name}
-                type="button"
-                disabled={isLoading}
-                aria-pressed={isSelected}
-                onClick={() => handleSelectTone(guide.name)}
-                className={`group text-left rounded-2xl border p-5 flex flex-col justify-between transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500 ${
+                className={`text-left rounded-2xl border p-5 flex flex-col justify-between transition-all ${
                   isSelected
                     ? 'bg-sky-50/70 control-tone-selected ring-1 ring-sky-400/25 shadow-sm'
                     : 'bg-gray-50/50 border-gray-200 hover:bg-gray-50 hover:border-gray-300'
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <Icon
-                        className={`w-5 h-5 shrink-0 ${guide.iconClassName}`}
-                        aria-hidden="true"
-                      />
-                      <h3 className="text-base font-bold text-gray-900">{guide.name}</h3>
-                    </div>
-                    {isSelected && (
-                      <span className="bg-sky-100 text-sky-700 text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0">
-                        Selected
-                      </span>
-                    )}
+                  <div className="flex items-center gap-2.5">
+                    <Icon
+                      className={`w-5 h-5 shrink-0 ${guide.iconClassName}`}
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-base font-bold text-gray-900">{guide.name}</h3>
                   </div>
                   <p className="text-sm text-gray-700 mt-2.5 leading-relaxed">{guide.description}</p>
                 </div>
-                {!isSelected && (
-                  <div className="mt-4 flex justify-end">
-                    <span className="text-xs font-medium text-gray-600 group-hover:text-sky-700 transition-colors">
-                      Use tone →
-                    </span>
-                  </div>
-                )}
-              </button>
+                <div className="border-t border-gray-200/80 pt-3.5 mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    aria-pressed={isSelected}
+                    aria-label={isSelected ? `${guide.name} tone selected` : `Use ${guide.name} tone`}
+                    onClick={() => handleSelectTone(guide.name)}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500 ${
+                      isSelected
+                        ? 'bg-sky-100 text-sky-700'
+                        : 'bg-white border border-gray-200 text-gray-700 hover:bg-sky-50 hover:border-sky-200 hover:text-sky-700'
+                    }`}
+                  >
+                    {isSelected ? 'Selected' : 'Use tone →'}
+                  </button>
+                </div>
+              </article>
             );
           })}
         </div>
@@ -358,22 +363,12 @@ export const HomepageGuide: React.FC = () => {
           Frequently asked questions
         </h2>
         <div className="divide-y divide-gray-200">
-          {HOMEPAGE_FAQ_ITEMS.map((item) => {
-            const isPrivacyFaq = item.question.toLowerCase().includes('private');
-            return (
-              <div key={item.question} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
-                <h3 className="text-base font-semibold text-gray-900">{item.question}</h3>
-                <p className="text-sm sm:text-base text-gray-700 leading-relaxed">{item.answer}</p>
-                {isPrivacyFaq && (
-                  <p className="pt-1 text-sm text-gray-600">
-                    <TextLink href="/privacy" className="font-medium">
-                      Manage analytics in Privacy Policy →
-                    </TextLink>
-                  </p>
-                )}
-              </div>
-            );
-          })}
+          {HOMEPAGE_FAQ_ITEMS.map((item) => (
+            <div key={item.question} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
+              <h3 className="text-base font-semibold text-gray-900">{item.question}</h3>
+              <p className="text-sm sm:text-base text-gray-700 leading-relaxed">{item.answer}</p>
+            </div>
+          ))}
         </div>
       </section>
     </div>
