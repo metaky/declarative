@@ -1,6 +1,17 @@
-import type { ActiveVariationRequest, Translation, VariationCache, VariationHistoryMap, VariationPanelState } from '../types';
+import type {
+  ActiveVariationRequest,
+  Translation,
+  TranslationBatchOrigin,
+  VariationCache,
+  VariationHistoryMap,
+  VariationPanelState,
+} from '../types';
 
-export type { ActiveVariationRequest, VariationPanelState };
+export type { ActiveVariationRequest, TranslationBatchOrigin, VariationPanelState };
+
+export const isTranslationBatchOrigin = (value: unknown): value is TranslationBatchOrigin => (
+  value === 'translate' || value === 'more_ideas'
+);
 
 export const createIdleVariationRequest = (requestId = 0): ActiveVariationRequest => ({
   controller: null,
@@ -48,13 +59,29 @@ export const ensureTranslations = (values: Array<Partial<Translation> & { transl
       return {
         id: typeof value.id === 'string' && value.id.trim() ? value.id : createEntityId('translation'),
         translation,
+        ...(isTranslationBatchOrigin(value.batchOrigin) ? { batchOrigin: value.batchOrigin } : {}),
       };
     })
     .filter((value): value is Translation => value !== null)
 );
 
+export const tagTranslationsWithBatchOrigin = (
+  translations: Translation[],
+  batchOrigin: TranslationBatchOrigin
+): Translation[] => (
+  translations.map((item) => ({
+    id: item.id,
+    translation: item.translation,
+    batchOrigin,
+  }))
+);
+
 export const cloneTranslations = (translations: Translation[]) => (
-  translations.map((item) => ({ id: item.id, translation: item.translation }))
+  translations.map((item) => ({
+    id: item.id,
+    translation: item.translation,
+    ...(isTranslationBatchOrigin(item.batchOrigin) ? { batchOrigin: item.batchOrigin } : {}),
+  }))
 );
 
 export const cloneVariationCache = (variations?: VariationHistoryMap): VariationHistoryMap => {

@@ -216,7 +216,7 @@ test('getDeclarativeTranslations classifies offline, rate_limited, network_unrea
   }
 });
 
-test('Translator emits avg_output_word_count, error_type, history-seeded previousSubmission, and more_ideas/variation completion events', async () => {
+test('Translator emits avg_output_word_count, error_type, history-seeded previousSubmission, immediate failed-submit attribution, and centralized telemetry builders', async () => {
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
 
   // handleSelectHistory seeds previousSubmission instead of resetting to null
@@ -225,27 +225,43 @@ test('Translator emits avg_output_word_count, error_type, history-seeded previou
   assert.doesNotMatch(selectHistoryBlock[0], /setPreviousSubmission\(null\)/);
   assert.match(selectHistoryBlock[0], /setPreviousSubmission\(\{[\s\S]*text:\s*trimmedText[\s\S]*tone:\s*resolvedTone[\s\S]*useFewerWords:\s*resolvedUseFewerWords[\s\S]*interest:\s*resolvedInterest[\s\S]*submittedAt:\s*Date\.now\(\)/);
 
-  // handleTranslate passes interest into currentSubmission and emits avg_output_word_count + error_type
+  // handleTranslate passes interest into currentSubmission, updates previousSubmission right after translation_submitted (before try/API call), and uses centralized builders
   const translateBlock = source.match(/const handleTranslate = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(translateBlock, 'Expected handleTranslate callback');
   assert.match(translateBlock[0], /interest:\s*currentInterest/);
-  assert.match(translateBlock[0], /avg_output_word_count:\s*avgOutputWordCount/);
+  assert.match(translateBlock[0], /trackEvent\('translation_submitted',\s*buildTranslationSubmittedProps\(/);
+  assert.match(
+    translateBlock[0],
+    /trackEvent\('translation_submitted'[\s\S]*?\)\);\s*setPreviousSubmission\(currentSubmission\);\s*try \{/,
+    'setPreviousSubmission(currentSubmission) must run immediately after translation_submitted and before try { getDeclarativeTranslations } so failed/timed-out/rate-limited requests still record attribution'
+  );
+  const setPrevCalls = translateBlock[0].match(/setPreviousSubmission\(currentSubmission\)/g) || [];
+  assert.equal(setPrevCalls.length, 1, 'setPreviousSubmission(currentSubmission) should not be duplicated inside try');
+  assert.match(translateBlock[0], /tagTranslationsWithBatchOrigin\(rawResults,\s*'translate'\)/);
   assert.match(translateBlock[0], /errorType = getTranslationErrorType\(e\)/);
-  assert.match(translateBlock[0], /\.\.\.\(errorType \? \{ error_type: errorType \} : \{\}\)/);
+  assert.match(translateBlock[0], /trackEvent\('translation_completed',\s*buildTranslationCompletedProps\(\{[\s\S]*avgOutputWordCount,[\s\S]*rephraseTelemetry,[\s\S]*errorType,/);
 
-  // handleGenerateMore emits more_ideas_completed on success and non-aborted error
+  // handleGenerateMore tags more_ideas batch origin and emits more_ideas_completed on success and non-aborted error
   const generateMoreBlock = source.match(/const handleGenerateMore = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(generateMoreBlock, 'Expected handleGenerateMore callback');
+  assert.match(generateMoreBlock[0], /tagTranslationsWithBatchOrigin\(rawResults,\s*'more_ideas'\)/);
   const moreIdeasCompletedCalls = generateMoreBlock[0].match(/trackEvent\('more_ideas_completed'/g) || [];
   assert.equal(moreIdeasCompletedCalls.length, 2, 'Expected success and error more_ideas_completed emissions');
-  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*\{\s*action:\s*'get_more_ideas',\s*outcome:\s*'success'[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
-  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*\{\s*action:\s*'get_more_ideas',\s*outcome:\s*'error'[\s\S]*error_type:\s*getTranslationErrorType\(e\)/);
+  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*buildMoreIdeasCompletedProps\(\{\s*outcome:\s*'success'[\s\S]*avgOutputWordCount:\s*calculateAvgOutputWordCount\(results\)/);
+  assert.match(generateMoreBlock[0], /trackEvent\('more_ideas_completed',\s*buildMoreIdeasCompletedProps\(\{\s*outcome:\s*'error'[\s\S]*errorType:\s*getTranslationErrorType\(e\)/);
 
-  // handleVariationSelect emits variation_completed on success and non-aborted error with variation_kind
+  // handleVariationSelect emits variation_cache_hit, variation_requested, and variation_completed via centralized builders
   const variationBlock = source.match(/const handleVariationSelect = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(variationBlock, 'Expected handleVariationSelect callback');
+  assert.match(variationBlock[0], /trackEvent\('variation_cache_hit',\s*buildVariationCacheHitProps\(\{[\s\S]*segmentation:\s*snapshotSegmentation/);
+  assert.match(variationBlock[0], /trackEvent\('variation_requested',\s*buildVariationRequestedProps\(\{[\s\S]*segmentation:\s*snapshotSegmentation/);
   const variationCompletedCalls = variationBlock[0].match(/trackEvent\('variation_completed'/g) || [];
   assert.equal(variationCompletedCalls.length, 2, 'Expected success and error variation_completed emissions');
-  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*\{\s*action:\s*'variation_select',\s*outcome:\s*'success'[\s\S]*variation_kind:\s*variationKind[\s\S]*avg_output_word_count:\s*calculateAvgOutputWordCount\(results\)/);
-  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*\{\s*action:\s*'variation_select',\s*outcome:\s*'error'[\s\S]*variation_kind:\s*variationKind[\s\S]*error_type:\s*getTranslationErrorType\(errorValue\)/);
+  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*buildVariationCompletedProps\(\{\s*outcome:\s*'success'[\s\S]*variationKind,[\s\S]*avgOutputWordCount:\s*calculateAvgOutputWordCount\(results\)/);
+  assert.match(variationBlock[0], /trackEvent\('variation_completed',\s*buildVariationCompletedProps\(\{\s*outcome:\s*'error'[\s\S]*variationKind,[\s\S]*errorType:\s*getTranslationErrorType\(errorValue\)/);
+
+  // handleCopyTranslation emits translation_copied via centralized builder with batchOrigin and segmentation
+  const copyBlock = source.match(/const handleCopyTranslation = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
+  assert.ok(copyBlock, 'Expected handleCopyTranslation callback');
+  assert.match(copyBlock[0], /trackEvent\('translation_copied',\s*buildTranslationCopiedProps\(\{[\s\S]*source,[\s\S]*variationKind,[\s\S]*batchOrigin,[\s\S]*segmentation,/);
 });
