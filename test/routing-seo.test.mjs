@@ -61,6 +61,36 @@ function requestHttp(port, pathname, headers = {}) {
   });
 }
 
+function requestRawHttp(port, rawRequestTarget, host = 'declarativeapp.org') {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+      socket.write(
+        `GET ${rawRequestTarget} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`
+      );
+    });
+    const chunks = [];
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('error', reject);
+    socket.on('end', () => {
+      const rawResponse = Buffer.concat(chunks).toString('utf8');
+      const headerEndIdx = rawResponse.indexOf('\r\n\r\n');
+      const headerSection = headerEndIdx === -1 ? rawResponse : rawResponse.slice(0, headerEndIdx);
+      const body = headerEndIdx === -1 ? '' : rawResponse.slice(headerEndIdx + 4);
+      const [statusLine = '', ...headerLines] = headerSection.split('\r\n');
+      const statusMatch = statusLine.match(/^HTTP\/\d\.\d\s+(\d{3})/);
+      const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
+      const headers = {};
+      for (const line of headerLines) {
+        const colonIdx = line.indexOf(':');
+        if (colonIdx !== -1) {
+          headers[line.slice(0, colonIdx).trim().toLowerCase()] = line.slice(colonIdx + 1).trim();
+        }
+      }
+      resolve({ statusCode, headers, body });
+    });
+  });
+}
+
 async function startMockServer() {
   const port = await findAvailablePort();
   const child = spawn(process.execPath, ['server.js'], {
@@ -111,6 +141,13 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   assert.equal(normalizePathname('/learn/'), '/learn');
   assert.equal(normalizePathname('//learn///?utm=1#top'), '/learn');
   assert.equal(normalizePathname('other-tools/'), '/other-tools');
+  assert.equal(normalizePathname('/\\example.com/'), '/example.com');
+  assert.equal(normalizePathname('\\\\example.com/'), '/example.com');
+  assert.equal(normalizePathname('/\\example.com/foo/'), '/example.com/foo');
+  assert.equal(normalizePathname('/\\/example.com/'), '/example.com');
+  assert.equal(normalizePathname('\\/example.com/'), '/example.com');
+  assert.equal(normalizePathname('/\\example.com/?next=1'), '/example.com');
+  assert.equal(normalizePathname('\\\\'), '/');
 
   assert.equal(matchRouteByPath('/')?.id, 'translator');
   assert.equal(matchRouteByPath('/learn/')?.id, 'learn');
@@ -327,6 +364,28 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     const learnSlashQuery = await requestHttp(port, '/learn/?utm_source=test');
     assert.equal(learnSlashQuery.statusCode, 301);
     assert.equal(learnSlashQuery.headers.location, '/learn?utm_source=test');
+
+    // Backslash and mixed-slash paths must never produce cross-origin redirects
+    for (const [rawTarget, expectedLocation] of [
+      ['/\\example.com/', '/example.com'],
+      ['/\\example.com/?next=1', '/example.com?next=1'],
+      ['/\\/example.com/', '/example.com'],
+      ['//example.com/', '/example.com'],
+    ]) {
+      const rawRes = await requestRawHttp(port, rawTarget);
+      if (rawRes.statusCode === 301 && rawRes.headers.location) {
+        const resolved = new URL(rawRes.headers.location, CANONICAL_ORIGIN);
+        assert.equal(
+          resolved.origin,
+          CANONICAL_ORIGIN,
+          `Redirect for ${rawTarget} escaped canonical origin: ${rawRes.headers.location}`
+        );
+        assert.equal(rawRes.headers.location, expectedLocation);
+        assert.equal(rawRes.headers.location.includes('\\'), false);
+      } else {
+        assert.notEqual(rawRes.statusCode, 301);
+      }
+    }
 
     // Legacy /coffee redirects
     const coffee = await requestHttp(port, '/coffee');

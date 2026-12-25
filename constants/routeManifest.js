@@ -274,15 +274,16 @@ export const LEGACY_PATH_REDIRECTS = {
 };
 
 /**
- * Normalizes a URL pathname by removing query/hash fragments, collapsing repeated
- * slashes, ensuring a leading slash, and stripping any trailing slash (except '/').
+ * Normalizes a URL pathname by removing query/hash fragments, converting backslashes
+ * to forward slashes, collapsing repeated slashes, ensuring a leading slash, and
+ * stripping any trailing slash (except '/').
  */
 export function normalizePathname(rawPath = '/') {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
     return '/';
   }
 
-  let pathname = rawPath.split('#')[0].split('?')[0].trim();
+  let pathname = rawPath.split('#')[0].split('?')[0].trim().replace(/\\/g, '/');
   if (!pathname.startsWith('/')) {
     pathname = `/${pathname}`;
   }
