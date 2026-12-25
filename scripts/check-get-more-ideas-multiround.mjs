@@ -38,14 +38,19 @@ let ledgerPath;
 let promptSet;
 let ai;
 
-async function runRound(promptCase, existingTranslations, round) {
-  const prompt = buildTranslationPrompt({
+export function buildMultiRoundPrompt(promptCase, existingTranslations) {
+  return buildTranslationPrompt({
     text: promptCase.text,
     existingTranslations,
     tone: promptCase.tone,
     interest: promptCase.interest,
     useFewerWords: promptCase.useFewerWords,
+    demandSignals: promptCase.demandSignals ?? [],
   });
+}
+
+async function runRound(promptCase, existingTranslations, round) {
+  const prompt = buildMultiRoundPrompt(promptCase, existingTranslations);
 
   const response = await runBudgetedCall({
     repoRoot,
@@ -88,20 +93,22 @@ async function runRound(promptCase, existingTranslations, round) {
   };
 }
 
-function buildMarkdown(results, timestamp) {
+export function buildMarkdown(results, timestamp, { activeConfiguration = configuration } = {}) {
+  const configId = activeConfiguration?.id ?? 'unknown-configuration';
+  const configModel = activeConfiguration?.model ? ` (${activeConfiguration.model})` : '';
   const lines = [];
   lines.push('# Get More Ideas Multi-Round Review');
   lines.push('');
   lines.push(`Generated: ${timestamp}`);
   lines.push('');
-  lines.push('This report tests the current `Get more ideas` implementation across multiple rounds using **Gemini 2.5 Flash**. It is meant for human review of distinctness, completeness, tone fidelity, and whether later rounds stay useful.');
+  lines.push(`This report tests the current \`Get more ideas\` implementation across multiple rounds using **${configId}**${configModel}. It is meant for human review of distinctness, completeness, tone fidelity, and whether later rounds stay useful.`);
   lines.push('');
   lines.push('## Review Guidance');
   lines.push('');
   lines.push('- Review each round as if you were a real user clicking `Get more ideas` repeatedly.');
   lines.push('- Pay special attention to whether round 2 and round 3 still feel fresh rather than like softened rewrites of round 1.');
   lines.push('- Treat any loss of multi-part coverage, tone drift, or subtle pressure as a blocker.');
-  lines.push('- Use [gemini-quality-rubric.md](/Users/kyle.wegner/Dev%20Projects/declarative/evals/gemini-quality-rubric.md) for judging distinctness and usefulness.');
+  lines.push('- Use [evals/gemini-quality-rubric.md](evals/gemini-quality-rubric.md) for judging distinctness and usefulness.');
   lines.push('');
 
   for (const result of results) {

@@ -1,0 +1,175 @@
+name: Quality Eval
+
+on:
+  pull_request:
+    paths:
+      - 'services/translationPrompt.js'
+      - 'services/languageGuard.js'
+      - 'services/geminiConfig.js'
+      - 'services/geminiTranslationHandler.js'
+      - 'evals/**'
+      - 'scripts/run-model-bakeoff.mjs'
+      - 'scripts/translation-set-evaluator.mjs'
+      - 'scripts/gemini-migration-eval-utils.mjs'
+      - 'scripts/check-variation-prompts.mjs'
+      - 'scripts/check-get-more-ideas-*.mjs'
+      - 'scripts/run-translation-output-eval.mjs'
+      - '.github/workflows/quality-eval.yml'
+  schedule:
+    # Weekly model drift monitoring on main (Mondays at 09:00 UTC)
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Evaluation mode (smoke or full)'
+        required: false
+        default: 'smoke'
+        type: choice
+        options:
+          - smoke
+          - full
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality-eval:
+    name: Budgeted Quality Evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check Gemini API secret availability
+        id: secret_check
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "has_secret=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_secret=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Quality Eval Skipped"
+              echo ""
+              echo "Skipping live Gemini API quality evaluation because \`GEMINI_API_KEY\` is not available (for example, on a forked pull request)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Ephemeral CI runners start from the committed $10 zero-spend ledger and set their
+      # per-run budgetNanoUsd to match --phase-budget-usd (not persisted across runs).
+      - name: Run budgeted smoke eval (PR / smoke dispatch)
+        if: steps.secret_check.outputs.has_secret == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'full'))
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "evals/results/gemini-migration/phase-3-spend.json";
+            const ledger = JSON.parse(fs.readFileSync(p, "utf8"));
+            ledger.budgetNanoUsd = 1000000000;
+            fs.writeFileSync(p, `${JSON.stringify(ledger, null, 2)}\n`);
+          '
+          node scripts/run-model-bakeoff.mjs \
+            --configurations=gemini-3.5-flash-lite-minimal \
+            --corpus=evals/gemini-migration-prompt-set.json \
+            --case-ids=demand-signals-threat-urgency-bedtime,non-english-dutch-dinner-demand-signals,non-english-dutch-school-fewer-words,non-english-german-running-cleanup,non-english-chinese-dinner-running,variation-default-fewer-words-shoes-urgent,variation-non-english-dutch-bedtime \
+            --repeats=1 \
+            --phase-budget-usd=1.00 \
+            --spend-ledger=evals/results/gemini-migration/phase-3-spend.json \
+            --score
+
+      - name: Run budgeted weekly drift eval (schedule / full dispatch)
+        if: steps.secret_check.outputs.has_secret == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full'))
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "evals/results/gemini-migration/phase-3-spend.json";
+            const ledger = JSON.parse(fs.readFileSync(p, "utf8"));
+            ledger.budgetNanoUsd = 5000000000;
+            fs.writeFileSync(p, `${JSON.stringify(ledger, null, 2)}\n`);
+          '
+          node scripts/run-model-bakeoff.mjs \
+            --configurations=all \
+            --corpus=evals/gemini-migration-prompt-set.json \
+            --repeats=1 \
+            --phase-budget-usd=5.00 \
+            --spend-ledger=evals/results/gemini-migration/phase-3-spend.json \
+            --score
+
+      - name: Summarize quality eval gate status
+        if: always() && steps.secret_check.outputs.has_secret == 'true'
+        run: |
+          node -e '
+            const fs = require("fs");
+            const reportPath = "evals/results/gemini-migration/latest-model-bakeoff.json";
+            if (!fs.existsSync(reportPath)) {
+              console.error("Missing quality eval report:", reportPath);
+              process.exit(1);
+            }
+            const payload = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            const gates = Array.isArray(payload.gates) ? payload.gates : [];
+            const results = Array.isArray(payload.results) ? payload.results : [];
+            const gatedRows = results.filter((row) => !row.excludedFromAggregate && !row.localOnly);
+            const failedRows = gatedRows.filter((row) => row.postprocessedVerdict === "Fail" || row.postprocessedVerdict === "Error");
+            const unscoredRows = gatedRows.filter((row) => !["Pass", "Borderline", "Fail"].includes(row.postprocessedVerdict));
+            const allPassed = gates.length > 0
+              && gates.every((gate) => gate.passesAll)
+              && !payload.stoppedBeforeCap
+              && failedRows.length === 0
+              && unscoredRows.length === 0;
+            const lines = [
+              "## Quality Eval Summary",
+              "",
+              `- Mode: ${process.env.GITHUB_EVENT_NAME}`,
+              `- Completed calls: ${payload.completedCalls ?? 0} / ${payload.plannedCalls ?? 0}`,
+              `- Budget cap stop: ${payload.stoppedBeforeCap ? JSON.stringify(payload.stoppedBeforeCap) : "none"}`,
+              `- Row verdicts failed: ${failedRows.length}`,
+              `- Row verdicts unscored: ${unscoredRows.length}`,
+              `- Gate status: **${allPassed ? "PASS" : "FAIL"}**`,
+            ];
+            if (payload.cumulativeSpend) {
+              lines.push(`- Spend: $${payload.cumulativeSpend.settledUsd} / $${payload.cumulativeSpend.budgetUsd}`);
+            }
+            for (const gate of gates) {
+              lines.push(`- \`${gate.candidateId}\`: passesAll=${gate.passesAll}, evaluated=${gate.evaluated}`);
+            }
+            if (failedRows.length > 0) {
+              lines.push(`- Failed case IDs: ${failedRows.map((row) => `\`${row.caseId}\` (${row.postprocessedVerdict})`).join(", ")}`);
+            }
+            if (unscoredRows.length > 0) {
+              lines.push(`- Unscored case IDs: ${unscoredRows.map((row) => `\`${row.caseId}\` (${row.postprocessedVerdict ?? "missing"})`).join(", ")}`);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
+            if (!allPassed) {
+              console.error("Quality eval gate failed.");
+              process.exit(1);
+            }
+          '
+
+      - name: Upload quality eval report artifact
+        if: always() && steps.secret_check.outputs.has_secret == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-eval-report-${{ github.run_id }}
+          path: |
+            evals/results/gemini-migration/latest-model-bakeoff.md
+            evals/results/gemini-migration/latest-model-bakeoff.json
+          if-no-files-found: warn
+          retention-days: 30

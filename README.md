@@ -78,4 +78,4 @@ If the live site suddenly starts showing a blank white screen immediately after 
 
 **The Cause:** In an SPA (Single Page Application) like Vite/React, each build generates newly hashed Javascript files (e.g. `index-[hash].js`). If the user's browser aggressively caches the old `index.html`, it will try to download the old JavaScript file which has been deleted from the server, resulting in a 404 and a white screen.
 
-**The Fix:** We have explicitly set HTTP Headers inside `server.js` using `express` to force `Cache-Control: no-cache, no-store, must-revalidate` for `index.html`. **If any future developer or AI agent modifies `server.js`, they MUST retain these explicit headers, or the live site will break again.**
+**The Fix:** We have explicitly set HTTP Headers inside `server.js` using `express` to send `Cache-Control: public, max-age=0, must-revalidate` for public HTML routes so browsers always revalidate via `ETag` before reuse while still supporting back-forward cache (bfcache). **If any future developer or AI agent modifies `server.js`, they MUST retain these explicit revalidation headers, or the live site will break again.**
