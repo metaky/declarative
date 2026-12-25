@@ -588,3 +588,24 @@ test('getDeclarativeTranslations sends Accept: application/x-ndjson, invokes onS
     await vite.close();
   }
 });
+
+test('Translator tags streamed suggestions immediately, attributes mid-stream variation copies to pendingKind, and disables Shift it while initial stream loads', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
+
+  // Streamed suggestions in onSuggestion callbacks carry immediate batchOrigin tags
+  assert.match(source, /tagTranslationsWithBatchOrigin\(\[suggestion\],\s*'translate'\)/);
+  assert.match(source, /tagTranslationsWithBatchOrigin\(\[suggestion\],\s*'more_ideas'\)/);
+
+  // Mid-stream variation copies attribute telemetry to pendingKind instead of stale displayKind
+  assert.match(
+    source,
+    /const activeVariationKind = streamingResults\.length > 0\s*\?\s*variationState\?\.pendingKind\s*:\s*variationState\?\.displayKind;/
+  );
+  assert.match(source, /onCopyTranslation\('variation',\s*activeVariationKind,\s*item\.batchOrigin\)/);
+  assert.match(source, /variationKind:\s*activeVariationKind/);
+
+  // Initial streaming cards keep Shift it disabled until activeRunSnapshot is finalized
+  assert.match(source, /disableVariationControls=\{isLoading \|\| isActiveRunInterestMissing\}/);
+});
+

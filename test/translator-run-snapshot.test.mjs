@@ -197,7 +197,7 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
 
   // Card variation chips and disabled controls must derive from activeRunSnapshot
   assert.match(source, /const variationKinds = getVariationKinds\(activeRunSnapshot\?\.useFewerWords \?\? useFewerWords\);/);
-  assert.match(source, /disableVariationControls=\{isActiveRunInterestMissing\}/);
+  assert.match(source, /disableVariationControls=\{isLoading \|\| isActiveRunInterestMissing\}/);
 
   // Live form edits must not reset active-run variation UI
   assert.doesNotMatch(source, /resetVariationUi\(false\)/);

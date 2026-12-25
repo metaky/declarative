@@ -244,6 +244,9 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
     ? variationCache[variationState.displayKind] || []
     : [];
   const activeResults = streamingResults.length > 0 ? streamingResults : cachedActiveResults;
+  const activeVariationKind = streamingResults.length > 0
+    ? variationState?.pendingKind
+    : variationState?.displayKind;
   const hasVariationResults = activeResults.length > 0;
   const isShowingPreviousResults = Boolean(
     streamingResults.length === 0 &&
@@ -333,10 +336,10 @@ const TranslationItem: React.FC<TranslationItemProps> = ({
                     text={variation.translation}
                     label="Copy variation"
                     className="w-9 h-9"
-                    onCopy={() => onCopyTranslation('variation', variationState?.displayKind, item.batchOrigin)}
+                    onCopy={() => onCopyTranslation('variation', activeVariationKind, item.batchOrigin)}
                     captureAttributes={getTranslatorCaptureAttributes('copy_translation', {
                       source: 'variation',
-                      variationKind: variationState?.displayKind,
+                      variationKind: activeVariationKind,
                     })}
                   />
                 </div>
@@ -857,8 +860,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
             return;
           }
+          const [taggedSuggestion] = tagTranslationsWithBatchOrigin([suggestion], 'translate');
           setTranslations((previous) => {
-            const next = [...previous, suggestion];
+            const next = [...previous, taggedSuggestion];
             translationsRef.current = next;
             return next;
           });
@@ -968,8 +972,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           ) {
             return;
           }
+          const [taggedSuggestion] = tagTranslationsWithBatchOrigin([suggestion], 'more_ideas');
           setTranslations((previous) => {
-            const next = [...previous, suggestion];
+            const next = [...previous, taggedSuggestion];
             translationsRef.current = next;
             return next;
           });
@@ -1879,7 +1884,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 variationState={variationStates[item.id]}
                 onVariationSelect={handleVariationSelect}
                 onCopyTranslation={handleCopyTranslation}
-                disableVariationControls={isActiveRunInterestMissing}
+                disableVariationControls={isLoading || isActiveRunInterestMissing}
                 variationDisabledMessage={isActiveRunInterestMissing ? 'Add an interest to try variations for Interest Based ideas.' : undefined}
               />
               {!isLoading && ((index === 1 && translations.length >= 2) || (index === 0 && translations.length === 1)) && (
