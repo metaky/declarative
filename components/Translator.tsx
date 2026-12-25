@@ -539,11 +539,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         return current;
       }
       const activeText = current.imperativeText.trim();
-      if (!Object.hasOwn(aiSignalsByText, activeText)) {
-        return current;
-      }
       const effectiveIgnoredKeys =
-        debouncedTextRef.current.trim() === activeText ? ignoredKeysRef.current : new Set<string>();
+        submittedRadarText.trim() === activeText ? ignoredKeys : new Set<string>();
       const nextCategories = computeMergedDemandSignalCategories(
         activeText,
         aiSignalsByText,
@@ -560,7 +557,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         demandSignals: Object.freeze(nextCategories),
       });
     });
-  }, [aiSignalsByText]);
+  }, [aiSignalsByText, ignoredKeys, submittedRadarText]);
 
   const cancelActiveMoreIdeasRequest = useCallback(() => {
     if (activeMoreIdeasRequestRef.current.controller) {
@@ -1276,6 +1273,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const interestGuidanceId = 'interest-based-guidance';
   const demandInputId = 'demand-statement-input';
   const demandCharCountId = 'demand-statement-char-count';
+  const toneGroupLabelId = 'tone-selector-label';
   const fewerWordsLabelId = 'fewer-words-label';
   const fewerWordsDescriptionId = 'fewer-words-description';
   const showDemandCharCount = inputValue.length >= 800;
@@ -1361,7 +1359,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
           <div ref={toneSectionRef} className="space-y-4 pt-5 border-t border-gray-200 mt-2 animate-fade-in">
             <div className="flex justify-between items-center mb-2">
-              <label className="block font-semibold text-gray-800">Choose a Tone</label>
+              <span id={toneGroupLabelId} className="block font-semibold text-gray-800">Choose a Tone</span>
               <button
                 ref={recentButtonRef}
                 type="button"
@@ -1378,7 +1376,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               </button>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3">
+            <div
+              className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-3"
+              role="group"
+              aria-labelledby={toneGroupLabelId}
+            >
               {TONE_OPTIONS.map(({ name, Icon, iconClassName, description }) => {
                 const isHelpOpen = openToneHelp === name;
                 const toneHelpId = `tone-help-${name.toLowerCase().replace(/\s+/g, '-')}`;
@@ -1388,6 +1390,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   <div key={name} className="relative">
                     <button
                       type="button"
+                      aria-pressed={tone === name}
                       onClick={() => handleToneSelect(name)}
                       disabled={isLoading}
                       {...getTranslatorCaptureAttributes('tone_select', { tone: name })}
@@ -1420,16 +1423,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                           type="button"
                           aria-label={`Learn more about the ${name} tone`}
                           aria-expanded={isHelpOpen}
-                          aria-controls={toneHelpId}
+                          aria-controls={isHelpOpen ? toneHelpId : undefined}
                           onPointerDown={(event) => {
                             toneHelpPointerIntentRef.current = true;
                             event.stopPropagation();
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            if (!supportsHover && toneHelpPointerIntentRef.current) {
-                              handleToneHelpToggle(name);
-                            }
+                            handleToneHelpToggle(name);
                             window.setTimeout(() => {
                               toneHelpPointerIntentRef.current = false;
                             }, 0);
@@ -1456,7 +1457,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                             id={toneHelpId}
                             role="tooltip"
                             onPointerDown={(event) => event.stopPropagation()}
-                            className="absolute right-0 top-full z-30 mt-2 w-56 max-w-[calc(100vw-3rem)] rounded-2xl border border-sky-100 bg-white/95 p-3 text-left text-sm leading-relaxed text-slate-600 shadow-xl shadow-sky-100/70 backdrop-blur-sm"
+                            className="absolute right-0 top-full z-30 mt-2 w-56 max-w-[calc(100vw-3rem)] rounded-2xl border border-sky-100 bg-white/95 p-3 text-left text-sm leading-relaxed text-slate-600 shadow-xl shadow-sky-100/70 backdrop-blur-sm before:content-[''] before:absolute before:-top-2 before:inset-x-0 before:h-2"
                           >
                             <div className="absolute -top-1 right-3 h-2.5 w-2.5 rotate-45 border-l border-t border-sky-100 bg-white" aria-hidden="true" />
                             <p className="italic">{description}</p>
@@ -1619,7 +1620,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       >
         <div className="p-6 border-b border-gray-200 flex justify-between items-center gap-4">
           <div>
-            <h3 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h3>
+            <h2 id={historyTitleId} className="text-xl font-bold text-gray-800">Recent Translations</h2>
             <p id={historyDescriptionId} className="mt-1 text-sm text-gray-500">Each saved run keeps its own tone, output set, and any saved refinements.</p>
           </div>
           <button
@@ -1705,7 +1706,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         dialogClassName="w-[calc(100%-2rem)] max-w-sm"
         panelClassName="relative w-full bg-white rounded-3xl shadow-2xl p-8 text-center"
       >
-        <h4 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h4>
+        <h2 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h2>
         <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
         <div className="mt-6 flex justify-center space-x-3">
           <button
@@ -1801,7 +1802,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 </div>
               )}
             </div>
-            <h3 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h3>
+            <h2 className="text-xl md:text-2xl font-bold text-center text-gray-800 pt-2">Here are a few ideas:</h2>
         <div className="space-y-4 pt-4">
           {translations.map((item, index) => (
             <React.Fragment key={item.id}>
@@ -1864,7 +1865,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             disabled={!canSubmitInitialTranslation}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
             {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
-            className="pointer-events-auto w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto"
+            className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
             {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
           </PrimaryButton>

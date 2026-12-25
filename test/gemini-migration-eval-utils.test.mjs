@@ -125,11 +125,11 @@ test('migration corpus imports every named source case once and records provenan
 
   assert.deepEqual(importedBySource, {
     'evals/human-calibration-set.json': 40,
-    'evals/gemini-translation-prompt-set.json': 43,
-    'evals/get-more-ideas-prompt-set.json': 4,
-    'evals/variation-prompt-set.json': 15,
+    'evals/gemini-translation-prompt-set.json': 49,
+    'evals/get-more-ideas-prompt-set.json': 7,
+    'evals/variation-prompt-set.json': 20,
   });
-  assert.equal(corpus.importedCount, 102);
+  assert.equal(corpus.importedCount, 116);
   assert.equal(new Set(corpus.cases.map(({ id }) => id)).size, corpus.cases.length);
   assert.ok(corpus.cases.every(({ provenance }) => provenance.length >= 1));
   assert.deepEqual(
