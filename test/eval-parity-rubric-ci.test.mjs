@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -25,7 +26,11 @@ import {
   buildMultiRoundPrompt,
   buildMarkdown as buildMultiRoundMarkdown,
 } from '../scripts/check-get-more-ideas-multiround.mjs';
-import { loadMigrationCorpus } from '../scripts/gemini-migration-eval-utils.mjs';
+import {
+  CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
+  loadMigrationCorpus,
+  readSpendLedger,
+} from '../scripts/gemini-migration-eval-utils.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 
@@ -216,7 +221,35 @@ test('quality-eval workflow runs on path-filtered PRs, workflow_dispatch, and we
     assert.ok(corpusIds.has(id), `Smoke case ID "${id}" in quality-eval.yml does not exist in migration corpus`);
   }
 
+  // Workflow must align per-run ledger budgetNanoUsd with --phase-budget-usd and gate row-level verdicts
+  assert.match(workflowText, /ledger\.budgetNanoUsd = 1000000000;/);
+  assert.match(workflowText, /--phase-budget-usd=1\.00/);
+  assert.match(workflowText, /ledger\.budgetNanoUsd = 5000000000;/);
+  assert.match(workflowText, /--phase-budget-usd=5\.00/);
+  assert.match(workflowText, /postprocessedVerdict === "Fail" \|\| row\.postprocessedVerdict === "Error"/);
+  assert.match(workflowText, /failedRows\.length === 0/);
+  assert.match(workflowText, /unscoredRows\.length === 0/);
+
   // ci.yml must remain deterministic and free of live Gemini API calls
   assert.doesNotMatch(ciText, /GEMINI_API_KEY/);
   assert.doesNotMatch(ciText, /run-model-bakeoff/);
+});
+
+test('readSpendLedger accepts zero-spend CI ledgers initialized to $1 and $5 per-run budgets', async (t) => {
+  const baseLedger = await readJson(CANONICAL_SPEND_LEDGER_RELATIVE_PATH);
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'declarative-ci-ledger-'));
+  t.after(() => rm(tempRoot, { recursive: true, force: true }));
+
+  const tempLedgerPath = path.join(tempRoot, CANONICAL_SPEND_LEDGER_RELATIVE_PATH);
+  await mkdir(path.dirname(tempLedgerPath), { recursive: true });
+
+  for (const [budgetUsd, budgetNanoUsd] of [
+    [1, 1_000_000_000],
+    [5, 5_000_000_000],
+  ]) {
+    await writeFile(tempLedgerPath, `${JSON.stringify({ ...baseLedger, budgetNanoUsd }, null, 2)}\n`);
+    const loaded = await readSpendLedger({ repoRoot: tempRoot, budgetUsd });
+    assert.equal(loaded.budgetNanoUsd, budgetNanoUsd);
+    assert.equal(loaded.totalSpendNanoUsd, 0);
+  }
 });

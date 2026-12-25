@@ -36,10 +36,12 @@ function avgPromptTokens(rows) {
   return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 }
 
+const snapshotModelLabel = before[0]?.outputs?.find((output) => output.model === 'gemini-2.5-flash')?.model ?? defaultModelLabel;
+
 const lines = [];
 lines.push('# Gemini Prompt Trim Before vs After');
 lines.push('');
-lines.push(`This report compares **${defaultModelLabel} before prompt trimming** vs **${defaultModelLabel} after prompt trimming** for the same 12 evaluation cases.`);
+lines.push(`This report compares **${snapshotModelLabel} before prompt trimming** vs **${snapshotModelLabel} after prompt trimming** for the same 12 evaluation cases.`);
 lines.push('');
 lines.push('Use this document when reviewing Step 5. It avoids making you compare across separate model-comparison reports.');
 lines.push('');

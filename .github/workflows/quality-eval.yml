@@ -70,11 +70,20 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Ephemeral CI runners start from the committed $10 zero-spend ledger and set their
+      # per-run budgetNanoUsd to match --phase-budget-usd (not persisted across runs).
       - name: Run budgeted smoke eval (PR / smoke dispatch)
         if: steps.secret_check.outputs.has_secret == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'full'))
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          node -e '
+            const fs = require("fs");
+            const p = "evals/results/gemini-migration/phase-3-spend.json";
+            const ledger = JSON.parse(fs.readFileSync(p, "utf8"));
+            ledger.budgetNanoUsd = 1000000000;
+            fs.writeFileSync(p, `${JSON.stringify(ledger, null, 2)}\n`);
+          '
           node scripts/run-model-bakeoff.mjs \
             --configurations=gemini-3.5-flash-lite-minimal \
             --corpus=evals/gemini-migration-prompt-set.json \
@@ -89,6 +98,13 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          node -e '
+            const fs = require("fs");
+            const p = "evals/results/gemini-migration/phase-3-spend.json";
+            const ledger = JSON.parse(fs.readFileSync(p, "utf8"));
+            ledger.budgetNanoUsd = 5000000000;
+            fs.writeFileSync(p, `${JSON.stringify(ledger, null, 2)}\n`);
+          '
           node scripts/run-model-bakeoff.mjs \
             --configurations=all \
             --corpus=evals/gemini-migration-prompt-set.json \
@@ -109,13 +125,23 @@ jobs:
             }
             const payload = JSON.parse(fs.readFileSync(reportPath, "utf8"));
             const gates = Array.isArray(payload.gates) ? payload.gates : [];
-            const allPassed = gates.length > 0 && gates.every((gate) => gate.passesAll) && !payload.stoppedBeforeCap;
+            const results = Array.isArray(payload.results) ? payload.results : [];
+            const gatedRows = results.filter((row) => !row.excludedFromAggregate && !row.localOnly);
+            const failedRows = gatedRows.filter((row) => row.postprocessedVerdict === "Fail" || row.postprocessedVerdict === "Error");
+            const unscoredRows = gatedRows.filter((row) => !["Pass", "Borderline", "Fail"].includes(row.postprocessedVerdict));
+            const allPassed = gates.length > 0
+              && gates.every((gate) => gate.passesAll)
+              && !payload.stoppedBeforeCap
+              && failedRows.length === 0
+              && unscoredRows.length === 0;
             const lines = [
               "## Quality Eval Summary",
               "",
               `- Mode: ${process.env.GITHUB_EVENT_NAME}`,
               `- Completed calls: ${payload.completedCalls ?? 0} / ${payload.plannedCalls ?? 0}`,
               `- Budget cap stop: ${payload.stoppedBeforeCap ? JSON.stringify(payload.stoppedBeforeCap) : "none"}`,
+              `- Row verdicts failed: ${failedRows.length}`,
+              `- Row verdicts unscored: ${unscoredRows.length}`,
               `- Gate status: **${allPassed ? "PASS" : "FAIL"}**`,
             ];
             if (payload.cumulativeSpend) {
@@ -123,6 +149,12 @@ jobs:
             }
             for (const gate of gates) {
               lines.push(`- \`${gate.candidateId}\`: passesAll=${gate.passesAll}, evaluated=${gate.evaluated}`);
+            }
+            if (failedRows.length > 0) {
+              lines.push(`- Failed case IDs: ${failedRows.map((row) => `\`${row.caseId}\` (${row.postprocessedVerdict})`).join(", ")}`);
+            }
+            if (unscoredRows.length > 0) {
+              lines.push(`- Unscored case IDs: ${unscoredRows.map((row) => `\`${row.caseId}\` (${row.postprocessedVerdict ?? "missing"})`).join(", ")}`);
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
             if (!allPassed) {
