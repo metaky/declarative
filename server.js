@@ -20,7 +20,7 @@ import {
     createDynamicCompressionMiddleware,
     createPrecompressedStaticMiddleware,
 } from './services/httpCompression.js';
-import { LEGACY_PATH_REDIRECTS, NOT_FOUND_ROUTE, ROUTES, normalizePathname } from './constants/routeManifest.js';
+import { CANONICAL_ORIGIN, LEGACY_PATH_REDIRECTS, NOT_FOUND_ROUTE, ROUTES, normalizePathname } from './constants/routeManifest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -818,6 +818,20 @@ const DISCOVERY_TEXT_FILES = new Set([
     'llms-full.txt',
 ]);
 
+function isSafeSameOriginRedirectTarget(target) {
+    if (typeof target !== 'string' || !target.startsWith('/')) {
+        return false;
+    }
+    if (target.startsWith('//') || target.startsWith('/\\')) {
+        return false;
+    }
+    try {
+        return new URL(target, CANONICAL_ORIGIN).origin === CANONICAL_ORIGIN;
+    } catch {
+        return false;
+    }
+}
+
 function resolveCanonicalRedirect(reqPath, originalUrl) {
     if (isApiPath(reqPath)) return null;
 
@@ -825,19 +839,22 @@ function resolveCanonicalRedirect(reqPath, originalUrl) {
     const query = qIdx === -1 ? '' : originalUrl.slice(qIdx);
     const cleanPath = normalizePathname(reqPath);
     const legacyTarget = LEGACY_PATH_REDIRECTS[cleanPath];
+    let redirectTarget = null;
 
     if (legacyTarget) {
         const hashIdx = legacyTarget.indexOf('#');
         const targetPath = hashIdx === -1 ? legacyTarget : legacyTarget.slice(0, hashIdx);
         const targetHash = hashIdx === -1 ? '' : legacyTarget.slice(hashIdx);
-        return `${targetPath}${query}${targetHash}`;
+        redirectTarget = `${targetPath}${query}${targetHash}`;
+    } else if (reqPath.length > 1 && reqPath.endsWith('/')) {
+        redirectTarget = `${cleanPath}${query}`;
     }
 
-    if (reqPath.length > 1 && reqPath.endsWith('/')) {
-        return `${cleanPath}${query}`;
+    if (!redirectTarget || !isSafeSameOriginRedirectTarget(redirectTarget)) {
+        return null;
     }
 
-    return null;
+    return redirectTarget;
 }
 
 app.use((req, res, next) => {
