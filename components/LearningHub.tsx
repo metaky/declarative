@@ -121,6 +121,25 @@ export const LearningHub: React.FC = () => {
       {/* Section 4: Static Field Guide - 6 Hidden Demand Patterns */}
       <HiddenDemandPatterns />
 
+      {/* Contextual Bridge to PDA School Advocacy Tools */}
+      <div className="w-full bg-indigo-50/60 border border-indigo-100 rounded-3xl p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-1 max-w-2xl">
+          <p className="text-base font-bold text-gray-900">
+            Applying low-demand language in school meetings?
+          </p>
+          <p className="text-sm text-gray-700 leading-relaxed">
+            Explore free PDA school advocacy tools for IEPs, 504 plans, and behavior incident
+            reports to connect home phrasing with classroom supports.
+          </p>
+        </div>
+        <AppLink
+          href="/other-tools"
+          className="inline-flex items-center justify-center shrink-0 px-4 py-2.5 rounded-xl bg-white border border-indigo-200 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary"
+        >
+          Explore School Advocacy Tools →
+        </AppLink>
+      </div>
+
       {/* Section 5: Why I Built This */}
       <section
         id="why-i-built-this"
