@@ -402,3 +402,119 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     await stopServer(child);
   }
 });
+
+test('/other-tools metadata, CollectionPage JSON-LD, prerendered content, heading hierarchy, and contextual links meet school advocacy hub requirements', async () => {
+  const otherToolsRoute = ROUTES.find((route) => route.id === 'other-tools');
+  assert.ok(otherToolsRoute, 'Missing other-tools route in ROUTES');
+
+  // Search-snippet length and intent-matched metadata checks
+  assert.ok(
+    otherToolsRoute.title.length <= 65,
+    `Expected /other-tools title <= 65 chars, got ${otherToolsRoute.title.length}`
+  );
+  assert.ok(
+    otherToolsRoute.description.length <= 160,
+    `Expected /other-tools description <= 160 chars, got ${otherToolsRoute.description.length}`
+  );
+  assert.match(otherToolsRoute.title, /PDA/i);
+  assert.match(otherToolsRoute.title, /school advocacy/i);
+  assert.match(otherToolsRoute.title, /IEP/i);
+  assert.match(otherToolsRoute.title, /504/i);
+  assert.match(otherToolsRoute.title, /behavior/i);
+
+  assert.match(otherToolsRoute.description, /PDA school advocacy/i);
+  assert.match(otherToolsRoute.description, /IEP/i);
+  assert.match(otherToolsRoute.description, /504 plan/i);
+  assert.match(otherToolsRoute.description, /behavior incident report/i);
+
+  // CollectionPage JSON-LD ItemList entries include concise descriptions
+  const collectionNode = otherToolsRoute.jsonLd?.['@graph']?.find(
+    (node) => node['@type'] === 'CollectionPage'
+  );
+  assert.ok(collectionNode, 'Expected CollectionPage node in /other-tools JSON-LD');
+  assert.match(collectionNode.description, /IEP/i);
+  assert.match(collectionNode.description, /504 plan/i);
+  assert.match(collectionNode.description, /behavior incident report/i);
+
+  const itemList = collectionNode.mainEntity?.itemListElement || [];
+  assert.equal(itemList.length, 2, 'Expected 2 ItemList entries in CollectionPage JSON-LD');
+  for (const item of itemList) {
+    assert.ok(item.name && item.name.trim().length > 0, 'ItemList entry missing name');
+    assert.ok(item.url && item.url.startsWith('https://'), 'ItemList entry missing URL');
+    assert.ok(
+      typeof item.description === 'string' && item.description.trim().length >= 40,
+      `ItemList entry "${item.name}" missing plain-language description`
+    );
+  }
+
+  // Post-build prerendered HTML assertions for /other-tools and /learn
+  const distOtherToolsPath = path.join(ROOT_DIR, 'dist', 'other-tools', 'index.html');
+  if (!(await fileExists(distOtherToolsPath))) {
+    return;
+  }
+
+  const otherToolsHtml = await fs.readFile(distOtherToolsPath, 'utf8');
+  assert.equal(
+    otherToolsHtml.includes('More Tools Coming Soon'),
+    false,
+    'Prerendered /other-tools must not contain "More Tools Coming Soon"'
+  );
+  assert.ok(otherToolsHtml.includes('https://pdayouriep.org/'));
+  assert.ok(otherToolsHtml.includes('https://pdayouriep.org/behavior-report'));
+  assert.ok(otherToolsHtml.includes('mailto:declarativeapp@gmail.com'));
+  assert.match(otherToolsHtml, /educational/i);
+  assert.match(otherToolsHtml, /do not provide legal advice/i);
+
+  // Visible body word count > 500
+  const bodyMatch = otherToolsHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  assert.ok(bodyMatch, 'Expected <body> in dist/other-tools/index.html');
+  const visibleText = bodyMatch[1]
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const wordCount = visibleText ? visibleText.split(/\s+/).filter(Boolean).length : 0;
+  assert.ok(
+    wordCount > 500,
+    `Expected prerendered /other-tools body word count > 500, got ${wordCount}`
+  );
+
+  // Strict heading hierarchy: single h1, h2 sections, h3 items, zero skipped levels
+  const headings = [...bodyMatch[1].matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)].map((m) => ({
+    level: Number(m[1]),
+    text: m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+  }));
+  assert.equal(headings.filter((h) => h.level === 1).length, 1, 'Expected exactly 1 <h1> on /other-tools');
+  assert.ok(headings.filter((h) => h.level === 2).length >= 4, 'Expected at least 4 <h2> headings on /other-tools');
+  assert.ok(headings.filter((h) => h.level === 3).length >= 6, 'Expected at least 6 <h3> headings on /other-tools');
+  for (let i = 1; i < headings.length; i += 1) {
+    assert.ok(
+      headings[i].level <= headings[i - 1].level + 1,
+      `Heading level skipped on /other-tools from h${headings[i - 1].level} ("${headings[i - 1].text}") to h${headings[i].level} ("${headings[i].text}")`
+    );
+  }
+
+  // Contextual internal links inside <main> on /other-tools (to / and /learn)
+  const otherToolsMainMatch = otherToolsHtml.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  assert.ok(otherToolsMainMatch, 'Expected <main> in dist/other-tools/index.html');
+  assert.ok(
+    otherToolsMainMatch[1].includes('href="/"'),
+    'Expected contextual internal link to / inside /other-tools <main>'
+  );
+  assert.ok(
+    otherToolsMainMatch[1].includes('href="/learn"'),
+    'Expected contextual internal link to /learn inside /other-tools <main>'
+  );
+
+  // Reciprocal contextual internal link inside <main> on /learn (to /other-tools)
+  const distLearnPath = path.join(ROOT_DIR, 'dist', 'learn', 'index.html');
+  const learnHtml = await fs.readFile(distLearnPath, 'utf8');
+  const learnMainMatch = learnHtml.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  assert.ok(learnMainMatch, 'Expected <main> in dist/learn/index.html');
+  assert.ok(
+    learnMainMatch[1].includes('href="/other-tools"'),
+    'Expected reciprocal contextual internal link to /other-tools inside /learn <main>'
+  );
+});
