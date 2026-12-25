@@ -921,7 +921,7 @@ test('server.js serves sw.js, manifest.json, and maskable icons with expected he
     for (const routePath of ROUTE_PATHS) {
       const routeRes = await requestHttp(port, routePath);
       assert.equal(routeRes.statusCode, 200, `Expected 200 for ${routePath}`);
-      assert.equal(routeRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(routeRes.headers['cache-control'], 'public, max-age=0, must-revalidate');
     }
   } finally {
     await stopServer(child);

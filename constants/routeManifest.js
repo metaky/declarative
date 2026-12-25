@@ -42,9 +42,9 @@ export const ROUTES = [
     ogType: 'website',
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: DEFAULT_OG_IMAGE_ALT,
-    title: 'Neurodiversity Tools | PDA Support Resources',
+    title: 'PDA School Advocacy Tools | IEP, 504 & Behavior Reports',
     description:
-      'Explore more tools and resources designed to support PDA individuals and the neurodiverse community.',
+      'Free PDA school advocacy tools for IEPs, 504 plans, and behavior incident reports, plus guides connecting low-demand phrasing from home to school.',
     includeInSitemap: true,
   },
   {
@@ -124,15 +124,16 @@ export const LEGACY_PATH_REDIRECTS = {
 };
 
 /**
- * Normalizes a URL pathname by removing query/hash fragments, collapsing repeated
- * slashes, ensuring a leading slash, and stripping any trailing slash (except '/').
+ * Normalizes a URL pathname by removing query/hash fragments, converting backslashes
+ * to forward slashes, collapsing repeated slashes, ensuring a leading slash, and
+ * stripping any trailing slash (except '/').
  */
 export function normalizePathname(rawPath = '/') {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
     return '/';
   }
 
-  let pathname = rawPath.split('#')[0].split('?')[0].trim();
+  let pathname = rawPath.split('#')[0].split('?')[0].trim().replace(/\\/g, '/');
   if (!pathname.startsWith('/')) {
     pathname = `/${pathname}`;
   }

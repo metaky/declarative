@@ -80,9 +80,9 @@ export const ROUTE_JSON_LD_BY_ID = {
     '@graph': [
       {
         '@type': 'CollectionPage',
-        name: 'Other Tools for the Community',
+        name: 'PDA School Advocacy Tools',
         description:
-          'Explore more tools and resources designed to support PDA individuals and the neurodiverse community.',
+          'Free PDA school advocacy tools for IEPs, 504 plans, and behavior incident reports, plus guides connecting low-demand phrasing from home to school.',
         url: `${CANONICAL_ORIGIN}/other-tools`,
         mainEntity: {
           '@type': 'ItemList',
@@ -92,12 +92,16 @@ export const ROUTE_JSON_LD_BY_ID = {
               position: 1,
               name: 'PDA Your IEP Assistant',
               url: 'https://pdayouriep.org/',
+              description:
+                'Upload an IEP or 504 plan for privacy-conscious, PDA-affirming feedback on goals, supports, and low-demand school accommodations.',
             },
             {
               '@type': 'ListItem',
               position: 2,
               name: 'Behavior Report Analyzer',
               url: 'https://pdayouriep.org/behavior-report',
+              description:
+                'Compare a school behavior incident report against existing IEP accommodations to spot discrepancies and plan PDA-affirming next steps.',
             },
           ],
         },
