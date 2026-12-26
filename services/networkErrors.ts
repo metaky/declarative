@@ -39,7 +39,7 @@ export function getTranslationErrorType(error: unknown): TranslationErrorType {
 }
 
 export const OFFLINE_TRANSLATION_MESSAGE =
-  "You're offline right now. New translations need a connection, but your Recent translations, Demand Radar, and Learn tab are still available.";
+  "You're offline right now. New translations need a connection, but your Recent translations, Demand Radar, and Practice are still available.";
 
 export const UNREACHABLE_TRANSLATION_MESSAGE =
   "Couldn't reach the translation service. Check your connection and try again.";
