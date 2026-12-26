@@ -3,7 +3,10 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
 import { verifyChallengeToken } from './challengeVerification.js';
 import { isNonEnglishText } from './languageGuard.js';
-import { hasAllPositiveDeclarativeClauses } from './demandRadarDeclarativeGuard.js';
+import {
+  hasAllPositiveDeclarativeClauses,
+  normalizeQuotesKeepLength,
+} from './demandRadarDeclarativeGuard.js';
 
 const VALID_CATEGORIES = new Set([
   'imperative',
@@ -46,7 +49,7 @@ const DEMAND_RADAR_PROMPT_HASH = createHash('sha256')
 function noOpRateLimitLog() {}
 
 function normalizeCacheText(text) {
-  return text.trim().toLowerCase();
+  return normalizeQuotesKeepLength(text).trim().toLowerCase();
 }
 
 export function buildDemandRadarCacheKey(trimmedText, geminiModelConfig, cacheSecret = '') {
@@ -142,7 +145,12 @@ function defaultCacheErrorLog(op, error) {
 }
 
 function raceWithCacheTimeout(operationFn, timeoutMs) {
-  const opPromise = Promise.resolve().then(operationFn);
+  let opPromise;
+  try {
+    opPromise = Promise.resolve(operationFn());
+  } catch (error) {
+    opPromise = Promise.reject(error);
+  }
   if (!(timeoutMs > 0)) {
     return opPromise;
   }
@@ -159,39 +167,46 @@ function raceWithCacheTimeout(operationFn, timeoutMs) {
   });
 }
 
-function extractValidatedPhraseItems(parsed, text) {
+export function extractValidatedPhraseItems(parsed, text) {
   const items = [];
-  const lowerInput = text.toLowerCase();
+  const lowerInput = normalizeQuotesKeepLength(text).toLowerCase();
 
   for (const item of parsed) {
     if (!item || typeof item.phrase !== 'string' || !item.phrase.trim()) continue;
     const phrase = item.phrase.trim();
-    const idx = lowerInput.indexOf(phrase.toLowerCase());
+    const normalizedPhrase = normalizeQuotesKeepLength(phrase).toLowerCase();
+    const idx = lowerInput.indexOf(normalizedPhrase);
     if (idx === -1) continue;
 
     const category = VALID_CATEGORIES.has(item.category) ? item.category : 'imperative';
     const severity = item.severity === 'mild' ? 'mild' : 'strong';
     const note = typeof item.note === 'string' && item.note.trim() ? item.note.trim() : '';
 
-    items.push({ phrase, category, severity, note });
+    items.push({
+      phrase: text.slice(idx, idx + normalizedPhrase.length),
+      category,
+      severity,
+      note,
+    });
   }
 
   return items;
 }
 
-function mapPhraseItemsToSignals(items, text) {
+export function mapPhraseItemsToSignals(items, text) {
   const signals = [];
-  const lowerInput = text.toLowerCase();
+  const lowerInput = normalizeQuotesKeepLength(text).toLowerCase();
 
   for (const item of items) {
     if (!item || typeof item.phrase !== 'string' || !item.phrase.trim()) continue;
     const phrase = item.phrase.trim();
-    const idx = lowerInput.indexOf(phrase.toLowerCase());
+    const normalizedPhrase = normalizeQuotesKeepLength(phrase).toLowerCase();
+    const idx = lowerInput.indexOf(normalizedPhrase);
     if (idx === -1) continue;
 
     const category = VALID_CATEGORIES.has(item.category) ? item.category : 'imperative';
     const severity = item.severity === 'mild' ? 'mild' : 'strong';
-    const exactPhrase = text.slice(idx, idx + phrase.length);
+    const exactPhrase = text.slice(idx, idx + normalizedPhrase.length);
 
     signals.push({
       id: `ai:${category}:${exactPhrase.toLowerCase()}:${idx}`,
@@ -414,9 +429,12 @@ export function createGeminiDemandRadarHandler({
         return res.json({ signals: [] });
       }
 
-      await writeCache(cacheKey, normalizedText, validatedItems);
-
-      return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
+      const signals = mapPhraseItemsToSignals(validatedItems, text);
+      res.json({ signals });
+      void writeCache(cacheKey, normalizedText, validatedItems).catch((error) => {
+        emitCacheError('set', error);
+      });
+      return;
     } catch {
       // Fail gracefully so client-side syntactic signals still display without interruption
       markBypassCacheHeader(res);

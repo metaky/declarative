@@ -17,6 +17,8 @@ import {
 import {
   buildDemandRadarCacheKey,
   createGeminiDemandRadarHandler,
+  extractValidatedPhraseItems,
+  mapPhraseItemsToSignals,
 } from '../services/geminiDemandRadarHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -755,6 +757,9 @@ test('Demand Radar handler - Fails open to Gemini when Redis get or set throws',
   assert.equal(geminiCalls, 1);
   assert.equal(res.body.signals.length, 1);
   assert.equal(res.body.signals[0].phrase, 'before we leave');
+
+  // writeCache runs asynchronously after res.json; allow background rejection to settle
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(
     loggedErrors.map((entry) => entry.op),
     ['get', 'set']
@@ -814,6 +819,9 @@ test('Demand Radar handler - Bounds Redis get/set latency with cacheTimeoutMs an
     assert.equal(res.body.signals.length, 1);
     assert.equal(res.body.signals[0].phrase, 'before dinner');
     assert.ok(elapsedMs < 500, `Expected bounded Redis timeout, took ${elapsedMs}ms`);
+
+    // Allow background writeCache timeout (20ms) to fire and emit its sanitized log
+    await new Promise((resolve) => setTimeout(resolve, 40));
 
     assert.equal(logged.length, 2);
     const parsedGet = JSON.parse(logged[0]);
@@ -1758,4 +1766,290 @@ test('DemandRadarPanel omits aria-describedby when closed and clamps tooltips in
   const panelSource = await fs.readFile(path.join(ROOT_DIR, 'components/DemandRadarPanel.tsx'), 'utf8');
   assert.match(panelSource, /aria-describedby=\{isTooltipOpen \? tooltipId : undefined\}/);
   assert.doesNotMatch(panelSource, /isNearSentenceStart/);
+});
+
+test('Demand Radar - hasAllPositiveDeclarativeClauses splits predicate-bearing clauses on and, so, because, or, while, when, and if', () => {
+  const mixedConjunctionPrompts = [
+    'Dinner is ready and your plate is getting cold.',
+    'I notice you are still playing so put your shoes on.',
+    'Toothbrushes are waiting on the sink because we are leaving soon.',
+    'Dinner is ready or your food will get cold.',
+    'I notice you are still playing while your food is getting cold.',
+    'Dinner is ready when you finish your homework.',
+    'Dinner is ready if you finish your homework.',
+    "I notice you're still playing, so put your shoes on or no screen time until you finish",
+  ];
+
+  for (const prompt of mixedConjunctionPrompts) {
+    assert.equal(
+      hasAllPositiveDeclarativeClauses(prompt),
+      false,
+      `Expected hasAllPositiveDeclarativeClauses=false for mixed prompt "${prompt}"`
+    );
+  }
+
+  const pureDeclarativePrompts = [
+    "Dinner's ready and toothbrushes are waiting on the sink.",
+    'Toothbrushes are waiting on the sink.',
+    "Could you please put your shoes on when you're ready?",
+    'Could you please put your shoes on if you want?',
+    'The blue cup is on the counter if you want.',
+    'I wonder if the blue shoes or the red shoes feel better today.',
+    'I am wondering if we need to bring jackets.',
+    'Socks, shoes and coats are waiting by the door.',
+    'A brush and a comb are waiting on the sink.',
+  ];
+
+  for (const prompt of pureDeclarativePrompts) {
+    assert.equal(
+      hasAllPositiveDeclarativeClauses(prompt),
+      true,
+      `Expected hasAllPositiveDeclarativeClauses=true for declarative prompt "${prompt}"`
+    );
+  }
+});
+
+test('Demand Radar - scanDemand detects unpunctuated question-demands, multi-word contingencies, countdown deadlines, and post-polite imperatives', () => {
+  // 1. Unpunctuated question-demands
+  const unpunctuatedQuestions = [
+    'Can you put your shoes on',
+    'Are you ready to turn off the TV',
+    'Will you brush your teeth now',
+    'Did you clean up your room',
+  ];
+  for (const statement of unpunctuatedQuestions) {
+    const res = scanDemand(statement);
+    assert.ok(
+      res.signals.some((s) => s.category === 'rhetorical'),
+      `Expected rhetorical signal for unpunctuated question "${statement}"`
+    );
+  }
+
+  // 2. Multi-word contingencies and unpunctuated first/then sequences
+  const contingencies = [
+    'No screen time until you finish your homework',
+    'Put your shoes on or no video games until you clean up',
+    'First put your shoes on then we can go',
+    'First brush your teeth and then you can read',
+    'As soon as you finish your math you can play',
+  ];
+  for (const statement of contingencies) {
+    const res = scanDemand(statement);
+    assert.ok(
+      res.signals.some((s) => s.category === 'threat'),
+      `Expected threat signal for contingency "${statement}"`
+    );
+  }
+
+  // 3. Countdown deadlines
+  const deadlines = [
+    'We are leaving in 5 minutes',
+    'You have two minutes left',
+    'Only 30 seconds until we leave',
+    'There are five minutes left for cleanup',
+  ];
+  for (const statement of deadlines) {
+    const res = scanDemand(statement);
+    assert.ok(
+      res.signals.some((s) => s.category === 'urgency'),
+      `Expected urgency signal for countdown deadline "${statement}"`
+    );
+  }
+
+  // 4. Imperative, obligation, and stop clauses following polite openers
+  const postPoliteScenario =
+    "I notice you\u2019re still playing, so put your shoes on or no screen time until you finish";
+  const postPoliteRes = scanDemand(postPoliteScenario);
+  assert.ok(
+    postPoliteRes.signals.some((s) => s.category === 'imperative' && /put your shoes on/i.test(s.phrase)),
+    `Expected imperative signal after polite opener, got ${JSON.stringify(postPoliteRes.signals)}`
+  );
+  assert.ok(
+    postPoliteRes.signals.some((s) => s.category === 'threat' && /no screen time until you finish/i.test(s.phrase)),
+    `Expected threat signal for multi-word contingency, got ${JSON.stringify(postPoliteRes.signals)}`
+  );
+
+  const politeThenStop = "Could you please put your shoes on when you're ready, and stop yelling?";
+  const politeThenStopRes = scanDemand(politeThenStop);
+  assert.ok(
+    politeThenStopRes.signals.some((s) => s.category === 'negative' && s.phrase.toLowerCase() === 'stop'),
+    'Expected stop after polite clause to flag negative'
+  );
+  assert.ok(
+    politeThenStopRes.signals.some((s) => s.category === 'imperative' && s.phrase.toLowerCase() === 'stop'),
+    'Expected stop after polite clause to flag imperative'
+  );
+
+  const noticeThenObligation = "I notice you're tired, so you need to brush your teeth";
+  const noticeThenObligationRes = scanDemand(noticeThenObligation);
+  assert.ok(
+    noticeThenObligationRes.signals.some((s) => s.category === 'imperative' && /you need to brush/i.test(s.phrase)),
+    'Expected obligation clause after polite notice opener to register'
+  );
+});
+
+test('Demand Radar handler - Curly apostrophes match Gemini ASCII apostrophes without cache bypass and preserve exact offsets', async () => {
+  const curlyInput = 'I\u2019d really appreciate it if you\u2019d finish your plate before dessert';
+  const geminiParsed = [
+    {
+      phrase: "you'd finish your plate",
+      category: 'imperative',
+      severity: 'mild',
+      note: 'Indirect expectation framed politely can still feel like a demand.',
+    },
+  ];
+
+  // Direct helper checks
+  const validated = extractValidatedPhraseItems(geminiParsed, curlyInput);
+  assert.equal(validated.length, 1);
+  assert.equal(validated[0].phrase, 'you\u2019d finish your plate');
+
+  const mapped = mapPhraseItemsToSignals(validated, curlyInput);
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].phrase, 'you\u2019d finish your plate');
+  assert.equal(curlyInput.slice(mapped[0].start, mapped[0].end), 'you\u2019d finish your plate');
+
+  // Cache key equivalence between curly and straight apostrophes
+  const straightInput = "I'd really appreciate it if you'd finish your plate before dessert";
+  assert.equal(
+    buildDemandRadarCacheKey(curlyInput, DEFAULT_MODEL_CONFIG, 'test-key'),
+    buildDemandRadarCacheKey(straightInput, DEFAULT_MODEL_CONFIG, 'test-key')
+  );
+
+  // Full handler check: no X-Demand-Radar-Cache: bypass, and straight-quote follow-up hits cache
+  const redis = createFakeRedis();
+  let geminiCalls = 0;
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    isDevChallengeBypassEnabled: true,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          geminiCalls += 1;
+          return { text: JSON.stringify(geminiParsed) };
+        },
+      },
+    }),
+  });
+
+  const resCurly = createMockRes();
+  await handler({ body: { text: curlyInput }, ip: '127.0.0.1' }, resCurly);
+  assert.equal(resCurly.statusCode, 200);
+  assert.equal(resCurly.headers.get('x-demand-radar-cache'), undefined);
+  assert.equal(resCurly.body.signals.length, 1);
+  assert.equal(resCurly.body.signals[0].phrase, 'you\u2019d finish your plate');
+  assert.equal(
+    curlyInput.slice(resCurly.body.signals[0].start, resCurly.body.signals[0].end),
+    resCurly.body.signals[0].phrase
+  );
+
+  // Straight-quote duplicate hits Redis cache and preserves straight quote slice
+  const resStraight = createMockRes();
+  await handler({ body: { text: straightInput }, ip: '127.0.0.1' }, resStraight);
+  assert.equal(geminiCalls, 1);
+  assert.equal(resStraight.body.signals.length, 1);
+  assert.equal(resStraight.body.signals[0].phrase, "you'd finish your plate");
+  assert.equal(
+    straightInput.slice(resStraight.body.signals[0].start, resStraight.body.signals[0].end),
+    resStraight.body.signals[0].phrase
+  );
+});
+
+test('Demand Radar handler - Returns res.json immediately without awaiting slow Redis writeCache', async () => {
+  let resolveRedisSet;
+  let redisSetStarted = false;
+  const slowWriteRedis = {
+    async get() {
+      return null;
+    },
+    set() {
+      redisSetStarted = true;
+      return new Promise((resolve) => {
+        resolveRedisSet = resolve;
+      });
+    },
+  };
+
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis: slowWriteRedis,
+    isDevChallengeBypassEnabled: true,
+    cacheTimeoutMs: 5_000,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => ({
+          text: JSON.stringify([
+            {
+              phrase: 'the dishes were done',
+              category: 'imperative',
+              severity: 'mild',
+              note: 'Indirect expectation.',
+            },
+          ]),
+        }),
+      },
+    }),
+  });
+
+  const res = createMockRes();
+  const startedAt = Date.now();
+  await handler(
+    { body: { text: 'It would be nice if the dishes were done before dinner' }, ip: '127.0.0.1' },
+    res
+  );
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.signals.length, 1);
+  assert.equal(redisSetStarted, true, 'Expected writeCache to start in background');
+  assert.ok(elapsedMs < 100, `Expected handler to return immediately without awaiting writeCache, took ${elapsedMs}ms`);
+
+  // Clean up pending promise & timer
+  resolveRedisSet('OK');
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test('useDemandRadar - prewarmChallengeToken consumes pre-warmed token once and isEligibleForAiPrewarm gates short and declarative drafts', async () => {
+  const { createDemandRadarSessionAnalyzer, isEligibleForAiPrewarm } = await loadUseDemandRadarModule();
+
+  // Short (< 6 words), deterministic, declarative, and non-English drafts must not pre-warm
+  assert.equal(isEligibleForAiPrewarm('Dishes before dinner'), false);
+  assert.equal(isEligibleForAiPrewarm('Put your shoes on right now please'), false);
+  assert.equal(isEligibleForAiPrewarm('Toothbrushes are waiting on the sink by the door.'), false);
+  assert.equal(isEligibleForAiPrewarm('Ruim je speelgoed op in je kamer'), false);
+  assert.equal(
+    isEligibleForAiPrewarm('It would be nice if the dishes were done before dinner'),
+    true
+  );
+
+  let challengeCalls = 0;
+  const capturedTokens = [];
+  const analyzer = createDemandRadarSessionAnalyzer({
+    fetchChallengeTokenFn: async () => {
+      challengeCalls += 1;
+      return `token-${challengeCalls}`;
+    },
+    fetchFn: async (_url, init) => {
+      capturedTokens.push(init.headers['X-Challenge-Id']);
+      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
+    },
+  });
+
+  // Pre-warming once fetches token-1; duplicate prewarm reuses it
+  await analyzer.prewarmChallengeToken();
+  await analyzer.prewarmChallengeToken();
+  assert.equal(challengeCalls, 1);
+
+  // First analyzeSubmittedText consumes pre-warmed token-1 with zero extra /api/challenge calls
+  await analyzer.analyzeSubmittedText('It would be nice if the dishes were done before dinner');
+  assert.equal(challengeCalls, 1);
+  assert.deepEqual(capturedTokens, ['token-1']);
+
+  // Second distinct prompt fetches a fresh one-time token-2
+  await analyzer.analyzeSubmittedText('Backpacks belong near the hallway bench after school');
+  assert.equal(challengeCalls, 2);
+  assert.deepEqual(capturedTokens, ['token-1', 'token-2']);
 });

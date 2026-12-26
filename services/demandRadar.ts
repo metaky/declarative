@@ -143,14 +143,14 @@ const RHETORICAL_PATTERNS: Array<{ regex: RegExp; severity: DemandSeverity; note
 // 2. Ultimatums / threats / conditional contingencies
 const THREAT_PATTERNS: Array<{ regex: RegExp; severity: DemandSeverity; note?: string }> = [
   {
-    regex: /\b(or else|if you don't|if you do not|do it or|you better|or you won't|or you will not|or no [a-z]+|unless you want to lose|or you can't|or you're losing|or i'm taking|or i will take|last warning|i'm not asking again|i am not asking again|on the count of (?:three|3)|1,?\s*2,?\s*3)\b/gi,
-    severity: 'strong',
-    note: 'Ultimatums and countdowns trigger an acute threat response because they make safety, time, or privileges feel under attack.',
-  },
-  {
-    regex: /\b(no [a-z]+ until you [a-z\s]+|first [a-z0-9\s]{2,45},\s*then (?:you can|we can|we'll|you'll|[a-z]+)|as soon as you [a-z\s]{2,35},\s*you can)\b/gi,
+    regex: /\b((?:or\s+)?no\s+(?:more\s+)?[a-z0-9']+(?:\s+[a-z0-9']+){0,3}\s+until\s+(?:you|your|we)\s+[a-z0-9']+(?:\s+[a-z0-9']+){0,8}|you\s+(?:can't|cannot|won't|don't\s+get)\s+[a-z0-9']+(?:\s+[a-z0-9']+){0,4}\s+until\s+(?:you|your|we)\s+[a-z0-9']+(?:\s+[a-z0-9']+){0,6}|first\s+[a-z0-9']+(?:\s+[a-z0-9']+){0,8}(?:,\s*|\s+(?:and\s+)?)then\s+(?:you can|we can|we'll|you'll|you get|[a-z0-9']+)|as soon as you\s+[a-z0-9']+(?:\s+[a-z0-9']+){0,7}(?:,\s*|\s+)(?:you can|we can|you'll|we'll))\b/gi,
     severity: 'strong',
     note: 'First/then contingencies and conditional rewards still register to a PDA nervous system as external control, often escalating resistance.',
+  },
+  {
+    regex: /\b(or else|if you don't|if you do not|do it or|you better|or you won't|or you will not|or no [a-z]+(?:\s+[a-z]+){0,2}|unless you want to lose|or you can't|or you're losing|or i'm taking|or i will take|last warning|i'm not asking again|i am not asking again|on the count of (?:three|3)|1,?\s*2,?\s*3)\b/gi,
+    severity: 'strong',
+    note: 'Ultimatums and countdowns trigger an acute threat response because they make safety, time, or privileges feel under attack.',
   },
 ];
 
@@ -165,6 +165,11 @@ const URGENCY_PATTERNS: Array<{ regex: RegExp; severity: DemandSeverity; note?: 
     regex: /\b(now|hurry|quickly|let's go|lets go|come on|faster|straight away|before it gets too late|right away)\b/gi,
     severity: 'mild',
     note: 'Time pressure spikes adrenaline and perceived demand, making it harder for an overwhelmed nervous system to transition.',
+  },
+  {
+    regex: /\b(in\s+(?:a|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\d+)\s+(?:seconds?|secs?|minutes?|mins?)|(?:only\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\d+)\s+(?:more\s+)?(?:seconds?|secs?|minutes?|mins?)\s+(?:left|remaining|to go|until\s+[a-z]+(?:\s+[a-z]+){0,2})|(?:you\s+have|we\s+have|there(?:'s|\s+is|\s+are))\s+(?:only\s+)?(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\d+)\s+(?:more\s+)?(?:seconds?|secs?|minutes?|mins?)|count(?:ing)?\s+(?:to|down\s+from)\s+(?:three|3|five|5|ten|10))\b/gi,
+    severity: 'mild',
+    note: 'Countdown deadlines and ticking clocks spike adrenaline and perceived threat, making transitions harder to navigate.',
   },
   {
     regex: /\b(it's bed\s*time|it is bed\s*time|it's dinner\s*time|it is dinner\s*time|it's bath\s*time|it is bath\s*time|it's [0-9]+(?:\s*o'clock)?|time for bed|time for dinner|time for school|time for bath|time to leave|time to go|homework time|bath\s*time|bed\s*time|dinner\s*time)\b/gi,
@@ -296,12 +301,45 @@ function scanSentence(
     }
   };
 
-  const hasAutonomyClause = AUTONOMY_CLAUSE_REGEX.test(sentenceText);
+  const autonomyMatch = AUTONOMY_CLAUSE_REGEX.exec(sentenceText);
+  const hasAutonomyClause = Boolean(autonomyMatch);
   const isDeclarativeWonderOrNotice =
     /^(?:i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing)\b/i.test(trimmed);
-  const isPoliteConditionalModal =
-    (/^(could|would)\s+(you|we)\s+(please\s+)?/i.test(trimmed) && hasAutonomyClause) ||
-    isDeclarativeWonderOrNotice;
+  const isPoliteModalWithAutonomy =
+    /^(could|would)\s+(you|we)\s+(please\s+)?/i.test(trimmed) && hasAutonomyClause;
+  const isPoliteConditionalModal = isPoliteModalWithAutonomy || isDeclarativeWonderOrNotice;
+
+  let politeClauseEnd = 0;
+  if (isPoliteConditionalModal) {
+    politeClauseEnd = sentenceText.length;
+    const searchStart =
+      isPoliteModalWithAutonomy && autonomyMatch
+        ? autonomyMatch.index + autonomyMatch[0].length
+        : 0;
+    const boundaryRegex =
+      /(?:[;:]|\s+(?:[\u2014\u2013]|--)\s+|,\s*(?:(?:and|but|so|or|then)\s+)?|\s+\b(?:and|but|so|or|then)\b\s+)/gi;
+    boundaryRegex.lastIndex = searchStart;
+    let boundaryMatch: RegExpExecArray | null;
+    while ((boundaryMatch = boundaryRegex.exec(sentenceText)) !== null) {
+      const left = sentenceText.slice(0, boundaryMatch.index).trim();
+      const right = sentenceText.slice(boundaryMatch.index + boundaryMatch[0].length).trim();
+      if (
+        isDeclarativeWonderOrNotice &&
+        /^(?:i wonder|i'm wondering|i am wondering|i notice|i'm noticing|i am noticing)$/i.test(left)
+      ) {
+        continue;
+      }
+      if (
+        /^(?:['"(\[{\u201C\u2018]+\s*)?(?:when(?:ever)?\s+you(?:'re|\s+are)\s+ready|if\s+you(?:\s+want|'d\s+like|\s+would\s+like))(?:\s*['")\]}\u201D\u2019]+)?\s*[.!?]*$/i.test(
+          right
+        )
+      ) {
+        continue;
+      }
+      politeClauseEnd = boundaryMatch.index;
+      break;
+    }
+  }
 
   // 1. Rhetorical pressure questions (if matched, flags whole sentence and skips sub-clause imperative noise inside it)
   let isWholeSentenceRhetorical = false;
@@ -315,9 +353,9 @@ function scanSentence(
   }
 
   // 2. Disguised question-demands ("Can you be quiet?", "Are you ready to turn off the TV?", "Will you...")
-  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal && /\?\s*$/.test(trimmed)) {
+  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal) {
     const disguisedQRegex =
-      /^(can you|will you|won't you|could you|would you|are you going to|are you ready to|did you|have you)\s+(?:please\s+|just\s+)?([a-z]+.*)$/i;
+      /^(can you|will you|won't you|wont you|could you|would you|are you going to|are you ready to|did you|have you)\s+(?:please\s+|just\s+)?([a-z]+.*)$/i;
     const qMatch = disguisedQRegex.exec(trimmed);
     if (qMatch) {
       const leadSpace = sentenceText.indexOf(trimmed);
@@ -343,12 +381,15 @@ function scanSentence(
 
   // 4. Adult-centered & Obligation Demand Frames:
   // Includes "I need you to...", "Mommy/Daddy/Mom/Dad needs/wants you to...", "I've asked you [X times] to...", "You have to...", "Let's [verb]..."
-  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal) {
+  if (!isWholeSentenceRhetorical) {
     const obligationFrameRegex =
       /\b((?:i|mom|mommy|dad|daddy|mama|papa)\s+(?:need|needs|want|wants|expect|expects|asked|told)\s+you\s+to|(?:i've|i have|i already)\s+(?:asked|told)\s+you(?:\s+[a-z0-9\s]{1,25})?\s+to|i'd like you to|i would like you to|i'm asking you to|you need to|you have to|you've got to|you must|you should|you're supposed to|you are supposed to|you're going to|you are going to|we need to|we have to|we've got to|we must|it's time to|it is time to|time to|let's|lets)\s+(?!go\b)([a-z]+)/gi;
 
     let obMatch: RegExpExecArray | null;
     while ((obMatch = obligationFrameRegex.exec(sentenceText)) !== null) {
+      if (obMatch.index < politeClauseEnd) {
+        continue;
+      }
       const phrase = extractClausePhrase(sentenceText, obMatch.index);
       const opener = obMatch[1].toLowerCase();
       const isAdultNeed = /^(i|mom|mommy|dad|daddy|mama|papa)\b/.test(opener);
@@ -372,8 +413,12 @@ function scanSentence(
 
   // 5. Negative framing, Behavioral Criticisms, Comparisons & Praise-Pressure:
   // "Stop" -> flags both negative framing (strong) + imperative (strong) per Test Case 2
-  const stopMatch = /\b(stop)\b/i.exec(sentenceText);
-  if (stopMatch && stopMatch.index !== undefined && !isPoliteConditionalModal) {
+  const stopRegex = /\b(stop)\b/gi;
+  let stopMatch: RegExpExecArray | null;
+  while ((stopMatch = stopRegex.exec(sentenceText)) !== null) {
+    if (stopMatch.index < politeClauseEnd) {
+      continue;
+    }
     addSignal('negative', stopMatch[0], stopMatch.index, 'strong', CATEGORY_METADATA.negative.defaultNote, true);
     addSignal('imperative', stopMatch[0], stopMatch.index, 'strong', CATEGORY_METADATA.imperative.defaultNote, true);
   }
@@ -429,8 +474,8 @@ function scanSentence(
   }
 
   // 8. Imperatives (Sentence-initial AND mid-sentence after conjunctions/commas)
-  if (!isWholeSentenceRhetorical && !isPoliteConditionalModal) {
-    const clauseStartsRegex = /(?:^|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|so)\s+))(?:please\s+|just\s+|first\s+)?([a-z]+)\b/gi;
+  if (!isWholeSentenceRhetorical) {
+    const clauseStartsRegex = /(?:^|(?:[,;:]\s*(?:and\s+|then\s+|so\s+)?|\b(?:and|then|so)\s+))(?:please\s+|just\s+|first\s+)?([a-z]+)\b/gi;
     let clauseMatch: RegExpExecArray | null;
 
     while ((clauseMatch = clauseStartsRegex.exec(sentenceText)) !== null) {
@@ -446,6 +491,10 @@ function scanSentence(
         pleaseOffsetInMatch !== -1
           ? clauseMatch.index + pleaseOffsetInMatch
           : clauseMatch.index + verbOffsetInMatch;
+
+      if (phraseStartInSentence < politeClauseEnd) {
+        continue;
+      }
 
       if (candidateVerb === 'be') {
         const afterBe = sentenceText.slice(clauseMatch.index + verbOffsetInMatch);

@@ -235,7 +235,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     };
   }, []);
 
-  const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
+  const getOrCreateAnalyzer = useCallback(() => {
     if (!analyzerRef.current) {
       analyzerRef.current = createDemandRadarSessionAnalyzer({
         onResult: (trimmed, signals) => {
@@ -247,8 +247,16 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
         onInFlightChange: setInFlightTexts,
       });
     }
-    return analyzerRef.current.analyzeSubmittedText(targetText);
+    return analyzerRef.current;
   }, []);
+
+  const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
+    return getOrCreateAnalyzer().analyzeSubmittedText(targetText);
+  }, [getOrCreateAnalyzer]);
+
+  const prewarmChallengeToken = useCallback(async (): Promise<string | null> => {
+    return getOrCreateAnalyzer().prewarmChallengeToken();
+  }, [getOrCreateAnalyzer]);
 
   const ignoreSignal = useCallback((signal: DemandSignal) => {
     const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
@@ -355,6 +363,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     ignoreSignal,
     clearIgnored,
     analyzeSubmittedText,
+    prewarmChallengeToken,
   }), [
     ignoredKeys,
     aiSignalsByText,
@@ -362,6 +371,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     ignoreSignal,
     clearIgnored,
     analyzeSubmittedText,
+    prewarmChallengeToken,
   ]);
 
   return { translatorValue, demandRadarValue };

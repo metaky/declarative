@@ -174,7 +174,7 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   // handleGenerateMore must bind to activeRunSnapshot, abort on run switches, and cap existingTranslations
   const generateMoreBlock = source.match(/const handleGenerateMore = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(generateMoreBlock, 'Expected handleGenerateMore callback');
-  assert.match(generateMoreBlock[0], /const runSnapshot = activeRunSnapshot;/);
+  assert.match(generateMoreBlock[0], /const runSnapshot = resolveLatestRunSnapshot\(activeRunSnapshot\);/);
   assert.match(generateMoreBlock[0], /new AbortController\(\)/);
   assert.match(generateMoreBlock[0], /existingTranslations:\s*translations\.slice\(-MAX_EXISTING_TRANSLATIONS\)/);
   assert.match(generateMoreBlock[0], /activeRunIdRef\.current !== runSnapshot\.runId/);
@@ -183,7 +183,7 @@ test('Translator binds follow-ups, variations, copy telemetry, and variation con
   // handleVariationSelect must bind requests, telemetry, and persistence to activeRunSnapshot (never live form state)
   const variationBlock = source.match(/const handleVariationSelect = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
   assert.ok(variationBlock, 'Expected handleVariationSelect callback');
-  assert.match(variationBlock[0], /const runSnapshot = activeRunSnapshot;/);
+  assert.match(variationBlock[0], /const runSnapshot = resolveLatestRunSnapshot\(activeRunSnapshot\);/);
   assert.match(variationBlock[0], /imperativeText:\s*runSnapshot\.imperativeText/);
   assert.match(variationBlock[0], /tone:\s*runSnapshot\.tone/);
   assert.match(variationBlock[0], /interest:\s*runSnapshot\.interest/);
@@ -274,4 +274,76 @@ test('computeMergedDemandSignalCategories removes dismissed syntactic and AI dem
     ),
     []
   );
+});
+
+test('Translator uses late-arriving AI signals from aiSignalsByTextRef on subsequent variation and moreIdeas calls', async () => {
+  const { resolveSnapshotWithLatestAiSignals } = await loadViteModule('/hooks/useDemandRadar.ts');
+  const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
+
+  // Verify Translator wires resolveLatestRunSnapshot with aiSignalsByTextRef.current and records late AI arrivals
+  assert.match(
+    source,
+    /const resolveLatestRunSnapshot = useCallback\(\(snapshot: ActiveRunSnapshot\): ActiveRunSnapshot => \(\s*resolveSnapshotWithLatestAiSignals\(\s*snapshot,\s*aiSignalsByTextRef\.current,\s*submittedRadarText,\s*ignoredKeysRef\.current\s*\)\s*\)/
+  );
+  assert.match(source, /aiAnalysisPromise\.then\(\(lateSignals\) => \{/);
+
+  const prompt = 'It would be nice if the dishes were done before dinner';
+  const initialEmptySnapshot = Object.freeze({
+    runId: 'run-1',
+    imperativeText: prompt,
+    tone: 'Default',
+    interest: undefined,
+    useFewerWords: false,
+    demandSignals: Object.freeze([]),
+  });
+
+  // Before late AI signals arrive, snapshot remains unchanged
+  assert.equal(
+    resolveSnapshotWithLatestAiSignals(initialEmptySnapshot, {}, prompt, new Set()),
+    initialEmptySnapshot
+  );
+
+  // Once late AI signals populate aiSignalsByTextRef for the same prompt,
+  // downstream variation and moreIdeas calls receive the resolved categories
+  const lateAiSignalsByText = {
+    [prompt]: [
+      {
+        id: 'ai:imperative:the dishes were done:20',
+        start: 20,
+        end: 40,
+        phrase: 'the dishes were done',
+        category: 'imperative',
+        severity: 'mild',
+        note: 'Indirect expectation.',
+      },
+      {
+        id: 'ai:urgency:before dinner:41',
+        start: 41,
+        end: 54,
+        phrase: 'before dinner',
+        category: 'urgency',
+        severity: 'mild',
+        note: 'Implies time pressure.',
+      },
+    ],
+  };
+
+  const refreshed = resolveSnapshotWithLatestAiSignals(
+    initialEmptySnapshot,
+    lateAiSignalsByText,
+    prompt,
+    new Set()
+  );
+  assert.deepEqual([...refreshed.demandSignals], ['imperative', 'urgency']);
+  assert.equal(refreshed.imperativeText, prompt);
+  assert.equal(refreshed.runId, 'run-1');
+
+  // Dismissing one late AI signal for the active prompt removes it from downstream calls
+  const afterIgnore = resolveSnapshotWithLatestAiSignals(
+    initialEmptySnapshot,
+    lateAiSignalsByText,
+    prompt,
+    new Set(['urgency:before dinner'])
+  );
+  assert.deepEqual([...afterIgnore.demandSignals], ['imperative']);
 });
