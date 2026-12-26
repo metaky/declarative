@@ -38,14 +38,52 @@ function syncCanonicalTag(canonicalUrl: string | null) {
   }
 }
 
+export function syncJsonLdScript(
+  jsonLd: Record<string, unknown> | null,
+  serialize: (data: Record<string, unknown>) => string = (data) =>
+    JSON.stringify(data).replace(/</g, '\\u003c')
+) {
+  const existingScripts = Array.from(
+    document.querySelectorAll('script[type="application/ld+json"]')
+  );
+
+  if (!jsonLd) {
+    for (const script of existingScripts) {
+      script.remove();
+    }
+    return;
+  }
+
+  const serialized = serialize(jsonLd);
+  const [primaryScript, ...extraScripts] = existingScripts;
+
+  for (const extra of extraScripts) {
+    extra.remove();
+  }
+
+  if (primaryScript) {
+    if (primaryScript.textContent !== serialized) {
+      primaryScript.textContent = serialized;
+    }
+    return;
+  }
+
+  const script = document.createElement('script');
+  script.type = 'application/ld+json';
+  script.textContent = serialized;
+  document.head.appendChild(script);
+}
+
 /**
- * Synchronizes document head metadata on client-side SPA route transitions and
+ * Synchronizes document head metadata and JSON-LD on client-side SPA route transitions and
  * reports subsequent pageviews to PostHog without double-counting initial load.
  */
 export function useSEO({ currentRoute }: UseSEOProps) {
   const hasTrackedInitialRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
+    const isInitialLoad = !hasTrackedInitialRef.current;
     const route = getRouteById(currentRoute);
 
     document.title = route.title;
@@ -72,10 +110,25 @@ export function useSEO({ currentRoute }: UseSEOProps) {
 
     syncCanonicalTag(route.canonicalUrl);
 
-    if (hasTrackedInitialRef.current) {
-      trackPageview(window.location.href);
-    } else {
-      hasTrackedInitialRef.current = true;
+    if (currentRoute === 'not-found') {
+      syncJsonLdScript(null);
+    } else if (!isInitialLoad || !document.querySelector('script[type="application/ld+json"]')) {
+      void import('../constants/routeSeoSchemas.js')
+        .then(({ getRouteJsonLd, serializeJsonLd }) => {
+          if (cancelled) return;
+          syncJsonLdScript(getRouteJsonLd(currentRoute), serializeJsonLd);
+        })
+        .catch(() => {});
     }
+
+    if (isInitialLoad) {
+      hasTrackedInitialRef.current = true;
+    } else {
+      trackPageview(window.location.href);
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentRoute]);
 }

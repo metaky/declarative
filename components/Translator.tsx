@@ -32,7 +32,7 @@ import {
   tagTranslationsWithBatchOrigin,
 } from '../services/translationUtils';
 import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, TranslationBatchOrigin, VariationCache, VariationKind, VariationPanelState } from '../types';
-import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon } from './icons/Icons';
+import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon, RefreshIcon } from './icons/Icons';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
@@ -389,6 +389,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     activeTranslateRequestRef,
     activeMoreIdeasRequestRef,
     activeVariationRequestRef,
+    resetWorkspace,
   } = useTranslatorState();
   const prevInputLengthRef = useRef(inputValue.length);
   const [hasCopiedShareLink, setHasCopiedShareLink] = useState(false);
@@ -748,6 +749,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     demandInputRef.current?.focus();
   }, [setInputValue]);
 
+  const handleResetWorkspace = useCallback(() => {
+    resetWorkspace();
+    setOpenToneHelp(null);
+    shouldScrollToResults.current = false;
+    announcePolite('Workspace cleared. Ready for a new statement.');
+    demandInputRef.current?.focus();
+  }, [announcePolite, resetWorkspace]);
+
   const handleRevertToActiveRun = useCallback(() => {
     if (!activeRunSnapshot) return;
     setInputValue(activeRunSnapshot.imperativeText);
@@ -828,6 +837,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     ) {
       const aiAnalysisPromise = analyzeSubmittedText(requestText);
       void aiAnalysisPromise.then((lateSignals) => {
+        if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+          return;
+        }
         if (lateSignals.length > 0) {
           aiSignalsByTextRef.current = {
             ...aiSignalsByTextRef.current,
@@ -836,6 +848,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         }
       });
       const resolvedAiSignals = await waitForAiDemandSignals(aiAnalysisPromise);
+      if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+        return;
+      }
       if (resolvedAiSignals.length > 0) {
         aiSignalsByTextRef.current = {
           ...aiSignalsByTextRef.current,
@@ -1148,8 +1163,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleConfirmClearHistory = () => {
     onClearHistory();
+    resetWorkspace();
+    setOpenToneHelp(null);
+    shouldScrollToResults.current = false;
     setShowClearConfirm(false);
     setIsHistoryModalOpen(false);
+    announcePolite('Cleared saved history and current workspace.');
   };
 
   const handleVariationSelect = useCallback(async (item: Translation, variationKind: VariationKind) => {
@@ -1448,22 +1467,34 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           </div>
 
           <div ref={toneSectionRef} className="space-y-4 pt-5 border-t border-gray-200 mt-2 animate-fade-in">
-            <div className="flex justify-between items-center mb-2">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
               <span id={toneGroupLabelId} className="block font-semibold text-gray-800">Choose a Tone</span>
-              <button
-                ref={recentButtonRef}
-                type="button"
-                onClick={() => {
-                  prefetchDemandRadar();
-                  setIsHistoryModalOpen(true);
-                }}
-                {...getTranslatorCaptureAttributes('open_history')}
-                className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
-                aria-label="View History"
-              >
-                <HistoryIcon className="w-4 h-4" aria-hidden="true" />
-                <span>Recent</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {(inputValue.length > 0 || translations.length > 0 || Boolean(error) || isLoading || isGeneratingMore || Boolean(activeRunSnapshot) || Boolean(submittedRadarText)) && (
+                  <button
+                    type="button"
+                    onClick={handleResetWorkspace}
+                    className="flex items-center space-x-1 px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
+                  >
+                    <RefreshIcon className="w-4 h-4" aria-hidden="true" />
+                    <span>Start fresh</span>
+                  </button>
+                )}
+                <button
+                  ref={recentButtonRef}
+                  type="button"
+                  onClick={() => {
+                    prefetchDemandRadar();
+                    setIsHistoryModalOpen(true);
+                  }}
+                  {...getTranslatorCaptureAttributes('open_history')}
+                  className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
+                  aria-label="View History"
+                >
+                  <HistoryIcon className="w-4 h-4" aria-hidden="true" />
+                  <span>Recent</span>
+                </button>
+              </div>
             </div>
 
             <div
@@ -1797,7 +1828,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         panelClassName="relative w-full bg-white rounded-3xl shadow-2xl p-8 text-center"
       >
         <h2 id={clearConfirmTitleId} className="text-xl font-bold text-gray-900">Are you sure?</h2>
-        <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations.</p>
+        <p id={clearConfirmDescriptionId} className="text-gray-600 mt-2">This will permanently delete your saved translations and clear your current workspace.</p>
         <div className="mt-6 flex justify-center space-x-3">
           <button
             ref={clearConfirmCancelRef}
@@ -1887,6 +1918,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
                     >
                       Revert
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetWorkspace}
+                      className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                    >
+                      Start fresh
                     </button>
                   </div>
                 </div>

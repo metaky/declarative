@@ -103,6 +103,10 @@ test('Translator wires live announcements for all primary feedback states withou
   // Share link copy confirmation
   assert.match(source, /announcePolite\('Link copied to clipboard\.'\);/);
 
+  // Workspace reset and clear history confirmations
+  assert.match(source, /announcePolite\('Workspace cleared\. Ready for a new statement\.'\);/);
+  assert.match(source, /announcePolite\('Cleared saved history and current workspace\.'\);/);
+
   // Character limit milestones at 800, 900, 950, 1000
   assert.match(source, /const CHAR_LIMIT_MILESTONES = \[800, 900, 950, 1000\] as const;/);
 

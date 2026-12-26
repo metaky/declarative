@@ -181,13 +181,27 @@ export function injectRouteHtml(
   return withHead.replace(ROOT_OUTLET_REGEX, () => `<div id="root">${renderedAppHtml}</div>`);
 }
 
-export function generateSitemapXml(routes = ROUTES) {
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const DEFAULT_SITEMAP_LASTMOD = '2026-12-26';
+
+export function generateSitemapXml(
+  routes = ROUTES,
+  { fallbackLastModified = DEFAULT_SITEMAP_LASTMOD } = {}
+) {
+  const safeFallback =
+    typeof fallbackLastModified === 'string' && ISO_DATE_REGEX.test(fallbackLastModified)
+      ? fallbackLastModified
+      : DEFAULT_SITEMAP_LASTMOD;
+
   const urls = routes
     .filter((route) => route.includeInSitemap && route.canonicalUrl)
-    .map(
-      (route) =>
-        `  <url>\n    <loc>${escapeXml(route.canonicalUrl)}</loc>\n  </url>`
-    );
+    .map((route) => {
+      const lastmod =
+        typeof route.lastModified === 'string' && ISO_DATE_REGEX.test(route.lastModified)
+          ? route.lastModified
+          : safeFallback;
+      return `  <url>\n    <loc>${escapeXml(route.canonicalUrl)}</loc>\n    <lastmod>${escapeXml(lastmod)}</lastmod>\n  </url>`;
+    });
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
