@@ -73,6 +73,10 @@ export function createDemandRadarSessionAnalyzer({
     const trimmed = targetText.trim();
     if (!trimmed) return [];
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return [];
+    }
+
     // Only invoke the AI fallback when the deterministic syntactic engine found no flags
     // and not every clause already has positive declarative markers.
     const baseline = scanDemand(trimmed);

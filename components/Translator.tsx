@@ -19,7 +19,7 @@ import {
   buildVariationCompletedProps,
   buildVariationRequestedProps,
 } from '../services/translatorTelemetry';
-import { getTranslationErrorType, type TranslationErrorType } from '../services/networkErrors';
+import { getTranslationErrorType, OFFLINE_TRANSLATION_MESSAGE, type TranslationErrorType } from '../services/networkErrors';
 import {
   applyVariationStateWithAbortRecovery,
   cloneTranslations,
@@ -32,7 +32,8 @@ import {
   tagTranslationsWithBatchOrigin,
 } from '../services/translationUtils';
 import type { ActiveRunSnapshot, HistoryEntryInput, HistoryItem, Translation, TranslationBatchOrigin, VariationCache, VariationKind, VariationPanelState } from '../types';
-import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon, RefreshIcon } from './icons/Icons';
+import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon, BalanceScaleIcon, StarIcon, HistoryIcon, TrashIcon, CloseIcon, ShareIcon, QuestionMarkCircleIcon, CloudOffIcon, RefreshIcon } from './icons/Icons';
+import { AppLink } from './AppLink';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
 import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
@@ -48,6 +49,7 @@ import {
 } from '../hooks/useDemandRadar';
 import { useTranslatorState } from '../hooks/useTranslatorState';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { ModalDialog } from './ModalDialog';
 import { PrimaryButton } from './ui/PrimaryButton';
 import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
@@ -419,6 +421,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
+  const isOnline = useOnlineStatus();
   const historyTitleId = useId();
   const historyDescriptionId = useId();
   const clearConfirmTitleId = useId();
@@ -466,6 +469,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   useEffect(() => {
     setRecentInterests(readRecentInterests());
   }, []);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    if (error === OFFLINE_TRANSLATION_MESSAGE) {
+      setError(null);
+    }
+    setVariationStates((previous) => {
+      let changed = false;
+      const next: Record<string, VariationPanelState> = {};
+      for (const [key, state] of Object.entries(previous) as [string, VariationPanelState][]) {
+        if (state.error === OFFLINE_TRANSLATION_MESSAGE) {
+          changed = true;
+          next[key] = { ...state, error: null };
+        } else {
+          next[key] = state;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [error, isOnline, setError, setVariationStates]);
 
   useEffect(() => {
     if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
@@ -786,7 +809,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, []);
 
   const handleTranslate = useCallback(async (trigger: 'button' | 'enter_key' | 'sticky_button' = 'button') => {
-    if (!getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
+    if (!isOnline || !getCurrentRequestText() || isLoading || isInterestBasedMissingInterest) return;
 
     prefetchDemandRadar();
     onTranslationSubmit?.();
@@ -934,13 +957,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsLoading(false);
       }
     }
-  }, [activeRunIdRef, activeTranslateRequestRef, analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, setActiveRunSnapshot, setError, setIsGeneratingMore, setIsLoading, setLoadingMessage, setPreviousSubmission, setSubmittedRadarText, setTranslations, submittedRadarText, tone, translationsRef, useFewerWords]);
+  }, [activeRunIdRef, activeTranslateRequestRef, analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, isOnline, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, setActiveRunSnapshot, setError, setIsGeneratingMore, setIsLoading, setLoadingMessage, setPreviousSubmission, setSubmittedRadarText, setTranslations, submittedRadarText, tone, translationsRef, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
-  const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing);
+  const canGenerateMore = Boolean(isOnline && activeRunSnapshot && activeRunSnapshot.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing);
 
   const handleGenerateMore = useCallback(async () => {
-    if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
+    if (!isOnline || !activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
 
     const runSnapshot = activeRunSnapshot;
     const baseTranslations = translationsRef.current;
@@ -1051,7 +1074,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, isOnline, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -1204,6 +1227,22 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       return;
     }
 
+    if (!isOnline) {
+      setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+        previous,
+        abortedSourceId,
+        item.id,
+        {
+          selectedKind: variationKind,
+          displayKind: previousState?.displayKind,
+          pendingKind: undefined,
+          isLoading: false,
+          error: OFFLINE_TRANSLATION_MESSAGE,
+        }
+      ));
+      return;
+    }
+
     const controller = new AbortController();
     const requestId = activeVariationRequestRef.current.requestId + 1;
 
@@ -1341,7 +1380,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }));
       activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
-  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
+  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, isOnline, saveRunState, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(activeRunSnapshot?.useFewerWords ?? useFewerWords);
   const liveControls = {
@@ -1354,7 +1393,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const staleRunSummary = isResultsStale && activeRunSnapshot
     ? formatStaleRunSummary(activeRunSnapshot, liveControls)
     : '';
-  const canSubmitInitialTranslation = Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
+  const canSubmitInitialTranslation = isOnline && Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
+  const isOfflineError = error === OFFLINE_TRANSLATION_MESSAGE;
   const shouldMountStickySubmit = Boolean(inputValue.trim()) && (translations.length === 0 || isResultsStale);
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
   const interestGuidanceId = 'interest-based-guidance';
@@ -1442,6 +1482,51 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 {prompt.label}
               </button>
             ))}
+          </div>
+
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="offline-status-banner"
+            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+              isOnline ? 'grid-rows-[0fr] opacity-0 pointer-events-none !mt-0' : 'grid-rows-[1fr] opacity-100'
+            }`}
+          >
+            <div className="overflow-hidden min-h-0">
+              {!isOnline && (
+                <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 p-3.5">
+                  <div className="flex items-start gap-2.5">
+                    <CloudOffIcon className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-amber-950 leading-snug">
+                        You&apos;re offline
+                      </p>
+                      <p className="text-xs text-amber-900/90 leading-relaxed mt-0.5">
+                        New AI translations need a connection. Your saved tools still work offline.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            prefetchDemandRadar();
+                            setIsHistoryModalOpen(true);
+                          }}
+                          className="inline-flex items-center px-2.5 sm:px-3 py-1 rounded-full bg-white border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-1"
+                        >
+                          Recent Translations
+                        </button>
+                        <AppLink
+                          href="/learn"
+                          className="inline-flex items-center px-2.5 sm:px-3 py-1 rounded-full bg-white border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-1"
+                        >
+                          Open Practice
+                        </AppLink>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           <div ref={toneSectionRef} className="space-y-4 pt-5 border-t border-gray-200 mt-2 animate-fade-in">
@@ -1700,7 +1785,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
-              {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
+              {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
             </PrimaryButton>
           </div>
         </div>
@@ -1859,6 +1944,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
           {error && (
             <div className="w-full p-4 bg-red-100 border border-red-300 text-red-800 rounded-xl">
               <p><span className="font-bold">Oops!</span> {error}</p>
+              {isOfflineError && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      prefetchDemandRadar();
+                      setIsHistoryModalOpen(true);
+                    }}
+                    className="inline-flex items-center px-3 py-1 rounded-full bg-white border border-red-200 text-red-900 text-xs font-semibold hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+                  >
+                    Recent Translations
+                  </button>
+                  <AppLink
+                    href="/learn"
+                    className="inline-flex items-center px-3 py-1 rounded-full bg-white border border-red-200 text-red-900 text-xs font-semibold hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+                  >
+                    Open Practice
+                  </AppLink>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1888,7 +1993,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
                       className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
                     >
-                      Update ideas
+                      {!isOnline ? 'Offline (needs connection)' : 'Update ideas'}
                     </PrimaryButton>
                     <button
                       type="button"
@@ -1938,7 +2043,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               {...getTranslatorCaptureAttributes('get_more_ideas')}
               className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
             >
-              {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
+              {!isOnline ? 'Offline (needs connection)' : isGeneratingMore ? 'Generating...' : 'Get more ideas'}
             </button>
             <button
               type="button"
@@ -1974,7 +2079,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
             className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
-            {isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
+            {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
           </PrimaryButton>
         </div>
       )}
