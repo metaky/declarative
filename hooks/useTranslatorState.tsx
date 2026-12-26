@@ -253,10 +253,6 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     return ensureAnalyzer().analyzeSubmittedText(targetText);
   }, [ensureAnalyzer]);
 
-  const prewarmChallengeToken = useCallback(async (): Promise<string | null> => {
-    return ensureAnalyzer().prewarmChallengeToken();
-  }, [ensureAnalyzer]);
-
   const ignoreSignal = useCallback((signal: DemandSignal) => {
     const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
     setIgnoredKeys((prev) => {
@@ -408,7 +404,6 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     ignoreSignal,
     clearIgnored,
     analyzeSubmittedText,
-    prewarmChallengeToken,
   }), [
     ignoredKeys,
     aiSignalsByText,
@@ -416,7 +411,6 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     ignoreSignal,
     clearIgnored,
     analyzeSubmittedText,
-    prewarmChallengeToken,
   ]);
 
   return { translatorValue, demandRadarValue };

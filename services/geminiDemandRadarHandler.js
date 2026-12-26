@@ -429,12 +429,9 @@ export function createGeminiDemandRadarHandler({
         return res.json({ signals: [] });
       }
 
-      const signals = mapPhraseItemsToSignals(validatedItems, text);
-      res.json({ signals });
-      void writeCache(cacheKey, normalizedText, validatedItems).catch((error) => {
-        emitCacheError('set', error);
-      });
-      return;
+      await writeCache(cacheKey, normalizedText, validatedItems);
+
+      return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
     } catch {
       // Fail gracefully so client-side syntactic signals still display without interruption
       markBypassCacheHeader(res);

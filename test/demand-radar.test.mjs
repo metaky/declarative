@@ -757,9 +757,6 @@ test('Demand Radar handler - Fails open to Gemini when Redis get or set throws',
   assert.equal(geminiCalls, 1);
   assert.equal(res.body.signals.length, 1);
   assert.equal(res.body.signals[0].phrase, 'before we leave');
-
-  // writeCache runs asynchronously after res.json; allow background rejection to settle
-  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(
     loggedErrors.map((entry) => entry.op),
     ['get', 'set']
@@ -819,9 +816,6 @@ test('Demand Radar handler - Bounds Redis get/set latency with cacheTimeoutMs an
     assert.equal(res.body.signals.length, 1);
     assert.equal(res.body.signals[0].phrase, 'before dinner');
     assert.ok(elapsedMs < 500, `Expected bounded Redis timeout, took ${elapsedMs}ms`);
-
-    // Allow background writeCache timeout (20ms) to fire and emit its sanitized log
-    await new Promise((resolve) => setTimeout(resolve, 40));
 
     assert.equal(logged.length, 2);
     const parsedGet = JSON.parse(logged[0]);
@@ -1957,17 +1951,23 @@ test('Demand Radar handler - Curly apostrophes match Gemini ASCII apostrophes wi
   );
 });
 
-test('Demand Radar handler - Returns res.json immediately without awaiting slow Redis writeCache', async () => {
+test('Demand Radar handler - Awaits bounded writeCache before sending res.json and fails open on slow Redis', async () => {
   let resolveRedisSet;
-  let redisSetStarted = false;
+  let redisSetCompleted = false;
+  let resJsonCalledAt = null;
+  let redisResolvedAt = null;
+
   const slowWriteRedis = {
     async get() {
       return null;
     },
     set() {
-      redisSetStarted = true;
       return new Promise((resolve) => {
-        resolveRedisSet = resolve;
+        resolveRedisSet = () => {
+          redisSetCompleted = true;
+          redisResolvedAt = Date.now();
+          resolve('OK');
+        };
       });
     },
   };
@@ -1995,61 +1995,33 @@ test('Demand Radar handler - Returns res.json immediately without awaiting slow 
   });
 
   const res = createMockRes();
-  const startedAt = Date.now();
-  await handler(
+  const originalJson = res.json.bind(res);
+  res.json = (payload) => {
+    resJsonCalledAt = Date.now();
+    return originalJson(payload);
+  };
+
+  const requestPromise = handler(
     { body: { text: 'It would be nice if the dishes were done before dinner' }, ip: '127.0.0.1' },
     res
   );
-  const elapsedMs = Date.now() - startedAt;
+
+  // Give the async handler a tick to reach await writeCache(...)
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(resJsonCalledAt, null, 'Expected handler to await writeCache before calling res.json');
+  assert.equal(redisSetCompleted, false);
+
+  resolveRedisSet();
+  await requestPromise;
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.signals.length, 1);
-  assert.equal(redisSetStarted, true, 'Expected writeCache to start in background');
-  assert.ok(elapsedMs < 100, `Expected handler to return immediately without awaiting writeCache, took ${elapsedMs}ms`);
-
-  // Clean up pending promise & timer
-  resolveRedisSet('OK');
-  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(redisSetCompleted, true);
+  assert.ok(resJsonCalledAt >= redisResolvedAt, 'Expected res.json to fire only after writeCache resolves');
 });
 
-test('useDemandRadar - prewarmChallengeToken consumes pre-warmed token once and isEligibleForAiPrewarm gates short and declarative drafts', async () => {
-  const { createDemandRadarSessionAnalyzer, isEligibleForAiPrewarm } = await loadUseDemandRadarModule();
-
-  // Short (< 6 words), deterministic, declarative, and non-English drafts must not pre-warm
-  assert.equal(isEligibleForAiPrewarm('Dishes before dinner'), false);
-  assert.equal(isEligibleForAiPrewarm('Put your shoes on right now please'), false);
-  assert.equal(isEligibleForAiPrewarm('Toothbrushes are waiting on the sink by the door.'), false);
-  assert.equal(isEligibleForAiPrewarm('Ruim je speelgoed op in je kamer'), false);
-  assert.equal(
-    isEligibleForAiPrewarm('It would be nice if the dishes were done before dinner'),
-    true
-  );
-
-  let challengeCalls = 0;
-  const capturedTokens = [];
-  const analyzer = createDemandRadarSessionAnalyzer({
-    fetchChallengeTokenFn: async () => {
-      challengeCalls += 1;
-      return `token-${challengeCalls}`;
-    },
-    fetchFn: async (_url, init) => {
-      capturedTokens.push(init.headers['X-Challenge-Id']);
-      return { ok: true, headers: new Headers(), json: async () => ({ signals: [] }) };
-    },
-  });
-
-  // Pre-warming once fetches token-1; duplicate prewarm reuses it
-  await analyzer.prewarmChallengeToken();
-  await analyzer.prewarmChallengeToken();
-  assert.equal(challengeCalls, 1);
-
-  // First analyzeSubmittedText consumes pre-warmed token-1 with zero extra /api/challenge calls
-  await analyzer.analyzeSubmittedText('It would be nice if the dishes were done before dinner');
-  assert.equal(challengeCalls, 1);
-  assert.deepEqual(capturedTokens, ['token-1']);
-
-  // Second distinct prompt fetches a fresh one-time token-2
-  await analyzer.analyzeSubmittedText('Backpacks belong near the hallway bench after school');
-  assert.equal(challengeCalls, 2);
-  assert.deepEqual(capturedTokens, ['token-1', 'token-2']);
+test('useDemandRadar keeps AI Demand Radar submit-only without typing-time pre-warming', async () => {
+  const source = await fs.readFile(path.join(ROOT_DIR, 'hooks/useDemandRadar.ts'), 'utf8');
+  assert.doesNotMatch(source, /prewarmChallengeToken|isEligibleForAiPrewarm|PREWARM_AI_RADAR_/);
+  assert.doesNotMatch(source, /useEffect\(\(\) => \{[\s\S]*?analyzeSubmittedText\(trimmed\)[\s\S]*?\}, \[debouncedText/);
 });
