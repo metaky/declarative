@@ -20,6 +20,7 @@ import type { PreviousSubmission } from '../services/rephraseTelemetry';
 import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
 import {
   VALID_TONE_NAMES,
+  clearTranslatorSessionState,
   loadTranslatorSessionState,
   saveTranslatorSessionState,
 } from '../services/translatorSessionStorage';
@@ -107,6 +108,7 @@ export interface TranslatorStateContextValue {
   activeMoreIdeasRequestRef: React.MutableRefObject<ActiveMoreIdeasRequest>;
   activeVariationRequestRef: React.MutableRefObject<ActiveVariationRequest>;
   prefillTranslator: (options: TranslatorPrefillOptions) => void;
+  resetWorkspace: () => void;
 }
 
 export const TranslatorStateContext = createContext<TranslatorStateContextValue | null>(null);
@@ -149,16 +151,28 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
   const activeVariationRequestRef = useRef<ActiveVariationRequest>(createIdleVariationRequest(0));
 
   const analyzerRef = useRef<ReturnType<typeof createDemandRadarSessionAnalyzer> | null>(null);
+  const ensureAnalyzer = useCallback(() => {
+    if (!analyzerRef.current) {
+      const analyzer = createDemandRadarSessionAnalyzer({
+        onResult: (trimmed, signals) => {
+          if (analyzerRef.current !== analyzer) return;
+          setAiSignalsByText((prev) => ({
+            ...prev,
+            [trimmed]: signals,
+          }));
+        },
+        onInFlightChange: (nextInFlight) => {
+          if (analyzerRef.current !== analyzer) return;
+          setInFlightTexts(nextInFlight);
+        },
+      });
+      analyzerRef.current = analyzer;
+    }
+    return analyzerRef.current;
+  }, []);
+
   if (enableSessionStorage && !analyzerRef.current) {
-    analyzerRef.current = createDemandRadarSessionAnalyzer({
-      onResult: (trimmed, signals) => {
-        setAiSignalsByText((prev) => ({
-          ...prev,
-          [trimmed]: signals,
-        }));
-      },
-      onInFlightChange: setInFlightTexts,
-    });
+    ensureAnalyzer();
   }
 
   // Hydrate persisted workspace state only on the client after mount to keep SSR deterministic.
@@ -236,19 +250,8 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
   }, []);
 
   const analyzeSubmittedText = useCallback(async (targetText: string): Promise<DemandSignal[]> => {
-    if (!analyzerRef.current) {
-      analyzerRef.current = createDemandRadarSessionAnalyzer({
-        onResult: (trimmed, signals) => {
-          setAiSignalsByText((prev) => ({
-            ...prev,
-            [trimmed]: signals,
-          }));
-        },
-        onInFlightChange: setInFlightTexts,
-      });
-    }
-    return analyzerRef.current.analyzeSubmittedText(targetText);
-  }, []);
+    return ensureAnalyzer().analyzeSubmittedText(targetText);
+  }, [ensureAnalyzer]);
 
   const ignoreSignal = useCallback((signal: DemandSignal) => {
     const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
@@ -295,6 +298,50 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     setPreviousSubmission(null);
   }, []);
 
+  const resetWorkspace = useCallback(() => {
+    activeMoreIdeasRequestRef.current.controller?.abort();
+    activeMoreIdeasRequestRef.current = {
+      controller: null,
+      requestId: activeMoreIdeasRequestRef.current.requestId + 1,
+    };
+
+    activeVariationRequestRef.current.controller?.abort();
+    activeVariationRequestRef.current = createIdleVariationRequest(
+      activeVariationRequestRef.current.requestId + 1
+    );
+
+    activeTranslateRequestRef.current.requestId += 1;
+
+    translationsRef.current = [];
+    activeRunIdRef.current = null;
+    setInputValue('');
+    setTranslations([]);
+    setActiveRunSnapshot(null);
+    setPreviousSubmission(null);
+    setVariationCache({});
+    setVariationStates({});
+    setSubmittedRadarText('');
+    setError(null);
+    setIsLoading(false);
+    setLoadingMessage(DEFAULT_LOADING_MESSAGE);
+    setIsGeneratingMore(false);
+    setTone(TONE_DEFINITIONS[0].name);
+    setInterest('');
+    setUseFewerWords(false);
+    setIgnoredKeys(new Set());
+    setAiSignalsByText({});
+    setInFlightTexts(new Set());
+
+    if (analyzerRef.current) {
+      analyzerRef.current.sessionCache.clear();
+      analyzerRef.current = null;
+    }
+
+    if (enableSessionStorage) {
+      clearTranslatorSessionState();
+    }
+  }, [enableSessionStorage]);
+
   const translatorValue = useMemo<TranslatorStateContextValue>(() => ({
     inputValue,
     setInputValue,
@@ -330,6 +377,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     activeMoreIdeasRequestRef,
     activeVariationRequestRef,
     prefillTranslator,
+    resetWorkspace,
   }), [
     inputValue,
     translations,
@@ -346,6 +394,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     submittedRadarText,
     previousSubmission,
     prefillTranslator,
+    resetWorkspace,
   ]);
 
   const demandRadarValue = useMemo<DemandRadarContextValue>(() => ({

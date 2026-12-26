@@ -155,9 +155,15 @@ export const loadHistoryEntries = (): HistoryItem[] => {
 
 export const saveHistoryEntries = (entries: HistoryItem[]) => {
   try {
+    const normalizedEntries = normalizeHistoryEntries(entries);
+    if (normalizedEntries.length === 0) {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+      return;
+    }
+
     const payload: HistoryStoragePayload = {
       version: HISTORY_STORAGE_VERSION,
-      entries: normalizeHistoryEntries(entries),
+      entries: normalizedEntries,
     };
 
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(payload));

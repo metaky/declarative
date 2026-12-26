@@ -1,0 +1,79 @@
+name: PR Queue Triage
+
+on:
+  pull_request:
+    types:
+      - opened
+      - ready_for_review
+  workflow_dispatch:
+    inputs:
+      skip_debounce:
+        description: 'Skip the 10-minute debounce window'
+        required: false
+        default: true
+        type: boolean
+      force_re_review:
+        description: 'Re-review PRs even if their head SHA was already triaged'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: read
+
+concurrency:
+  group: pr-queue-triage
+  cancel-in-progress: true
+
+jobs:
+  triage:
+    name: PR Queue Triage
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Check triage script availability on main
+        id: script_check
+        run: |
+          if [ -f scripts/pr-queue-triage.mjs ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## PR Queue Triage Skipped"
+              echo ""
+              echo "Skipping because \`scripts/pr-queue-triage.mjs\` is not yet present on \`main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Wait 10-minute debounce window for batched PRs
+        if: steps.script_check.outputs.exists == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.skip_debounce == false))
+        run: sleep 600
+
+      - name: Setup Node.js
+        if: steps.script_check.outputs.exists == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+
+      - name: Install dependencies
+        if: steps.script_check.outputs.exists == 'true'
+        run: npm ci
+
+      - name: Run batch-aware PR queue triage
+        if: steps.script_check.outputs.exists == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FORCE_RE_REVIEW: ${{ inputs.force_re_review || 'false' }}
+        run: node scripts/pr-queue-triage.mjs
