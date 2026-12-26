@@ -826,6 +826,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       !Object.hasOwn(aiSignalsByTextRef.current, requestText)
     ) {
       const resolvedAiSignals = await waitForAiDemandSignals(analyzeSubmittedText(requestText));
+      if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+        return;
+      }
       if (resolvedAiSignals.length > 0) {
         aiSignalsByTextRef.current = {
           ...aiSignalsByTextRef.current,
