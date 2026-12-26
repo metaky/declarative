@@ -7,15 +7,22 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
 
 import {
   CANONICAL_ORIGIN,
+  DEFAULT_OG_IMAGE,
   NOT_FOUND_ROUTE,
   ROUTES,
+  ROUTES_BY_ID,
   matchRouteByPath,
   normalizePathname,
 } from '../constants/routeManifest.js';
-import { buildRouteHeadMarkup, getRouteJsonLd } from '../constants/routeSeoSchemas.js';
+import {
+  buildRouteHeadMarkup,
+  getRouteJsonLd,
+  serializeJsonLd,
+} from '../constants/routeSeoSchemas.js';
 import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
 import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';
@@ -158,6 +165,7 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   const notFoundHead = buildRouteHeadMarkup(NOT_FOUND_ROUTE);
   assert.ok(notFoundHead.includes('<meta name="robots" content="noindex, follow" />'));
   assert.equal(notFoundHead.includes('<link rel="canonical"'), false);
+  assert.equal(notFoundHead.includes('application/ld+json'), false);
   assert.ok(
     notFoundHead.includes(
       `<link rel="alternate" type="text/plain" href="${CANONICAL_ORIGIN}/llms.txt" title="LLMs.txt" />`
@@ -165,6 +173,11 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   );
 
   for (const route of ROUTES) {
+    assert.match(
+      route.lastModified ?? '',
+      /^\d{4}-\d{2}-\d{2}$/,
+      `Route ${route.path} must define an ISO YYYY-MM-DD lastModified date`
+    );
     const headMarkup = buildRouteHeadMarkup(route);
     assert.ok(
       headMarkup.includes(
@@ -177,9 +190,159 @@ test('routeManifest helpers normalize paths, match routes, and build head markup
   const sitemap = generateSitemapXml(ROUTES);
   for (const route of ROUTES) {
     assert.ok(sitemap.includes(`<loc>${route.canonicalUrl}</loc>`));
+    assert.ok(
+      sitemap.includes(
+        `<url>\n    <loc>${route.canonicalUrl}</loc>\n    <lastmod>${route.lastModified}</lastmod>\n  </url>`
+      ),
+      `sitemap.xml missing valid <lastmod> for ${route.canonicalUrl}`
+    );
   }
   assert.equal(sitemap.includes('#/'), false);
-  assert.equal(sitemap.includes('<lastmod>'), false);
+  const lastmodMatches = [...sitemap.matchAll(/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/g)];
+  assert.equal(lastmodMatches.length, ROUTES.length);
+
+  // Fallback lastmod date applies when a route omits lastModified
+  const fallbackSitemap = generateSitemapXml(
+    [{ ...ROUTES_BY_ID.translator, lastModified: undefined }],
+    { fallbackLastModified: '2026-06-15' }
+  );
+  assert.ok(
+    fallbackSitemap.includes(
+      `<url>\n    <loc>${ROUTES_BY_ID.translator.canonicalUrl}</loc>\n    <lastmod>2026-06-15</lastmod>\n  </url>`
+    )
+  );
+});
+
+test('enriched / and /learn JSON-LD schemas and client-side syncJsonLdScript behave cleanly', async () => {
+  const extractJsonLd = (headMarkup) => {
+    const match = headMarkup.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/i);
+    assert.ok(match, 'Expected <script type="application/ld+json"> in head markup');
+    return JSON.parse(match[1]);
+  };
+
+  // Home (/) WebApplication node includes screenshot and visible featureList
+  const homeGraph = extractJsonLd(buildRouteHeadMarkup(ROUTES_BY_ID.translator))['@graph'];
+  const webAppNode = homeGraph.find((node) => node['@type'] === 'WebApplication');
+  assert.ok(webAppNode, 'Expected WebApplication node in / JSON-LD');
+  assert.equal(webAppNode.screenshot, DEFAULT_OG_IMAGE);
+  assert.ok(Array.isArray(webAppNode.featureList) && webAppNode.featureList.length >= 3);
+  assert.ok(
+    webAppNode.featureList.some((item) => /declarative/i.test(item)),
+    'WebApplication.featureList should include declarative translation'
+  );
+  assert.ok(
+    webAppNode.featureList.some((item) => /tone/i.test(item)),
+    'WebApplication.featureList should include tone selection'
+  );
+  assert.ok(
+    webAppNode.featureList.some((item) => /fewer words/i.test(item)),
+    'WebApplication.featureList should include Fewer Words toggle'
+  );
+
+  // /learn Article, DefinedTerm, and FAQPage nodes match visible LearningHub explainer copy
+  const learnGraph = extractJsonLd(buildRouteHeadMarkup(ROUTES_BY_ID.learn))['@graph'];
+  const articleNode = learnGraph.find((node) => node['@type'] === 'Article');
+  assert.ok(articleNode, 'Expected Article node in /learn JSON-LD');
+  assert.match(articleNode.datePublished, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(articleNode.dateModified, ROUTES_BY_ID.learn.lastModified);
+  assert.equal(articleNode.image, DEFAULT_OG_IMAGE);
+  assert.deepEqual(articleNode.mainEntityOfPage, {
+    '@type': 'WebPage',
+    '@id': `${CANONICAL_ORIGIN}/learn`,
+  });
+
+  const definedTermNode = learnGraph.find((node) => node['@type'] === 'DefinedTerm');
+  assert.ok(definedTermNode, 'Expected DefinedTerm node in /learn JSON-LD');
+  assert.equal(definedTermNode.name, 'Declarative Language');
+  assert.ok(definedTermNode.description.length > 30);
+
+  const learnFaqNode = learnGraph.find((node) => node['@type'] === 'FAQPage');
+  assert.ok(learnFaqNode, 'Expected FAQPage node in /learn JSON-LD');
+  assert.ok(Array.isArray(learnFaqNode.mainEntity) && learnFaqNode.mainEntity.length >= 2);
+  const learningHubSource = await fs.readFile(
+    path.join(ROOT_DIR, 'components', 'LearningHub.tsx'),
+    'utf8'
+  );
+  const normalizedLearningHubText = learningHubSource
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ');
+  for (const question of learnFaqNode.mainEntity) {
+    assert.equal(question['@type'], 'Question');
+    assert.equal(question.acceptedAnswer?.['@type'], 'Answer');
+    assert.ok(
+      normalizedLearningHubText.includes(question.acceptedAnswer.text),
+      `Expected /learn FAQPage answer to match visible LearningHub copy: ${question.acceptedAnswer.text}`
+    );
+  }
+
+  // Client-side syncJsonLdScript create, update, dedupe, and removal behavior
+  const vite = await createServer({
+    root: ROOT_DIR,
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+    appType: 'custom',
+  });
+  const previousDocument = globalThis.document;
+
+  try {
+    const { syncJsonLdScript } = await vite.ssrLoadModule('/hooks/useSEO.ts');
+
+    const headChildren = [];
+    const makeScriptNode = (initialText = '') => {
+      const node = {
+        tagName: 'SCRIPT',
+        type: 'application/ld+json',
+        textContent: initialText,
+        remove() {
+          const idx = headChildren.indexOf(node);
+          if (idx !== -1) headChildren.splice(idx, 1);
+        },
+      };
+      return node;
+    };
+
+    globalThis.document = {
+      head: {
+        appendChild(node) {
+          headChildren.push(node);
+          return node;
+        },
+      },
+      createElement(tag) {
+        assert.equal(tag, 'script');
+        return makeScriptNode();
+      },
+      querySelectorAll(selector) {
+        assert.equal(selector, 'script[type="application/ld+json"]');
+        return headChildren.filter((el) => el.type === 'application/ld+json');
+      },
+    };
+
+    // 1. Creates a single JSON-LD script when none exists
+    const homeJsonLd = getRouteJsonLd('translator');
+    syncJsonLdScript(homeJsonLd, serializeJsonLd);
+    assert.equal(headChildren.length, 1);
+    assert.equal(headChildren[0].textContent, serializeJsonLd(homeJsonLd));
+
+    // 2. Updates existing script in place and removes duplicate script nodes
+    headChildren.push(makeScriptNode('{"stale":true}'));
+    assert.equal(headChildren.length, 2);
+    const learnJsonLd = getRouteJsonLd('learn');
+    syncJsonLdScript(learnJsonLd, serializeJsonLd);
+    assert.equal(headChildren.length, 1);
+    assert.equal(headChildren[0].textContent, serializeJsonLd(learnJsonLd));
+
+    // 3. Removes all JSON-LD script nodes when route jsonLd is null (/404)
+    syncJsonLdScript(null, serializeJsonLd);
+    assert.equal(headChildren.length, 0);
+  } finally {
+    if (previousDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = previousDocument;
+    }
+    await vite.close();
+  }
 });
 
 test('llms.txt and llms-full.txt generators follow llmstxt.org format, stay in sync with routes, and avoid keyword stuffing', async () => {
@@ -410,6 +573,7 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     assert.ok(notFound.body.includes('<meta name="robots" content="noindex, follow" />'));
     assert.ok(notFound.body.includes('Page not found'));
     assert.equal(notFound.body.includes('<link rel="canonical"'), false);
+    assert.equal(notFound.body.includes('application/ld+json'), false);
 
     // Discovery files: sitemap.xml, robots.txt, llms.txt
     const sitemapRes = await requestHttp(port, '/sitemap.xml');
@@ -418,6 +582,7 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     assert.equal(sitemapRes.body.includes('#/'), false);
     for (const route of ROUTES) {
       assert.ok(sitemapRes.body.includes(`<loc>${CANONICAL_ORIGIN}${route.path}</loc>`));
+      assert.ok(sitemapRes.body.includes(`<lastmod>${route.lastModified}</lastmod>`));
     }
 
     const robotsRes = await requestHttp(port, '/robots.txt');

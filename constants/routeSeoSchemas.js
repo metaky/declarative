@@ -1,8 +1,9 @@
-import { buildHomepageFaqJsonLd } from './homepageFaq.js';
+import { HOMEPAGE_FAQ_ITEMS } from './homepageFaq.js';
 import {
   CANONICAL_ORIGIN,
   DEFAULT_OG_IMAGE,
   DEFAULT_OG_IMAGE_ALT,
+  ROUTES_BY_ID,
   SITE_NAME,
 } from './routeManifest.js';
 
@@ -11,6 +12,20 @@ const PUBLISHER_PERSON = {
   name: 'Kyle Wegner',
   url: 'https://www.kylewegner.com/',
 };
+
+function buildFaqPageNode(items) {
+  return {
+    '@type': 'FAQPage',
+    mainEntity: items.map(({ question, answer }) => ({
+      '@type': 'Question',
+      name: question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: answer,
+      },
+    })),
+  };
+}
 
 function buildBreadcrumbList(items) {
   return {
@@ -45,6 +60,12 @@ export const ROUTE_JSON_LD_BY_ID = {
         isAccessibleForFree: true,
         description:
           'Turn everyday demands into calm, declarative language for PDA and neurodivergent communication.',
+        screenshot: DEFAULT_OG_IMAGE,
+        featureList: [
+          'Declarative language translation for everyday demands',
+          'Tone selection across Default, Straightforward, Humorous, Equalizing, and Interest Based styles',
+          'Fewer Words toggle for concise, lower-demand phrasing',
+        ],
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -52,7 +73,7 @@ export const ROUTE_JSON_LD_BY_ID = {
         },
         author: PUBLISHER_PERSON,
       },
-      buildHomepageFaqJsonLd(),
+      buildFaqPageNode(HOMEPAGE_FAQ_ITEMS),
     ],
   },
   learn: {
@@ -65,9 +86,43 @@ export const ROUTE_JSON_LD_BY_ID = {
         description:
           'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
         url: `${CANONICAL_ORIGIN}/learn`,
-        mainEntityOfPage: `${CANONICAL_ORIGIN}/learn`,
+        mainEntityOfPage: {
+          '@type': 'WebPage',
+          '@id': `${CANONICAL_ORIGIN}/learn`,
+        },
+        image: DEFAULT_OG_IMAGE,
+        datePublished: '2026-03-05',
+        dateModified: ROUTES_BY_ID.learn.lastModified,
         author: PUBLISHER_PERSON,
         publisher: PUBLISHER_PERSON,
+      },
+      {
+        '@type': 'DefinedTerm',
+        name: 'Declarative Language',
+        description:
+          'Communication that shares calm information and observations instead of issuing commands so the nervous system stays out of defense mode and in a state of safety and connection.',
+        url: `${CANONICAL_ORIGIN}/learn#core-science`,
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: [
+          {
+            '@type': 'Question',
+            name: 'Why do direct demands trigger pushback for a PDA brain?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: 'For a PDA brain, a direct demand (like "Put on your shoes") isn\'t just annoying - it\'s perceived as a threat to autonomy. The amygdala activates the fight, flight, or freeze response before the child even processes the request.',
+            },
+          },
+          {
+            '@type': 'Question',
+            name: 'How does declarative language create safety?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: 'Declarative language bypasses this threat detection. By stating an observation ("I see shoes by the door") instead of a command, we remove the pressure. This keeps the nervous system in a state of safety and connection.',
+            },
+          },
+        ],
       },
       buildBreadcrumbList([
         { name: 'Translator', url: `${CANONICAL_ORIGIN}/` },
@@ -180,7 +235,7 @@ function escapeHtmlText(value) {
     .replace(/>/g, '&gt;');
 }
 
-function serializeJsonLd(jsonLd) {
+export function serializeJsonLd(jsonLd) {
   return JSON.stringify(jsonLd).replace(/</g, '\\u003c');
 }
 
