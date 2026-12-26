@@ -18,6 +18,7 @@ export const ROUTES = [
     description:
       'Turn everyday demands into calm, declarative language for PDA and neurodivergent communication. Built by the neurodiverse community, for the community.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
   {
     id: 'learn',
@@ -32,6 +33,7 @@ export const ROUTES = [
     description:
       'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
   {
     id: 'other-tools',
@@ -46,6 +48,7 @@ export const ROUTES = [
     description:
       'Free PDA school advocacy tools for IEPs, 504 plans, and behavior incident reports, plus guides connecting low-demand phrasing from home to school.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
   {
     id: 'support',
@@ -60,6 +63,7 @@ export const ROUTES = [
     description:
       'Support the ongoing development of declarative language tools and resources for the PDA and neurodiverse community.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
   {
     id: 'privacy',
@@ -73,6 +77,7 @@ export const ROUTES = [
     title: 'Privacy Policy | Declarative Language Tool',
     description: 'Privacy policy for the Declarative Language Tool.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
   {
     id: 'terms',
@@ -86,6 +91,7 @@ export const ROUTES = [
     title: 'Terms of Service | Declarative Language Tool',
     description: 'Terms of service for the Declarative Language Tool.',
     includeInSitemap: true,
+    lastModified: '2026-12-26',
   },
 ];
 

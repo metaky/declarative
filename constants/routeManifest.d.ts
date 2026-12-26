@@ -21,6 +21,7 @@ export interface RouteConfig {
   title: string;
   description: string;
   includeInSitemap: boolean;
+  lastModified?: string;
 }
 
 export const CANONICAL_ORIGIN: string;
