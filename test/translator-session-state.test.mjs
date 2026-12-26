@@ -588,3 +588,125 @@ test('useTranslatorState hydrates and persists previousSubmission alongside work
   assert.match(saveBlock[0], /\bpreviousSubmission,/);
 });
 
+test('resetWorkspace aborts active requests, clears all 12 persisted fields, Demand Radar caches, and sessionStorage without touching localStorage', async () => {
+  const providerSource = await fs.readFile(
+    path.join(ROOT_DIR, 'hooks/useTranslatorState.tsx'),
+    'utf8'
+  );
+
+  assert.match(providerSource, /resetWorkspace:\s*\(\)\s*=>\s*void;/);
+  const fnMatch = providerSource.match(/const resetWorkspace = useCallback\(([\s\S]*?)\n  \}, \[enableSessionStorage\]\);/);
+  assert.ok(fnMatch, 'Expected resetWorkspace useCallback in hooks/useTranslatorState.tsx');
+  const body = fnMatch[1];
+
+  // Aborts in-flight requests and increments translate request ID
+  assert.match(body, /activeMoreIdeasRequestRef\.current\.controller\?\.abort\(\)/);
+  assert.match(body, /activeVariationRequestRef\.current\.controller\?\.abort\(\)/);
+  assert.match(body, /createIdleVariationRequest\(/);
+  assert.match(body, /activeTranslateRequestRef\.current\.requestId \+= 1/);
+
+  // Clears all 12 persisted workspace fields
+  assert.match(body, /setInputValue\(''\)/);
+  assert.match(body, /translationsRef\.current = \[\]/);
+  assert.match(body, /setTranslations\(\[\]\)/);
+  assert.match(body, /setTone\(TONE_DEFINITIONS\[0\]\.name\)/);
+  assert.match(body, /setInterest\(''\)/);
+  assert.match(body, /setUseFewerWords\(false\)/);
+  assert.match(body, /activeRunIdRef\.current = null/);
+  assert.match(body, /setActiveRunSnapshot\(null\)/);
+  assert.match(body, /setPreviousSubmission\(null\)/);
+  assert.match(body, /setVariationCache\(\{\}\)/);
+  assert.match(body, /setVariationStates\(\{\}\)/);
+  assert.match(body, /setSubmittedRadarText\(''\)/);
+  assert.match(body, /setIgnoredKeys\(new Set\(\)\)/);
+  assert.match(body, /setAiSignalsByText\(\{\}\)/);
+
+  // Clears transient state and Demand Radar caches
+  assert.match(body, /setError\(null\)/);
+  assert.match(body, /setIsLoading\(false\)/);
+  assert.match(body, /setIsGeneratingMore\(false\)/);
+  assert.match(body, /setInFlightTexts\(new Set\(\)\)/);
+  assert.match(body, /analyzerRef\.current\.sessionCache\.clear\(\)/);
+
+  // Clears sessionStorage and never touches localStorage or unrelated preferences
+  assert.match(body, /clearTranslatorSessionState\(\)/);
+  assert.doesNotMatch(body, /clearHistoryEntries|translationHistory|localStorage|onboarding|donation|opt_out/);
+});
+
+test('clearTranslatorSessionState followed by default state persistence never re-writes an empty payload to sessionStorage', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    let setItemCalls = 0;
+    const baseStorage = createMemoryStorage();
+    const spyStorage = {
+      ...baseStorage,
+      setItem(key, value) {
+        setItemCalls += 1;
+        baseStorage.setItem(key, value);
+      },
+    };
+
+    await withMockSessionStorage(spyStorage, async () => {
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        inputValue: 'Sensitive caregiver statement',
+        translations: [{ id: 't-1', translation: 'I see shoes by the door.' }],
+        submittedRadarText: 'Sensitive caregiver statement',
+        ignoredKeys: ['imperative:put on'],
+        aiSignalsByText: {
+          'Sensitive caregiver statement': [
+            {
+              id: 'ai-1',
+              start: 0,
+              end: 9,
+              phrase: 'Sensitive',
+              category: 'urgency',
+              severity: 'mild',
+              note: 'Note',
+            },
+          ],
+        },
+      });
+      assert.equal(setItemCalls, 1);
+      assert.ok(spyStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY));
+
+      storageMod.clearTranslatorSessionState();
+      assert.equal(spyStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY), null);
+
+      // Simulate the persistence effect running on the next render after resetWorkspace()
+      storageMod.saveTranslatorSessionState(storageMod.createDefaultTranslatorSessionState());
+      assert.equal(setItemCalls, 1, 'Persistence effect must not re-write an empty payload to sessionStorage');
+      assert.equal(spyStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY), null);
+    });
+  });
+});
+
+test('Translator wires Start fresh controls and aligns Clear History with resetWorkspace', async () => {
+  const translatorSource = await fs.readFile(
+    path.join(ROOT_DIR, 'components/Translator.tsx'),
+    'utf8'
+  );
+
+  // Start fresh appears in both the tone header row and stale-results banner
+  const startFreshMatches = translatorSource.match(/Start fresh/g) || [];
+  assert.ok(startFreshMatches.length >= 2, `Expected at least 2 Start fresh controls, found ${startFreshMatches.length}`);
+
+  // handleResetWorkspace calls resetWorkspace and focuses statement textarea
+  const resetHandlerMatch = translatorSource.match(/const handleResetWorkspace = useCallback\(([\s\S]*?)\n  \}, \[announcePolite, resetWorkspace\]\);/);
+  assert.ok(resetHandlerMatch, 'Expected handleResetWorkspace callback in components/Translator.tsx');
+  assert.match(resetHandlerMatch[1], /resetWorkspace\(\);/);
+  assert.match(resetHandlerMatch[1], /demandInputRef\.current\?\.focus\(\);/);
+
+  // handleConfirmClearHistory calls resetWorkspace alongside onClearHistory
+  const clearHistoryMatch = translatorSource.match(/const handleConfirmClearHistory = \(\) => \{([\s\S]*?)\n  \};/);
+  assert.ok(clearHistoryMatch, 'Expected handleConfirmClearHistory in components/Translator.tsx');
+  assert.match(clearHistoryMatch[1], /onClearHistory\(\);/);
+  assert.match(clearHistoryMatch[1], /resetWorkspace\(\);/);
+
+  // Clear History confirmation copy informs user that both saved translations and current workspace clear
+  assert.match(
+    translatorSource,
+    /This will permanently delete your saved translations and clear your current workspace\./
+  );
+});
+
