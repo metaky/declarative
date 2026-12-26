@@ -160,4 +160,34 @@ test('Translator SSR omits offline banner text and wires offline banner, submit 
   assert.match(source, /Open Practice/);
   assert.match(source, /Recent Translations/);
   assert.match(source, /const isOfflineError = error === OFFLINE_TRANSLATION_MESSAGE;/);
+
+  // Get more ideas guards on isOnline and shows offline label
+  assert.match(
+    source,
+    /const canGenerateMore = Boolean\(isOnline && activeRunSnapshot && activeRunSnapshot\.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing\);/
+  );
+  assert.match(
+    source,
+    /if \(!isOnline \|\| !activeRunSnapshot \|\| !activeRunSnapshot\.imperativeText \|\| isLoading \|\| isGeneratingMore \|\| isActiveRunInterestMissing\) return;/
+  );
+  assert.match(
+    source,
+    /\{!isOnline \? 'Offline \(needs connection\)' : isGeneratingMore \? 'Generating\.\.\.' : 'Get more ideas'\}/
+  );
+
+  // Uncached variations fail fast when offline while cache hits remain accessible
+  const cacheHitIdx = source.indexOf("trackEvent('variation_cache_hit'");
+  const variationOfflineIdx = source.indexOf('if (!isOnline) {\n      setVariationStates(', cacheHitIdx);
+  const variationRequestIdx = source.indexOf("trackEvent('variation_requested'", cacheHitIdx);
+  assert.ok(cacheHitIdx !== -1 && variationOfflineIdx > cacheHitIdx && variationOfflineIdx < variationRequestIdx, 'Expected offline guard in handleVariationSelect after cache hit branch and before variation_requested');
+  assert.match(
+    source.slice(variationOfflineIdx, variationRequestIdx),
+    /error:\s*OFFLINE_TRANSLATION_MESSAGE/
+  );
+
+  // Stale OFFLINE_TRANSLATION_MESSAGE errors clear automatically when connectivity returns
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{\s*if \(!isOnline\) return;\s*if \(error === OFFLINE_TRANSLATION_MESSAGE\) \{\s*setError\(null\);\s*\}[\s\S]*?state\.error === OFFLINE_TRANSLATION_MESSAGE/
+  );
 });

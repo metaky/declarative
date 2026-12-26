@@ -471,6 +471,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, []);
 
   useEffect(() => {
+    if (!isOnline) return;
+    if (error === OFFLINE_TRANSLATION_MESSAGE) {
+      setError(null);
+    }
+    setVariationStates((previous) => {
+      let changed = false;
+      const next: Record<string, VariationPanelState> = {};
+      for (const [key, state] of Object.entries(previous) as [string, VariationPanelState][]) {
+        if (state.error === OFFLINE_TRANSLATION_MESSAGE) {
+          changed = true;
+          next[key] = { ...state, error: null };
+        } else {
+          next[key] = state;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [error, isOnline, setError, setVariationStates]);
+
+  useEffect(() => {
     if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
       if (supportsFinePointer()) {
         interestInputRef.current?.focus();
@@ -940,10 +960,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [activeRunIdRef, activeTranslateRequestRef, analyzeSubmittedText, announcePolite, buildBaseTelemetry, cancelActiveMoreIdeasRequest, clearIgnored, getCurrentInterest, getCurrentRequestText, isInterestBasedMissingInterest, isLoading, isOnline, onTranslationSubmit, prefetchDemandRadar, previousSubmission, resetVariationUi, saveRunState, setActiveRunSnapshot, setError, setIsGeneratingMore, setIsLoading, setLoadingMessage, setPreviousSubmission, setSubmittedRadarText, setTranslations, submittedRadarText, tone, translationsRef, useFewerWords]);
 
   const isActiveRunInterestMissing = Boolean(activeRunSnapshot?.tone === 'Interest Based' && !activeRunSnapshot.interest?.trim());
-  const canGenerateMore = Boolean(activeRunSnapshot && activeRunSnapshot.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing);
+  const canGenerateMore = Boolean(isOnline && activeRunSnapshot && activeRunSnapshot.imperativeText && !isLoading && !isGeneratingMore && !isActiveRunInterestMissing);
 
   const handleGenerateMore = useCallback(async () => {
-    if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
+    if (!isOnline || !activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
 
     const runSnapshot = activeRunSnapshot;
     const baseTranslations = translationsRef.current;
@@ -1054,7 +1074,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, isOnline, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -1207,6 +1227,22 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       return;
     }
 
+    if (!isOnline) {
+      setVariationStates((previous) => applyVariationStateWithAbortRecovery(
+        previous,
+        abortedSourceId,
+        item.id,
+        {
+          selectedKind: variationKind,
+          displayKind: previousState?.displayKind,
+          pendingKind: undefined,
+          isLoading: false,
+          error: OFFLINE_TRANSLATION_MESSAGE,
+        }
+      ));
+      return;
+    }
+
     const controller = new AbortController();
     const requestId = activeVariationRequestRef.current.requestId + 1;
 
@@ -1344,7 +1380,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }));
       activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
-  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, saveRunState, variationCache, variationStates]);
+  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, isOnline, saveRunState, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(activeRunSnapshot?.useFewerWords ?? useFewerWords);
   const liveControls = {
@@ -2007,7 +2043,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               {...getTranslatorCaptureAttributes('get_more_ideas')}
               className="w-full sm:w-auto px-6 py-2.5 bg-gray-200 text-gray-800 font-semibold rounded-full hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500"
             >
-              {isGeneratingMore ? 'Generating...' : 'Get more ideas'}
+              {!isOnline ? 'Offline (needs connection)' : isGeneratingMore ? 'Generating...' : 'Get more ideas'}
             </button>
             <button
               type="button"
