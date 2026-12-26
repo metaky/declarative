@@ -44,6 +44,7 @@ import {
   computeMergedDemandSignalCategories,
   isEligibleForAiDemandRadar,
   mergeWithAiSignals,
+  resolveSnapshotWithLatestAiSignals,
   useDemandRadar,
   waitForAiDemandSignals,
 } from '../hooks/useDemandRadar';
@@ -669,6 +670,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     has_interest: nextTone === 'Interest Based' ? Boolean(interest.trim()) : false,
   }), [interest, tone, useFewerWords]);
 
+  const resolveLatestRunSnapshot = useCallback((snapshot: ActiveRunSnapshot): ActiveRunSnapshot => (
+    resolveSnapshotWithLatestAiSignals(
+      snapshot,
+      aiSignalsByTextRef.current,
+      submittedRadarText,
+      ignoredKeysRef.current
+    )
+  ), [submittedRadarText]);
+
   const getSnapshotSegmentation = useCallback((runSnapshot: ActiveRunSnapshot) => (
     buildPromptSegmentationProps({
       imperativeText: runSnapshot.imperativeText,
@@ -848,7 +858,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       isEligibleForAiDemandRadar(baselineDemand) &&
       !Object.hasOwn(aiSignalsByTextRef.current, requestText)
     ) {
-      const resolvedAiSignals = await waitForAiDemandSignals(analyzeSubmittedText(requestText));
+      const aiAnalysisPromise = analyzeSubmittedText(requestText);
+      void aiAnalysisPromise.then((lateSignals) => {
+        if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
+          return;
+        }
+        if (lateSignals.length > 0) {
+          aiSignalsByTextRef.current = {
+            ...aiSignalsByTextRef.current,
+            [requestText]: lateSignals,
+          };
+        }
+      });
+      const resolvedAiSignals = await waitForAiDemandSignals(aiAnalysisPromise);
       if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
         return;
       }
@@ -965,7 +987,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleGenerateMore = useCallback(async () => {
     if (!isOnline || !activeRunSnapshot || !activeRunSnapshot.imperativeText || isLoading || isGeneratingMore || isActiveRunInterestMissing) return;
 
-    const runSnapshot = activeRunSnapshot;
+    const runSnapshot = resolveLatestRunSnapshot(activeRunSnapshot);
     const baseTranslations = translationsRef.current;
     const controller = new AbortController();
     const requestId = activeMoreIdeasRequestRef.current.requestId + 1;
@@ -1074,7 +1096,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         setIsGeneratingMore(false);
       }
     }
-  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, isOnline, saveRunState, translations]);
+  }, [activeRunSnapshot, announcePolite, getSnapshotSegmentation, isActiveRunInterestMissing, isGeneratingMore, isLoading, isOnline, resolveLatestRunSnapshot, saveRunState, translations]);
 
   const handleShareTool = async () => {
     const shareData = {
@@ -1175,7 +1197,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleVariationSelect = useCallback(async (item: Translation, variationKind: VariationKind) => {
     if (!activeRunSnapshot || !activeRunSnapshot.imperativeText || isActiveRunInterestMissing) return;
 
-    const runSnapshot = activeRunSnapshot;
+    const runSnapshot = resolveLatestRunSnapshot(activeRunSnapshot);
     const previousState = variationStates[item.id];
     if (previousState?.selectedKind === variationKind) {
       if (activeVariationRequestRef.current.sourceId === item.id) {
@@ -1380,7 +1402,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       }));
       activeVariationRequestRef.current = createIdleVariationRequest(requestId);
     }
-  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, isOnline, saveRunState, variationCache, variationStates]);
+  }, [activeRunSnapshot, cancelActiveVariationRequest, getSnapshotSegmentation, isActiveRunInterestMissing, isOnline, resolveLatestRunSnapshot, saveRunState, variationCache, variationStates]);
 
   const variationKinds = getVariationKinds(activeRunSnapshot?.useFewerWords ?? useFewerWords);
   const liveControls = {

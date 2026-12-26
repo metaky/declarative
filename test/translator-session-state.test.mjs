@@ -712,9 +712,9 @@ test('Translator wires Start fresh controls and aligns Clear History with resetW
   // handleTranslate guards against resetWorkspace() racing with pre-flight AI Demand Radar analysis
   assert.match(
     translatorSource,
-    /const resolvedAiSignals = await waitForAiDemandSignals\(analyzeSubmittedText\(requestText\)\);\s*if \(activeTranslateRequestRef\.current\.requestId !== translateRequestId\) \{\s*return;\s*\}/
+    /const resolvedAiSignals = await waitForAiDemandSignals\(aiAnalysisPromise\);\s*if \(activeTranslateRequestRef\.current\.requestId !== translateRequestId\) \{\s*return;\s*\}/
   );
-  const waitIndex = translatorSource.indexOf('await waitForAiDemandSignals(analyzeSubmittedText(requestText));');
+  const waitIndex = translatorSource.indexOf('await waitForAiDemandSignals(aiAnalysisPromise);');
   const guardIndex = translatorSource.indexOf('if (activeTranslateRequestRef.current.requestId !== translateRequestId)', waitIndex);
   const setPrevIndex = translatorSource.indexOf('setPreviousSubmission(currentSubmission);', waitIndex);
   const translateCallIndex = translatorSource.indexOf('getDeclarativeTranslations({', waitIndex);

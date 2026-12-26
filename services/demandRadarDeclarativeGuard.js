@@ -26,29 +26,65 @@ const STANDALONE_AUTONOMY_SEGMENT_REGEX =
   /^(?:(?:and|or)\s+)?(?:['"(\[{\u201C\u2018]+\s*)?(?:when(?:ever)?\s+you(?:'re|\s+are)\s+ready|if\s+you(?:\s+want|'d\s+like|\s+would\s+like))(?:\s*['")\]}\u201D\u2019]+)?\s*[.!?]*$/i;
 
 const CLAUSE_PREDICATE_REGEX =
-  /\b(?:am|is|are|was|were|be|been|being|have|has|had|do|does|did|can|could|will|would|shall|should|may|might|must|need|needs|needed|want|wants|wanted|like|likes|getting|going|waiting|leaving|coming|starting|ending|running|taking|making|trying|let's|lets|[a-z]+'(?:re|ve|ll|d)|[a-z]+n't|[a-z]+'s\s+(?:ready|waiting|open|on|in|at|by|here|there|cold|warm|hot|late|done|time|getting|going|coming|leaving|starting|about|almost|already|still|not))\b/i;
+  /\b(?:am|is|are|was|were|be|been|being|have|has|had|do|does|did|can|could|will|would|shall|should|may|might|must|need|needs|needed|want|wants|wanted|like|likes|getting|going|waiting|leaving|coming|starting|ending|running|taking|making|trying|let's|lets|[a-z]+'(?:re|ve|ll|d|m)|[a-z]+n't|[a-z]+'s\s+(?:ready|waiting|open|on|in|at|by|here|there|cold|warm|hot|late|done|time|getting|going|coming|leaving|starting|about|almost|already|still|not))\b/i;
+
+const CLAUSE_INITIAL_IMPERATIVE_REGEX =
+  /^(?:please\s+|just\s+|first\s+)?(?:put|go|come|sit|eat|brush|clean|hurry|listen|look|take|give|get|pick|stand|wash|finish|tell|leave|drop|pack|turn|bring|hand|move|wait|wear|close|open|drink|say|show|hold|grab|head|start|do|make|use|keep|help|check|find|throw|hang|tie|zip|button|buckle|share|apologize|try|focus|stay|step|walk|sleep|wake|read|write|practice|clear|wipe|dry|rinse|flush|comb|dress|change|feed|calm|settle|quiet|slow|hush|stop)\b/i;
+
+const PRONOUN_SUBJECT_VERB_REGEX =
+  /\b(?:i|you|we|they|he|she|it)\s+(?!and\b|or\b|but\b|so\b|because\b|while\b|when\b|if\b|to\b|for\b|with\b|on\b|in\b|at\b|by\b|from\b|of\b|the\b|a\b|an\b|my\b|your\b|our\b|their\b|his\b|her\b|its\b|this\b|that\b|these\b|those\b)[a-z]+\b/i;
+
+const STANDALONE_AUTONOMY_PREFIX_REGEX = new RegExp(
+  String.raw`^(?:when(?:ever)?\s+you(?:'re|\s+are)\s+ready|if\s+you(?:\s+want|'d\s+like|\s+would\s+like))(?=(?:\s*['")\]}\u201D\u2019]+)?(?:\s*(?:[.!?,;:]|$|\b(?:and|or|but|so)\b)|\s+(?:[\u2014\u2013]|--)(?:\s+|$)))`,
+  'i'
+);
+
+const CLAUSE_CONJUNCTION_REGEX = /\s+\b(but|and|so|because|or|while|when|if)\b\s+/gi;
+
+function hasClausePredicate(segment) {
+  return (
+    CLAUSE_PREDICATE_REGEX.test(segment) ||
+    CLAUSE_INITIAL_IMPERATIVE_REGEX.test(segment) ||
+    PRONOUN_SUBJECT_VERB_REGEX.test(segment)
+  );
+}
 
 /**
- * Normalize curly quotes/apostrophes (from iOS/macOS keyboards) to straight ASCII apostrophes
+ * Normalize curly quotes/apostrophes (from iOS/macOS keyboards) to straight ASCII quotes
  * while preserving exact string length so character offsets remain 1:1 with the input text.
  */
 export function normalizeQuotesKeepLength(text) {
-  return text.replace(/[\u2018\u2019\u02BC`]/g, "'");
+  return text.replace(/[\u2018\u2019\u02BC`]/g, "'").replace(/[\u201C\u201D]/g, '"');
 }
 
-function splitOnPredicateBut(unit) {
+function splitOnPredicateConjunctions(unit) {
   const results = [];
   let remaining = unit.trim();
-  const butRegex = /\s+\bbut\b\s+/gi;
 
   while (remaining) {
-    butRegex.lastIndex = 0;
+    CLAUSE_CONJUNCTION_REGEX.lastIndex = 0;
     let splitDone = false;
     let match;
-    while ((match = butRegex.exec(remaining)) !== null) {
+    while ((match = CLAUSE_CONJUNCTION_REGEX.exec(remaining)) !== null) {
+      const conjunction = match[1].toLowerCase();
       const left = remaining.slice(0, match.index).trim();
       const right = remaining.slice(match.index + match[0].length).trim();
-      if (CLAUSE_PREDICATE_REGEX.test(left) && CLAUSE_PREDICATE_REGEX.test(right)) {
+
+      if (
+        (conjunction === 'if' || conjunction === 'when') &&
+        STANDALONE_WONDER_OR_NOTICE_OPENER_REGEX.test(left)
+      ) {
+        continue;
+      }
+
+      if (
+        (conjunction === 'if' || conjunction === 'when') &&
+        STANDALONE_AUTONOMY_PREFIX_REGEX.test(`${conjunction} ${right}`)
+      ) {
+        continue;
+      }
+
+      if (hasClausePredicate(left) && hasClausePredicate(right)) {
         results.push(left);
         remaining = right;
         splitDone = true;
@@ -134,7 +170,7 @@ export function hasAllPositiveDeclarativeClauses(text) {
   const sentenceMatches = normalized.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) || [];
   const majorUnits = sentenceMatches
     .flatMap((sentence) => sentence.split(/[;:]+|\s+(?:[\u2014\u2013]|--)\s+/))
-    .flatMap((unit) => splitOnPredicateBut(unit))
+    .flatMap((unit) => splitOnPredicateConjunctions(unit))
     .map((unit) => unit.trim())
     .filter((unit) => /[a-z0-9]/i.test(unit));
 

@@ -219,6 +219,37 @@ export function computeMergedDemandSignalCategories(
   return Array.from(new Set(merged.signals.map((signal) => signal.category)));
 }
 
+export function resolveSnapshotWithLatestAiSignals<
+  T extends { imperativeText: string; demandSignals: readonly string[] }
+>(
+  snapshot: T,
+  aiSignalsByText: Record<string, DemandSignal[]>,
+  submittedRadarText: string,
+  ignoredKeys: Set<string> = new Set()
+): T {
+  const activeText = snapshot.imperativeText.trim();
+  if (!activeText) {
+    return snapshot;
+  }
+  const effectiveIgnoredKeys =
+    submittedRadarText.trim() === activeText ? ignoredKeys : new Set<string>();
+  const latestCategories = computeMergedDemandSignalCategories(
+    activeText,
+    aiSignalsByText,
+    effectiveIgnoredKeys
+  );
+  const unchanged =
+    latestCategories.length === snapshot.demandSignals.length &&
+    latestCategories.every((category, index) => snapshot.demandSignals[index] === category);
+  if (unchanged) {
+    return snapshot;
+  }
+  return Object.freeze({
+    ...snapshot,
+    demandSignals: Object.freeze(latestCategories),
+  });
+}
+
 export function useDemandRadar(
   inputText: string,
   submittedText: string = '',
