@@ -645,3 +645,119 @@ test('returns HTTP 500 output_count_failure when More Ideas deduplication leaves
     assert.equal(built.suggestion_count, 0);
   });
 });
+
+test('non-streaming handler retries once with English correction when English input returns German or French', async () => {
+  const germanResponse = JSON.stringify([
+    { translation: 'Das Essen steht auf dem Tisch, und der Nachtisch wartet danach im Kühlschrank.' },
+    { translation: 'Erst einmal ist das warme Essen dran, und nachher schauen wir nach dem Nachtisch.' },
+    { translation: 'Wir können überlegen, wie viel von dem Essen für dich heute passt.' },
+  ]);
+  const englishResponse = JSON.stringify([
+    { translation: 'Dinner is on the table, and dessert is waiting in the fridge for after.' },
+    { translation: 'We can figure out how much dinner feels good first, with dessert waiting.' },
+    { translation: 'The warm meal is ready now, and we can check on dessert afterward.' },
+  ]);
+  const capturedPrompts = [];
+
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async (params) => {
+          capturedPrompts.push(params.contents);
+          return successfulSdkResponse({
+            text: capturedPrompts.length === 1 ? germanResponse : englishResponse,
+          });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'No dessert until you eat',
+      tone: 'Default',
+      useFewerWords: false,
+      demandSignals: ['threat', 'negative'],
+    }, '203.0.113.51');
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(JSON.parse(response.body), JSON.parse(englishResponse));
+    assert.equal(capturedPrompts.length, 2);
+    assert.doesNotMatch(capturedPrompts[0], /MUST be written strictly in natural everyday English only/);
+    assert.match(capturedPrompts[1], /CRITICAL: The caregiver's statement is in English\./);
+    assert.doesNotMatch(capturedPrompts[1], /\b(french|german)\b/i);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'success');
+    assert.equal(built.suggestion_count, 3);
+  });
+});
+
+test('non-streaming handler returns HTTP 500 and emits one language_mismatch event if retry also drifts', async () => {
+  const frenchResponse = JSON.stringify([
+    { translation: "Le manteau va sur le corps un peu comme les grosses briques qui s'emboîtent." },
+    { translation: "Sortir demande de s'habiller avant de lancer une construction." },
+    { translation: 'Les bras passent dans les manches tout doucement.' },
+  ]);
+  let callCount = 0;
+
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          callCount += 1;
+          return successfulSdkResponse({ text: frenchResponse });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Put on your coat',
+      tone: 'Interest Based',
+      interest: 'Lego',
+      useFewerWords: false,
+    }, '203.0.113.52');
+
+    assert.equal(response.statusCode, 500);
+    assert.deepEqual(JSON.parse(response.body), { error: 'AI translation unavailable.' });
+    assert.equal(callCount, 2);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'language_mismatch');
+    assert.equal(built.suggestion_count, 0);
+  });
+});
+
+test('non-streaming handler does not retry when genuine German input returns German', async () => {
+  const germanResponse = JSON.stringify([
+    { translation: 'Drinnen gehen wir langsam, und draußen gibt es Platz zum Rennen.' },
+    { translation: 'Im Flur passen ruhige Schritte besser als schnelles Laufen.' },
+    { translation: 'Die schnellen Füße können draußen im Garten loslegen.' },
+  ]);
+  let callCount = 0;
+
+  await withTranslationServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          callCount += 1;
+          return successfulSdkResponse({ text: germanResponse });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Hör sofort auf zu rennen im Haus',
+      tone: 'Default',
+      useFewerWords: false,
+    }, '203.0.113.53');
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(JSON.parse(response.body), JSON.parse(germanResponse));
+    assert.equal(callCount, 1);
+    assert.equal(events.length, 1);
+    assert.equal(buildGeminiCompletionEvent(events[0]).outcome, 'success');
+  });
+});
+

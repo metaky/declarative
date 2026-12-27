@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isNonEnglishText } from '../services/languageGuard.js';
+import { detectInputLanguage, isNonEnglishText } from '../services/languageGuard.js';
 
 test('isNonEnglishText detects Dutch, German, French, Spanish, Danish, Hebrew, and Chinese demands', () => {
   const nonEnglishInputs = [
@@ -120,3 +120,95 @@ test('isNonEnglishText returns false for English demands, declarative statements
     );
   }
 });
+
+test('detectInputLanguage classifies English, non-English, and unknown inputs with short-ASCII English fallback', () => {
+  const englishCases = [
+    'No dessert until you eat',
+    'Turn off the iPad right now',
+    'Put on your coat',
+    'Put on your kindergarten backpack',
+    'Shoes on',
+    'Brush teeth',
+    'Bedtime',
+    'Put away your Pokémon cards',
+    'Zoë, put your shoes on',
+    'Søren, brush your teeth before bed',
+    // Telegraphic English caregiver phrases
+    'No hitting',
+    'No biting',
+    'No screens',
+    'Bath time',
+    'Coat on',
+    'Seatbelt on',
+    'Pajamas on',
+    'Be gentle',
+    'Inside voice',
+    'Car seat',
+    // Ambiguous 1-2 word plain-ASCII inputs default to English
+    'Stop',
+    'Pause',
+    'Attention',
+    'Snack',
+    'Max, stop',
+  ];
+  for (const input of englishCases) {
+    assert.equal(detectInputLanguage(input), 'english', `Expected 'english' for: "${input}"`);
+  }
+
+  const nonEnglishCases = [
+    'Doe je schoenen aan',
+    'Niet doen',
+    'Zieh deine Schuhe an',
+    'Nicht rennen',
+    'Mets tes chaussures',
+    'Viens manger',
+    'Por favor pon tus zapatos ahora',
+    'Tag dine sko på',
+    'Ryd op',
+    'תנעל את הנעליים עכשיו',
+    '快去刷牙睡觉',
+  ];
+  for (const input of nonEnglishCases) {
+    assert.equal(detectInputLanguage(input), 'non_english', `Expected 'non_english' for: "${input}"`);
+  }
+
+  const unknownCases = [
+    '',
+    '   ',
+    '???',
+    'Lavati i denti',
+    'Come sei bravo',
+    'Smetti di correre',
+    'Sluta springa inne',
+  ];
+  for (const input of unknownCases) {
+    assert.equal(detectInputLanguage(input), 'unknown', `Expected 'unknown' for: "${input}"`);
+  }
+});
+
+test('isNonEnglishText flags reproduced German/French outputs and allows English loanwords/diacritics', () => {
+  const driftedOutputs = [
+    'Das Essen steht auf dem Tisch, und der Nachtisch wartet danach im Kühlschrank.',
+    'Wir können überlegen, wie viel von dem Essen für dich heute passt, und der Nachtisch ist auch schon da.',
+    'Das iPad hat heute wirklich eine Menge geleistet, der Akku fängt auch schon an zu schwächeln.',
+    "Le sac à dos de la maternelle est posé là, un peu comme la boîte de briques qui attend d'être emboîtée pour le départ.",
+    "Le manteau va sur le corps un peu comme les grosses briques qui s'emboîtent pour tenir chaud.",
+    'On peut empiler les couches comme des briques Lego pour la sortie.',
+  ];
+  for (const output of driftedOutputs) {
+    assert.equal(isNonEnglishText(output), true, `Expected drifted output to be flagged: "${output}"`);
+  }
+
+  const englishOutputsWithLoanwords = [
+    'Your Pokémon cards have a spot waiting on the shelf.',
+    'Søren, toothbrushes are waiting on the sink.',
+    "Zoë's coat is right by the door.",
+    'We can stop by the café after school.',
+    'The kindergarten backpack is ready by the door.',
+    'Lego bricks wait while the coat goes on.',
+  ];
+  for (const output of englishOutputsWithLoanwords) {
+    assert.equal(isNonEnglishText(output), false, `Expected English output not to be flagged: "${output}"`);
+  }
+});
+

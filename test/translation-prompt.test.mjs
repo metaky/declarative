@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  appendEnglishLanguageCorrection,
   buildTranslationPrompt,
   buildVariationPrompt,
   summarizeExistingTranslations,
@@ -183,3 +184,73 @@ test('buildVariationPrompt enforces anti-gimmick, anti-emotional-loading, and sa
   });
   assert.match(straightforwardPrompt, /without becoming clipped, bossy, or command-like/i);
 });
+
+test('systemInstruction replaces double-negative rule with positive language preservation and unclear-input English default', () => {
+  assert.doesNotMatch(systemInstruction, /never translate into english/i);
+  assert.match(
+    systemInstruction,
+    /Keep English inputs strictly in English and clearly non-English inputs strictly in their original language; if the input language is unclear or ambiguous, default to natural everyday English\./
+  );
+});
+
+test('English prompts anchor to natural everyday English, non-English preserve original, and unknown falls back to English if unclear', () => {
+  for (const text of ['Put on your kindergarten backpack', 'No hitting', 'Stop']) {
+    const prompt = buildTranslationPrompt({
+      text,
+      tone: text === 'Put on your kindergarten backpack' ? 'Interest Based' : 'Default',
+      interest: text === 'Put on your kindergarten backpack' ? 'Lego' : undefined,
+      useFewerWords: false,
+    });
+    assert.match(prompt, /Write every suggestion in natural everyday English/, `Expected English anchor for: "${text}"`);
+  }
+
+  const englishFollowUp = buildTranslationPrompt({
+    text: 'No dessert until you eat',
+    tone: 'Default',
+    useFewerWords: false,
+    existingTranslations: [{ translation: 'Dinner is ready on the table.' }],
+  });
+  assert.match(englishFollowUp, /Write 3-4 genuinely new alternatives in English\./);
+
+  const englishVariation = buildVariationPrompt({
+    text: 'Turn off the iPad right now',
+    sourceTranslation: 'The screen is wrapping up soon.',
+    variationKind: 'warmer',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(englishVariation, /- Write both rewrites in natural everyday English/);
+
+  // Non-English inputs preserve original language without English default fallback
+  for (const text of ['Doe je schoenen aan', 'Hör sofort auf zu rennen im Haus', 'בוא לאכול ארוחת ערב']) {
+    const prompt = buildTranslationPrompt({ text, tone: 'Default', useFewerWords: false });
+    assert.doesNotMatch(prompt, /default to natural everyday English/i, `Did not expect English fallback for: "${text}"`);
+    assert.doesNotMatch(prompt, /Write every suggestion in natural everyday English/, `Did not expect English anchor for: "${text}"`);
+    assert.match(prompt, /exact same language as the caregiver's input statement/i);
+  }
+
+  // Unknown (3+ word unlisted Latin-script) inputs preserve input language and fall back to English only if unclear
+  const italianPrompt = buildTranslationPrompt({ text: 'Lavati i denti', tone: 'Default', useFewerWords: false });
+  assert.doesNotMatch(italianPrompt, /Write every suggestion in natural everyday English/);
+  assert.match(italianPrompt, /exact same language as the caregiver's input statement/i);
+  assert.match(italianPrompt, /if the input language is unclear or ambiguous, default to natural everyday English\./);
+
+  const italianVariation = buildVariationPrompt({
+    text: 'Lavati i denti',
+    sourceTranslation: 'Lo spazzolino ti aspetta.',
+    variationKind: 'warmer',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.doesNotMatch(italianVariation, /- Write both rewrites in natural everyday English/);
+  assert.match(italianVariation, /exact same language as the original caregiver request and selected source suggestion/i);
+  assert.match(italianVariation, /if the language is unclear or ambiguous, default to natural everyday English\./);
+});
+
+test('appendEnglishLanguageCorrection appends positive English-only instruction without naming French or German', () => {
+  const corrected = appendEnglishLanguageCorrection('Base prompt.');
+  assert.match(corrected, /^Base prompt\.\n\nCRITICAL: The caregiver's statement is in English\./);
+  assert.match(corrected, /MUST be written strictly in natural everyday English only\./);
+  assert.doesNotMatch(corrected, /\b(french|german)\b/i);
+});
+

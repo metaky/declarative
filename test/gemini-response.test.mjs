@@ -560,3 +560,75 @@ test('buildTranslationPrompt tolerates non-array existingTranslations and whites
   assert.doesNotMatch(followUpPrompt, /Write 4 genuinely new alternatives/);
 });
 
+test('validateGeminiResponse rejects German and French drift when expectedLanguage is english', () => {
+  const germanDrift = JSON.stringify([
+    { translation: 'Das Essen steht auf dem Tisch, und der Nachtisch wartet danach im Kühlschrank.' },
+    { translation: 'Wir können überlegen, wie viel von dem Essen für dich heute passt.' },
+    { translation: 'Erst einmal ist das warme Essen dran, und nachher schauen wir nach dem Nachtisch.' },
+  ]);
+  const frenchDrift = JSON.stringify([
+    { translation: 'The coat is right by the door.' },
+    { translation: "Le manteau va sur le corps un peu comme les grosses briques qui s'emboîtent." },
+    { translation: 'Whenever you are ready to step outside, your coat is waiting.' },
+  ]);
+
+  assert.deepEqual(
+    validateGeminiResponse({
+      responseText: germanDrift,
+      mode: 'translate',
+      expectedLanguage: 'english',
+    }),
+    { ok: false, code: 'language_mismatch' }
+  );
+
+  assert.deepEqual(
+    validateGeminiResponse({
+      responseText: frenchDrift,
+      mode: 'translate',
+      expectedLanguage: 'english',
+    }),
+    { ok: false, code: 'language_mismatch' }
+  );
+
+  // Genuine non-English or unknown/omitted expectedLanguage must still pass
+  assert.equal(
+    validateGeminiResponse({
+      responseText: germanDrift,
+      mode: 'translate',
+      expectedLanguage: 'non_english',
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateGeminiResponse({
+      responseText: germanDrift,
+      mode: 'translate',
+      expectedLanguage: 'unknown',
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateGeminiResponse({
+      responseText: germanDrift,
+      mode: 'translate',
+    }).ok,
+    true
+  );
+
+  // English outputs containing loanwords or diacritics must pass
+  const englishWithLoanwords = JSON.stringify([
+    { translation: 'Put your Pokémon cards on the shelf when ready.' },
+    { translation: 'Søren, the shoes are waiting by the front door.' },
+    { translation: 'We can stop by the café after school today.' },
+  ]);
+  assert.equal(
+    validateGeminiResponse({
+      responseText: englishWithLoanwords,
+      mode: 'translate',
+      expectedLanguage: 'english',
+    }).ok,
+    true
+  );
+});
+
+
