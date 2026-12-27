@@ -1380,7 +1380,9 @@ function percentile(values, percentileValue) {
 
 export function calculateAggregateMetrics(results) {
   const successful = results.filter(({ status }) => status === 'success');
-  const fewerWords = results.filter(({ useFewerWords }) => useFewerWords);
+  const fewerWords = results.filter(
+    ({ useFewerWords, fewerWordsCompliant }) => useFewerWords && fewerWordsCompliant !== null,
+  );
   const interest = results.filter((item) => item.interest);
   const sum = (items, selector) => items.reduce((total, item) => total + selector(item), 0);
   const generation = roundUsd(sum(successful, ({ generationUsd = 0 }) => generationUsd));
