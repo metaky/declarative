@@ -1145,6 +1145,37 @@ export async function reconcileSpendLedger({
   });
 }
 
+function normalizeProviderUsageMetadata(usageMetadata) {
+  if (!usageMetadata || typeof usageMetadata !== 'object') return null;
+  const promptTokens = usageMetadata.promptTokenCount;
+  const visibleCandidateTokens = usageMetadata.candidatesTokenCount;
+  if (!Number.isSafeInteger(promptTokens) || promptTokens < 0
+    || !Number.isSafeInteger(visibleCandidateTokens) || visibleCandidateTokens < 0) {
+    return null;
+  }
+  const rawThoughtTokens = usageMetadata.thoughtsTokenCount;
+  let thoughtTokens;
+  if (rawThoughtTokens !== undefined) {
+    if (!Number.isSafeInteger(rawThoughtTokens) || rawThoughtTokens < 0) return null;
+    thoughtTokens = rawThoughtTokens;
+  } else {
+    const rawToolUsePromptTokens = usageMetadata.toolUsePromptTokenCount;
+    const hasNoUnbilledToolTokens = rawToolUsePromptTokens === undefined || rawToolUsePromptTokens === 0;
+    const totalTokens = usageMetadata.totalTokenCount;
+    if (!hasNoUnbilledToolTokens
+      || !Number.isSafeInteger(totalTokens)
+      || totalTokens !== promptTokens + visibleCandidateTokens) {
+      return null;
+    }
+    thoughtTokens = 0;
+  }
+  return {
+    promptTokenCount: promptTokens,
+    candidatesTokenCount: visibleCandidateTokens,
+    thoughtsTokenCount: thoughtTokens,
+  };
+}
+
 export async function runBudgetedCall({
   repoRoot,
   ledgerPath,
@@ -1219,13 +1250,8 @@ export async function runBudgetedCall({
   }
   await faultInjection.afterProviderResponse?.();
 
-  const promptTokens = response?.usageMetadata?.promptTokenCount;
-  const visibleCandidateTokens = response?.usageMetadata?.candidatesTokenCount;
-  const rawThoughtTokens = response?.usageMetadata?.thoughtsTokenCount;
-  const thoughtTokens = Number.isInteger(rawThoughtTokens) ? rawThoughtTokens : null;
-  if (!Number.isInteger(promptTokens) || promptTokens < 0
-    || !Number.isInteger(visibleCandidateTokens) || visibleCandidateTokens < 0
-    || !Number.isInteger(thoughtTokens) || thoughtTokens < 0) {
+  const normalizedUsageMetadata = normalizeProviderUsageMetadata(response?.usageMetadata);
+  if (!normalizedUsageMetadata) {
     await markUnresolved({
       ledgerPath: canonicalPath,
       budgetUsd,
@@ -1233,12 +1259,11 @@ export async function runBudgetedCall({
     }, 'missing_usage').catch(() => {});
     throw new Error(`Phase 3 spend unresolved for ${runId}: missing usage metadata after dispatch.`);
   }
-
-  const normalizedUsageMetadata = {
+  const {
     promptTokenCount: promptTokens,
     candidatesTokenCount: visibleCandidateTokens,
     thoughtsTokenCount: thoughtTokens,
-  };
+  } = normalizedUsageMetadata;
   let actualNanoUsd;
   let resultCheckpoint;
   try {
