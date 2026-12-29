@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { HIDDEN_DEMAND_PROMPTS } from '../constants/learnContent';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
-import { useRouterContext } from '../hooks/useRouter';
 import { useTranslatorState } from '../hooks/useTranslatorState';
 import { trackEvent } from '../services/analytics';
 import { CATEGORY_METADATA } from '../services/demandRadar';
@@ -16,7 +15,9 @@ import {
   type HiddenDemandQuizState,
 } from '../services/hiddenDemandQuiz';
 import { CategoryIcon } from './DemandRadarIcons';
+import { isPlainPrimaryClick } from './ui/linkUtils';
 import { StatusLabel } from './ui/StatusLabel';
+import { TextLink } from './ui/TextLink';
 
 export const HiddenDemandQuiz: React.FC = () => {
   const [state, setState] = useState<HiddenDemandQuizState>(() =>
@@ -24,7 +25,6 @@ export const HiddenDemandQuiz: React.FC = () => {
   );
   const { announcePolite } = useLiveAnnouncement();
   const { prefillTranslator } = useTranslatorState();
-  const { navigate } = useRouterContext();
 
   const vm = getQuizPromptViewModel(state);
   const { currentPrompt } = vm;
@@ -97,7 +97,8 @@ export const HiddenDemandQuiz: React.FC = () => {
     announcePolite('Quiz reset. Back to Prompt 1 of 6.');
   };
 
-  const handleOpenInTranslator = () => {
+  const handleOpenInTranslator = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
     prefillTranslator({
       inputValue: currentPrompt.fullSentence,
       tone: 'Default',
@@ -110,7 +111,6 @@ export const HiddenDemandQuiz: React.FC = () => {
       tone: 'Default',
       use_fewer_words: false,
     });
-    navigate('/');
   };
 
   return (
@@ -293,13 +293,13 @@ export const HiddenDemandQuiz: React.FC = () => {
               {currentPrompt.whyItWorks}
             </StatusLabel>
             <div className="pt-1">
-              <button
-                type="button"
+              <TextLink
+                href="/"
                 onClick={handleOpenInTranslator}
-                className="inline-flex items-center min-h-[32px] text-sm font-semibold text-link hover:text-action-primary-hover underline underline-offset-4 rounded-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent"
+                className="inline-flex items-center min-h-[32px] text-sm font-semibold underline-offset-4"
               >
                 Open in Translator →
-              </button>
+              </TextLink>
             </div>
           </div>
         </div>
