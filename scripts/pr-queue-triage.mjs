@@ -61,6 +61,7 @@ export const HOMEPAGE_ENTRY_WATCH_PATTERNS = Object.freeze([
 
 export const DEFAULT_REVIEW_MODEL = 'gemini-3.6-flash';
 export const MAX_DIFF_CHARS = 60_000;
+export const DEFAULT_TRUSTED_BOT_LOGIN = 'github-actions[bot]';
 
 const BOT_MARKER = '<!-- pr-triage-bot -->';
 const SHA_MARKER_REGEX = /<!--\s*pr-triage-sha:\s*([0-9a-f]{7,40})\s*-->/i;
@@ -110,10 +111,30 @@ export function isSameRepoPr(pr, repoFullName) {
   return headRepo.toLowerCase() === String(repoFullName).toLowerCase();
 }
 
-export function extractTriageMarker(comments) {
+export function isTrustedTriageComment(comment, { trustedBotLogins = [DEFAULT_TRUSTED_BOT_LOGIN] } = {}) {
+  if (!comment || typeof comment !== 'object') return false;
+  const user = comment.user;
+  if (!user || typeof user !== 'object') return false;
+  if (user.type !== 'Bot') return false;
+  if (typeof user.login !== 'string' || !user.login) return false;
+
+  const loginLower = user.login.toLowerCase();
+  const allowed = Array.isArray(trustedBotLogins)
+    ? trustedBotLogins
+    : trustedBotLogins instanceof Set
+      ? [...trustedBotLogins]
+      : [trustedBotLogins];
+
+  return allowed.some(
+    (candidate) => typeof candidate === 'string' && candidate.toLowerCase() === loginLower
+  );
+}
+
+export function extractTriageMarker(comments, options = {}) {
   if (!Array.isArray(comments)) return null;
   for (let i = comments.length - 1; i >= 0; i -= 1) {
     const comment = comments[i];
+    if (!isTrustedTriageComment(comment, options)) continue;
     const body = typeof comment?.body === 'string' ? comment.body : '';
     if (!body.includes(BOT_MARKER)) continue;
     const shaMatch = body.match(SHA_MARKER_REGEX);
@@ -568,6 +589,7 @@ export async function runPrQueueTriage({
   env = process.env,
   fetchImpl = globalThis.fetch,
   createGeminiClient = (apiKey) => new GoogleGenAI({ apiKey }),
+  trustedBotLogins = [DEFAULT_TRUSTED_BOT_LOGIN],
 } = {}) {
   const token = env.GITHUB_TOKEN;
   const repo = env.GITHUB_REPOSITORY;
@@ -657,7 +679,7 @@ export async function runPrQueueTriage({
     const overlaps = overlapsByPr[pr.number] ?? [];
     const staticRiskFlags = staticRiskFlagsByPr[pr.number];
     const currentLabels = labelsByPr.get(pr.number) ?? [];
-    const marker = extractTriageMarker(commentsByPr.get(pr.number) ?? []);
+    const marker = extractTriageMarker(commentsByPr.get(pr.number) ?? [], { trustedBotLogins });
 
     if (marker?.reviewedSha === pr.headSha && !forceReReview) {
       skippedShas[pr.number] = true;
@@ -735,14 +757,28 @@ export async function runPrQueueTriage({
       aiEnabled: true,
     });
 
-    const commentUrl = marker?.commentId
-      ? `${apiBase}/repos/${repo}/issues/comments/${marker.commentId}`
-      : `${apiBase}/repos/${repo}/issues/${pr.number}/comments`;
-    const commentRes = await fetchImpl(commentUrl, {
-      method: marker?.commentId ? 'PATCH' : 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body }),
-    });
+    const issueCommentsUrl = `${apiBase}/repos/${repo}/issues/${pr.number}/comments`;
+    let commentRes;
+    if (marker?.commentId) {
+      commentRes = await fetchImpl(`${apiBase}/repos/${repo}/issues/comments/${marker.commentId}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      if (!commentRes.ok && (commentRes.status === 403 || commentRes.status === 404)) {
+        commentRes = await fetchImpl(issueCommentsUrl, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body }),
+        });
+      }
+    } else {
+      commentRes = await fetchImpl(issueCommentsUrl, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+    }
     if (!commentRes.ok) {
       throw new Error(`Failed to post triage comment for PR #${pr.number}: HTTP ${commentRes.status}`);
     }

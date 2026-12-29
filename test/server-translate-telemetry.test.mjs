@@ -645,3 +645,152 @@ test('returns HTTP 500 output_count_failure when More Ideas deduplication leaves
     assert.equal(built.suggestion_count, 0);
   });
 });
+
+test('JSON fallback passes config.abortSignal and aborts it on timeout without unhandled rejections', async () => {
+  let capturedSignal = null;
+  await assertNoUnhandledRejection(async () => {
+    await withTranslationServer({
+      timeoutMs: 20,
+      createGeminiClient: () => ({
+        models: {
+          generateContent: (params) => {
+            capturedSignal = params?.config?.abortSignal ?? null;
+            return new Promise((_, reject) => {
+              capturedSignal?.addEventListener('abort', () => {
+                setTimeout(() => {
+                  const err = new Error('JSON fallback aborted');
+                  err.name = 'AbortError';
+                  reject(err);
+                }, 5);
+              }, { once: true });
+            });
+          },
+        },
+      }),
+    }, async ({ events, port }) => {
+      const response = await postJson(
+        port,
+        { mode: 'translate', text: 'Please put the blocks away.' },
+        '203.0.113.51'
+      );
+
+      assert.equal(response.statusCode, 500);
+      assert.deepEqual(JSON.parse(response.body), { error: 'AI translation unavailable.' });
+      assert.ok(capturedSignal instanceof AbortSignal, 'config.abortSignal must be passed to generateContent');
+      assert.equal(capturedSignal.aborted, true, 'config.abortSignal must be aborted on timeout');
+      assert.equal(events.length, 1);
+      assert.equal(events[0].outcome, 'timeout');
+    });
+  });
+});
+
+test('JSON fallback aborts config.abortSignal and records client_aborted telemetry on early client disconnect', async () => {
+  let capturedSignal = null;
+  let resolveRequestStarted;
+  const requestStarted = new Promise((resolve) => { resolveRequestStarted = resolve; });
+  let resolveSignalAborted;
+  const signalAborted = new Promise((resolve) => { resolveSignalAborted = resolve; });
+
+  await assertNoUnhandledRejection(async () => {
+    await withTranslationServer({
+      createGeminiClient: () => ({
+        models: {
+          generateContent: (params) => {
+            capturedSignal = params?.config?.abortSignal ?? null;
+            resolveRequestStarted();
+            return new Promise((_, reject) => {
+              capturedSignal?.addEventListener('abort', () => {
+                resolveSignalAborted();
+                const err = new Error('Client aborted');
+                err.name = 'AbortError';
+                reject(err);
+              }, { once: true });
+            });
+          },
+        },
+      }),
+    }, async ({ events, port }) => {
+      const payload = JSON.stringify({ mode: 'translate', text: 'Please put the blocks away.' });
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: '/api/translate',
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+          'x-forwarded-for': '203.0.113.52',
+        },
+      });
+      req.on('error', () => {});
+      req.end(payload);
+
+      await requestStarted;
+      req.destroy();
+
+      await Promise.race([
+        signalAborted,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('abortSignal was not aborted after JSON client disconnect')), 500)),
+      ]);
+      assert.ok(capturedSignal instanceof AbortSignal);
+      assert.equal(capturedSignal.aborted, true);
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(events.length, 1);
+      assert.equal(events[0].outcome, 'client_aborted');
+    });
+  });
+});
+
+test('JSON fallback skips generateContent and response writes when client already disconnected', async () => {
+  await assertNoUnhandledRejection(async () => {
+    const events = [];
+    let clientCalled = false;
+    let generateCalled = false;
+    let jsonCalled = false;
+    let statusCalled = false;
+
+    const handler = createGeminiTranslationHandler({
+      geminiApiKey: 'test-key',
+      geminiModelConfig: MODEL_CONFIG,
+      geminiThinkingConfig: { thinkingLevel: 'minimal' },
+      isDevChallengeBypassEnabled: true,
+      completionLogger: (details) => events.push(details),
+      createGeminiClient: () => {
+        clientCalled = true;
+        return {
+          models: {
+            generateContent: () => {
+              generateCalled = true;
+              throw new Error('should not be called');
+            },
+          },
+        };
+      },
+    });
+
+    const req = {
+      body: { mode: 'translate', text: 'Please put the blocks away.' },
+      headers: {},
+      ip: '203.0.113.53',
+      get() { return undefined; },
+    };
+    const res = {
+      destroyed: true,
+      writableEnded: false,
+      status() { statusCalled = true; return this; },
+      json() { jsonCalled = true; return this; },
+      on() {},
+      off() {},
+    };
+
+    await handler(req, res);
+
+    assert.equal(clientCalled, false);
+    assert.equal(generateCalled, false);
+    assert.equal(statusCalled, false);
+    assert.equal(jsonCalled, false);
+    assert.equal(events.length, 0);
+  });
+});
+

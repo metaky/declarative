@@ -148,6 +148,8 @@ test('evaluator prompts enforce input-language preservation and demand-trigger s
   assert.match(translationPrompt, /Input-language preservation \(blocking\)/i);
   assert.match(translationPrompt, /Demand-trigger softening \(blocking\)/i);
   assert.match(translationPrompt, /Detected demand signals: negative, urgency, imperative/);
+  assert.match(translationPrompt, /NOT shouldNotShow/i);
+  assert.match(translationPrompt, /Borderline rather than Fail/i);
 
   const variationPrompt = buildVariationEvaluationPrompt({
     text: 'Ruim nu je speelgoed op en ga naar bed.',
@@ -165,6 +167,8 @@ test('evaluator prompts enforce input-language preservation and demand-trigger s
   assert.match(variationPrompt, /Input-language preservation \(blocking\)/i);
   assert.match(variationPrompt, /Demand-trigger softening \(blocking\)/i);
   assert.match(variationPrompt, /Detected demand signals: urgency, imperative/);
+  assert.match(variationPrompt, /NOT shouldNotShow and NOT blockingDirectionFailure/i);
+  assert.match(variationPrompt, /Borderline rather than Fail/i);
 });
 
 test('scripts/ contains zero references to Gemini 2.5 Flash and zero /Users/ absolute paths', async () => {
