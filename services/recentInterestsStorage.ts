@@ -1,6 +1,6 @@
 export const RECENT_INTERESTS_KEY = 'recentInterests';
-export const LEGACY_SAVED_INTEREST_KEY = 'savedInterest';
-export const MAX_RECENT_INTERESTS = 3;
+const LEGACY_SAVED_INTEREST_KEY = 'savedInterest';
+const MAX_RECENT_INTERESTS = 3;
 
 export const STARTER_INTEREST_CHIPS = [
   'Minecraft',

@@ -25,18 +25,18 @@ export function formatVerdicts(counts) {
   return `Pass ${counts.Pass ?? 0}, Borderline ${counts.Borderline ?? 0}, Fail ${counts.Fail ?? 0}`;
 }
 
-export function verdictRank(verdict) {
+function verdictRank(verdict) {
   if (verdict === 'Fail') return 0;
   if (verdict === 'Borderline') return 1;
   if (verdict === 'Pass') return 2;
   return -1;
 }
 
-export function minVerdict(left, right) {
+function minVerdict(left, right) {
   return verdictRank(left) <= verdictRank(right) ? left : right;
 }
 
-export function getWordStats(row) {
+function getWordStats(row) {
   const counts = (row.translations ?? [])
     .map((translation) => translation.wordCount ?? String(translation.translation ?? '').trim().split(/\s+/).filter(Boolean).length)
     .filter((count) => Number.isFinite(count));
@@ -76,7 +76,7 @@ function hasRecognizableInterestElement(text, interest) {
   return false;
 }
 
-export function getInterestBasedGroundingIssues(row) {
+function getInterestBasedGroundingIssues(row) {
   if (row.tone !== 'Interest Based' || !row.interest) return [];
 
   const original = normalizeGuardrailText(row.text);

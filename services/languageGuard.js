@@ -125,7 +125,7 @@ const ENGLISH_WORDS = new Set([
  * @param {string} text
  * @returns {string}
  */
-export function normalizeQuotesKeepLength(text) {
+function normalizeQuotesKeepLength(text) {
   return text.replace(/[\u2018\u2019\u02BC`]/g, "'");
 }
 

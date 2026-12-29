@@ -10,7 +10,7 @@ import {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export interface ClampedTooltipPositionInput {
+interface ClampedTooltipPositionInput {
   triggerLeft: number;
   triggerWidth: number;
   tooltipWidth: number;
@@ -18,7 +18,7 @@ export interface ClampedTooltipPositionInput {
   viewportPadding?: number;
 }
 
-export interface ClampedTooltipPosition {
+interface ClampedTooltipPosition {
   offsetLeft: number;
   arrowLeft: number;
 }

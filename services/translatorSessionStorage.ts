@@ -388,7 +388,7 @@ export const createDefaultTranslatorSessionState = (): TranslatorSessionState =>
   aiSignalsByText: {},
 });
 
-export const isTranslatorSessionStateEmpty = (state: TranslatorSessionState): boolean => (
+const isTranslatorSessionStateEmpty = (state: TranslatorSessionState): boolean => (
   state.inputValue.length === 0 &&
   state.translations.length === 0 &&
   state.tone === 'Default' &&
@@ -403,7 +403,7 @@ export const isTranslatorSessionStateEmpty = (state: TranslatorSessionState): bo
   Object.keys(state.aiSignalsByText).length === 0
 );
 
-export const normalizeTranslatorSessionState = (value: unknown): TranslatorSessionState | null => {
+const normalizeTranslatorSessionState = (value: unknown): TranslatorSessionState | null => {
   if (!isRecord(value)) {
     return null;
   }

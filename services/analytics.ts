@@ -2,8 +2,8 @@ import type { PostHog, PostHogConfig } from 'posthog-js';
 
 export const ANALYTICS_OPT_OUT_STORAGE_KEY = 'declarative_analytics_opt_out';
 export const MAX_QUEUED_EVENTS = 50;
-export const DEFAULT_IDLE_TIMEOUT_MS = 3000;
-export const DEFAULT_FALLBACK_DELAY_MS = 1500;
+const DEFAULT_IDLE_TIMEOUT_MS = 3000;
+const DEFAULT_FALLBACK_DELAY_MS = 1500;
 
 export const POSTHOG_PROJECT_KEY = 'phc_pvFdBKNfNPtBnedh7BuUFSNW2hYqbjb2N6kWgRdagOg';
 export const POSTHOG_INIT_OPTIONS: Partial<PostHogConfig> = {
@@ -20,7 +20,7 @@ export const POSTHOG_INIT_OPTIONS: Partial<PostHogConfig> = {
   },
 };
 
-export interface PostHogClientLike {
+interface PostHogClientLike {
   init(apiKey: string, config?: Partial<PostHogConfig>): unknown;
   capture(eventName: string, properties?: Record<string, any>): unknown;
   identify(userId: string, properties?: Record<string, any>): unknown;
@@ -47,7 +47,7 @@ export interface WindowAnalyticsLike {
   clearTimeout(handle: ReturnType<typeof setTimeout>): void;
 }
 
-export interface DocumentAnalyticsLike {
+interface DocumentAnalyticsLike {
   readyState: string;
 }
 
@@ -110,7 +110,7 @@ export const isAnalyticsOptedOut = (
   return false;
 };
 
-export const isAnalyticsSuppressed = (
+const isAnalyticsSuppressed = (
   storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
   nav: NavigatorDntLike | null = typeof navigator !== 'undefined' ? (navigator as NavigatorDntLike) : null,
   win: Pick<WindowAnalyticsLike, 'doNotTrack'> | null = typeof window !== 'undefined'

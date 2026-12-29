@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
 
-export const PRECOMPRESSED_CONTENT_TYPES = {
+const PRECOMPRESSED_CONTENT_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml; charset=utf-8',

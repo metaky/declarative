@@ -23,7 +23,7 @@ export function resolveEvaluatorConfiguration(rawModelOrConfigId = DEFAULT_EVALU
   );
 }
 
-export const scoreKeys = [
+const scoreKeys = [
   'authenticity',
   'lowPressure',
   'taskCoverage',
@@ -32,7 +32,7 @@ export const scoreKeys = [
   'overallUsefulness',
 ];
 
-export const optionScoreKeys = [
+const optionScoreKeys = [
   'authenticity',
   'lowPressure',
   'taskCoverage',
@@ -60,7 +60,7 @@ export const variationOptionScoreKeys = [
   'usability',
 ];
 
-export function stripToJson(text) {
+function stripToJson(text) {
   const trimmed = String(text ?? '').trim();
   if (trimmed.startsWith('```')) {
     return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
@@ -68,7 +68,7 @@ export function stripToJson(text) {
   return trimmed;
 }
 
-export function parseJsonOrNull(text) {
+function parseJsonOrNull(text) {
   try {
     return JSON.parse(stripToJson(text));
   } catch {

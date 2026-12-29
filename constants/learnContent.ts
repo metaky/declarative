@@ -29,7 +29,7 @@ export interface HiddenDemandPrompt {
   readonly whyItWorks: string;
 }
 
-export interface FourTonesPhrase {
+interface FourTonesPhrase {
   readonly standard: string;
   readonly fewerWords: string;
   readonly whyItHelps: string;

@@ -115,7 +115,7 @@ function configuredNanoUsdPerToken(usdPerMillion, label) {
   return nanoUsdPerToken;
 }
 
-export function usdToNanoUsdCeil(value) {
+function usdToNanoUsdCeil(value) {
   requireFiniteNonNegative(value, 'USD amount');
   if (value === 0) return 0;
   const units = Math.ceil(value * NANO_USD_PER_USD);
@@ -125,14 +125,14 @@ export function usdToNanoUsdCeil(value) {
   return units;
 }
 
-export function nanoUsdToUsd(value) {
+function nanoUsdToUsd(value) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error('Nano-USD amount must be a safe non-negative integer.');
   }
   return value / NANO_USD_PER_USD;
 }
 
-export function calculateUsageCostNanoUsd(configuration, usageMetadata) {
+function calculateUsageCostNanoUsd(configuration, usageMetadata) {
   const promptTokens = usageMetadata?.promptTokenCount ?? 0;
   const visibleCandidateTokens = usageMetadata?.candidatesTokenCount ?? 0;
   const thoughtTokens = usageMetadata?.thoughtsTokenCount ?? 0;
@@ -336,7 +336,7 @@ function canonicalJson(value) {
   throw new Error(`Canonical request identity cannot contain ${typeof value} values.`);
 }
 
-export function hashCanonicalValue(value) {
+function hashCanonicalValue(value) {
   return crypto.createHash('sha256').update(canonicalJson(value), 'utf8').digest('hex');
 }
 
@@ -956,10 +956,6 @@ export function calculateCallUpperBoundNanoUsd(configuration, tokenLimits) {
     throw new Error('Call liability does not fit positive safe integer nano-USD accounting.');
   }
   return liability;
-}
-
-export function calculateCallUpperBoundUsd(configuration, tokenLimits) {
-  return nanoUsdToUsd(calculateCallUpperBoundNanoUsd(configuration, tokenLimits));
 }
 
 async function readLedgerAtCanonicalPath(ledgerPath, budgetUsd) {
