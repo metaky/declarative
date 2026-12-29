@@ -609,3 +609,181 @@ test('Translator tags streamed suggestions immediately, attributes mid-stream va
   assert.match(source, /disableVariationControls=\{isLoading \|\| isActiveRunInterestMissing\}/);
 });
 
+test('createStreamingTranslationValidator fails with language_mismatch when expectedLanguage is english', () => {
+  const validator = createStreamingTranslationValidator({
+    mode: 'translate',
+    expectedLanguage: 'english',
+  });
+  const result = validator.feed('[{"translation":"Das Essen steht auf dem Tisch, und der Nachtisch wartet danach."}]');
+  assert.deepEqual(result, { ok: false, code: 'language_mismatch' });
+  assert.deepEqual(validator.getAcceptedSuggestions(), []);
+
+  // Non-English expectedLanguage permits German output
+  const germanValidator = createStreamingTranslationValidator({
+    mode: 'translate',
+    expectedLanguage: 'non_english',
+  });
+  const germanResult = germanValidator.feed('[{"translation":"Das Essen steht auf dem Tisch, und der Nachtisch wartet danach."}]');
+  assert.equal(germanResult.ok, true);
+  assert.equal(germanResult.suggestions.length, 1);
+});
+
+test('streaming POST /api/translate aborts drifted first stream before writing frames and retries once in English', async () => {
+  const capturedPrompts = [];
+  let firstStreamClosed = false;
+
+  await withStreamingServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: async (params) => {
+          capturedPrompts.push(params.contents);
+          if (capturedPrompts.length === 1) {
+            return {
+              [Symbol.asyncIterator]() {
+                let emitted = false;
+                return {
+                  async next() {
+                    if (!emitted) {
+                      emitted = true;
+                      return {
+                        done: false,
+                        value: makeChunk('[{"translation":"Das iPad hat heute wirklich eine Menge geleistet."},'),
+                      };
+                    }
+                    return { done: true, value: undefined };
+                  },
+                  async return() {
+                    firstStreamClosed = true;
+                    return { done: true, value: undefined };
+                  },
+                };
+              },
+            };
+          }
+          return chunksFromArray([
+            makeChunk('[{"translation":"That battery is getting low for the rest of the day."},'),
+            makeChunk('{"translation":"The screen is wrapping up soon so we can head out."},'),
+            makeFinalChunk('{"translation":"We can put the tablet on the shelf once this clip ends."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      {
+        mode: 'translate',
+        text: 'Turn off the iPad right now',
+        tone: 'Default',
+        demandSignals: ['imperative', 'urgency'],
+      },
+      '198.51.100.80'
+    );
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(capturedPrompts.length, 2);
+    assert.equal(firstStreamClosed, true, 'drifted first stream iterator must be closed');
+    assert.match(capturedPrompts[1], /CRITICAL: The caregiver's statement is in English\./);
+    assert.deepEqual(response.frames, [
+      { type: 'suggestion', index: 0, translation: 'That battery is getting low for the rest of the day.' },
+      { type: 'suggestion', index: 1, translation: 'The screen is wrapping up soon so we can head out.' },
+      { type: 'suggestion', index: 2, translation: 'We can put the tablet on the shelf once this clip ends.' },
+      { type: 'done', count: 3 },
+    ]);
+    assert.equal(events.length, 1);
+    const built = buildGeminiCompletionEvent(events[0]);
+    assert.equal(built.outcome, 'success');
+    assert.equal(built.suggestion_count, 3);
+    assert.equal(typeof built.first_suggestion_ms, 'number');
+  });
+});
+
+test('streaming POST /api/translate emits error and language_mismatch when retry also drifts or when drift occurs mid-stream', async () => {
+  // 1. Both attempt 1 and retry drift into French
+  let attemptCount = 0;
+  await withStreamingServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: async () => {
+          attemptCount += 1;
+          return chunksFromArray([
+            makeFinalChunk('[{"translation":"Le manteau est prêt près de la porte pour sortir."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Put on your coat', tone: 'Interest Based', interest: 'Lego' },
+      '198.51.100.81'
+    );
+
+    assert.equal(attemptCount, 2);
+    assert.deepEqual(response.frames, [{ type: 'error', error: 'AI translation unavailable.' }]);
+    assert.equal(events.length, 1);
+    assert.equal(buildGeminiCompletionEvent(events[0]).outcome, 'language_mismatch');
+  });
+
+  // 2. Suggestion 0 is English (already streamed), suggestion 1 drifts into German -> fail without retrying
+  let midStreamAttempts = 0;
+  await withStreamingServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: async () => {
+          midStreamAttempts += 1;
+          return chunksFromArray([
+            makeChunk('[{"translation":"The shoes are waiting by the front door."},'),
+            makeFinalChunk('{"translation":"Die Schuhe stehen schon an der Tür und warten auf uns."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Put your shoes on', tone: 'Default' },
+      '198.51.100.82'
+    );
+
+    assert.equal(midStreamAttempts, 1);
+    assert.deepEqual(response.frames, [
+      { type: 'suggestion', index: 0, translation: 'The shoes are waiting by the front door.' },
+      { type: 'error', error: 'AI translation unavailable.' },
+    ]);
+    assert.equal(events.length, 1);
+    assert.equal(buildGeminiCompletionEvent(events[0]).outcome, 'language_mismatch');
+  });
+});
+
+test('streaming POST /api/translate does not retry when genuine German input returns German', async () => {
+  let callCount = 0;
+  await withStreamingServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: async () => {
+          callCount += 1;
+          return chunksFromArray([
+            makeChunk('[{"translation":"Drinnen gehen wir langsam, und draußen gibt es Platz zum Rennen."},'),
+            makeChunk('{"translation":"Im Flur passen ruhige Schritte besser als schnelles Laufen."},'),
+            makeFinalChunk('{"translation":"Die schnellen Füße können draußen im Garten loslegen."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Hör sofort auf zu rennen im Haus', tone: 'Default' },
+      '198.51.100.83'
+    );
+
+    assert.equal(callCount, 1);
+    assert.equal(response.frames.length, 4);
+    assert.equal(response.frames[3].type, 'done');
+    assert.equal(events.length, 1);
+    assert.equal(buildGeminiCompletionEvent(events[0]).outcome, 'success');
+  });
+});
+
+

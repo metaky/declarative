@@ -15,7 +15,13 @@ import {
   getInputWordCountBucket,
   logGeminiCompletionEvent,
 } from './geminiObservability.js';
-import { buildTranslationPrompt, buildVariationPrompt, systemInstruction } from './translationPrompt.js';
+import {
+  appendEnglishLanguageCorrection,
+  buildTranslationPrompt,
+  buildVariationPrompt,
+  systemInstruction,
+} from './translationPrompt.js';
+import { detectInputLanguage } from './languageGuard.js';
 import { verifyChallengeToken } from './challengeVerification.js';
 import { checkRateLimit } from './rateLimiter.js';
 
@@ -232,6 +238,15 @@ export function createGeminiTranslationHandler({
       return res.status(500).json({ error: 'AI translation unavailable.' });
     }
 
+    const textLanguage = detectInputLanguage(text);
+    const sourceLanguage = mode === 'variation' ? detectInputLanguage(sourceTranslation.translation) : 'unknown';
+    const expectedLanguage =
+      textLanguage === 'non_english' || sourceLanguage === 'non_english'
+        ? 'non_english'
+        : textLanguage === 'english' || sourceLanguage === 'english'
+          ? 'english'
+          : 'unknown';
+
     const basePrompt = mode === 'variation'
       ? buildVariationPrompt({
         text,
@@ -312,12 +327,6 @@ export function createGeminiTranslationHandler({
         });
       };
 
-      const validator = createStreamingTranslationValidator({
-        mode,
-        existingTranslations,
-        sourceTranslation,
-      });
-
       let timedOut = false;
       let clientClosed = false;
       let resolveClientClosed;
@@ -346,6 +355,8 @@ export function createGeminiTranslationHandler({
       let streamDone = false;
       let lastUsageMetadata;
       let lastFinishReason;
+      let streamedFrameCount = 0;
+      const maxAttempts = expectedLanguage === 'english' ? 2 : 1;
 
       const emitStreamError = (outcome) => {
         emitCompletionOnce({
@@ -361,39 +372,27 @@ export function createGeminiTranslationHandler({
       };
 
       try {
-        const streamOrClosed = await Promise.race([
-          Promise.resolve().then(() => ai.models.generateContentStream(geminiRequest)),
-          timeoutPromise,
-          clientClosedPromise,
-        ]);
-
-        if (clientClosed || (streamOrClosed && streamOrClosed.clientClosed)) {
-          emitCompletionOnce({
-            outcome: 'client_aborted',
-            avgOutputWordCount: null,
-            durationMs: Math.max(0, now() - requestStartedAt),
-            usageMetadata: lastUsageMetadata,
-            suggestionCount: 0,
-            finishReason: lastFinishReason,
+        for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          const attemptRequest = attempt === 0
+            ? geminiRequest
+            : { ...geminiRequest, contents: appendEnglishLanguageCorrection(basePrompt) };
+          const validator = createStreamingTranslationValidator({
+            mode,
+            existingTranslations,
+            sourceTranslation,
+            expectedLanguage,
           });
-          return;
-        }
+          iterator = null;
+          streamDone = false;
+          let shouldRetryForLanguage = false;
 
-        const stream = streamOrClosed;
-        if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
-          throw new Error('Streaming response is not async iterable.');
-        }
-
-        iterator = stream[Symbol.asyncIterator]();
-
-        while (!clientClosed && !timedOut) {
-          const nextStep = await Promise.race([
-            iterator.next(),
+          const streamOrClosed = await Promise.race([
+            Promise.resolve().then(() => ai.models.generateContentStream(attemptRequest)),
             timeoutPromise,
             clientClosedPromise,
           ]);
 
-          if (clientClosed || (nextStep && nextStep.clientClosed)) {
+          if (clientClosed || (streamOrClosed && streamOrClosed.clientClosed)) {
             emitCompletionOnce({
               outcome: 'client_aborted',
               avgOutputWordCount: null,
@@ -405,78 +404,123 @@ export function createGeminiTranslationHandler({
             return;
           }
 
-          if (nextStep.done) {
-            streamDone = true;
-            break;
+          const stream = streamOrClosed;
+          if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
+            throw new Error('Streaming response is not async iterable.');
           }
 
-          const chunk = nextStep.value;
-          if (chunk?.usageMetadata) {
-            lastUsageMetadata = chunk.usageMetadata;
-          }
-          const chunkFinishReason = getGeminiFinishReason(chunk);
-          if (chunkFinishReason) {
-            lastFinishReason = chunkFinishReason;
-          }
+          iterator = stream[Symbol.asyncIterator]();
 
-          if (isGeminiResponseBlocked(chunk)) {
-            emitStreamError('blocked_response');
-            return;
-          }
+          while (!clientClosed && !timedOut) {
+            const nextStep = await Promise.race([
+              iterator.next(),
+              timeoutPromise,
+              clientClosedPromise,
+            ]);
 
-          const chunkText = typeof chunk?.text === 'string' ? chunk.text : '';
-          if (chunkText) {
-            const feedResult = validator.feed(chunkText);
-            if (!feedResult.ok) {
-              emitStreamError(feedResult.code);
+            if (clientClosed || (nextStep && nextStep.clientClosed)) {
+              emitCompletionOnce({
+                outcome: 'client_aborted',
+                avgOutputWordCount: null,
+                durationMs: Math.max(0, now() - requestStartedAt),
+                usageMetadata: lastUsageMetadata,
+                suggestionCount: 0,
+                finishReason: lastFinishReason,
+              });
               return;
             }
 
-            for (const item of feedResult.suggestions) {
-              if (firstSuggestionMs === null) {
-                firstSuggestionMs = Math.max(0, now() - requestStartedAt);
+            if (nextStep.done) {
+              streamDone = true;
+              break;
+            }
+
+            const chunk = nextStep.value;
+            if (chunk?.usageMetadata) {
+              lastUsageMetadata = chunk.usageMetadata;
+            }
+            const chunkFinishReason = getGeminiFinishReason(chunk);
+            if (chunkFinishReason) {
+              lastFinishReason = chunkFinishReason;
+            }
+
+            if (isGeminiResponseBlocked(chunk)) {
+              emitStreamError('blocked_response');
+              return;
+            }
+
+            const chunkText = typeof chunk?.text === 'string' ? chunk.text : '';
+            if (chunkText) {
+              const feedResult = validator.feed(chunkText);
+              if (!feedResult.ok) {
+                if (
+                  feedResult.code === 'language_mismatch' &&
+                  streamedFrameCount === 0 &&
+                  attempt + 1 < maxAttempts
+                ) {
+                  if (iterator && !streamDone && typeof iterator.return === 'function') {
+                    void Promise.resolve(iterator.return()).catch(() => {});
+                  }
+                  iterator = null;
+                  streamDone = true;
+                  shouldRetryForLanguage = true;
+                  break;
+                }
+                emitStreamError(feedResult.code);
+                return;
               }
-              if (!writeNdjsonFrame(res, {
-                type: 'suggestion',
-                index: item.index,
-                translation: item.translation,
-              })) {
-                clientClosed = true;
-                break;
+
+              for (const item of feedResult.suggestions) {
+                if (firstSuggestionMs === null) {
+                  firstSuggestionMs = Math.max(0, now() - requestStartedAt);
+                }
+                if (!writeNdjsonFrame(res, {
+                  type: 'suggestion',
+                  index: item.index,
+                  translation: item.translation,
+                })) {
+                  clientClosed = true;
+                  break;
+                }
+                streamedFrameCount += 1;
               }
             }
           }
-        }
 
-        if (clientClosed) {
+          if (shouldRetryForLanguage) {
+            continue;
+          }
+
+          if (clientClosed) {
+            emitCompletionOnce({
+              outcome: 'client_aborted',
+              avgOutputWordCount: null,
+              durationMs: Math.max(0, now() - requestStartedAt),
+              usageMetadata: lastUsageMetadata,
+              suggestionCount: 0,
+              finishReason: lastFinishReason,
+            });
+            return;
+          }
+
+          const finalValidation = validator.finalize();
+          if (!finalValidation.ok) {
+            emitStreamError(finalValidation.code);
+            return;
+          }
+
           emitCompletionOnce({
-            outcome: 'client_aborted',
-            avgOutputWordCount: null,
+            outcome: finalValidation.code,
+            avgOutputWordCount: calculateAvgOutputWordCount(finalValidation.suggestions),
             durationMs: Math.max(0, now() - requestStartedAt),
             usageMetadata: lastUsageMetadata,
-            suggestionCount: 0,
+            suggestionCount: finalValidation.suggestions.length,
             finishReason: lastFinishReason,
           });
+          writeNdjsonFrame(res, { type: 'done', count: finalValidation.suggestions.length });
+          endNdjsonStream(res);
           return;
         }
-
-        const finalValidation = validator.finalize();
-        if (!finalValidation.ok) {
-          emitStreamError(finalValidation.code);
-          return;
-        }
-
-        emitCompletionOnce({
-          outcome: finalValidation.code,
-          avgOutputWordCount: calculateAvgOutputWordCount(finalValidation.suggestions),
-          durationMs: Math.max(0, now() - requestStartedAt),
-          usageMetadata: lastUsageMetadata,
-          suggestionCount: finalValidation.suggestions.length,
-          finishReason: lastFinishReason,
-        });
-        writeNdjsonFrame(res, { type: 'done', count: finalValidation.suggestions.length });
-        endNdjsonStream(res);
-        return;
       } catch (error) {
         if (clientClosed) {
           emitCompletionOnce({
@@ -504,20 +548,46 @@ export function createGeminiTranslationHandler({
     try {
       const ai = createGeminiClient(geminiApiKey);
       requestStartedAt = now();
-      const response = await raceGeminiRequestWithTimeout(
+      let response = await raceGeminiRequestWithTimeout(
         ai.models.generateContent(geminiRequest),
         { timeoutMs }
       );
-      const durationMs = now() - requestStartedAt;
-      const finishReason = getGeminiFinishReason(response);
-      const blocked = isGeminiResponseBlocked(response);
-      const validation = validateGeminiResponse({
+      let durationMs = now() - requestStartedAt;
+      let finishReason = getGeminiFinishReason(response);
+      let blocked = isGeminiResponseBlocked(response);
+      let validation = validateGeminiResponse({
         responseText: blocked ? '' : response.text,
         mode,
         existingTranslations,
         sourceTranslation,
         blocked,
+        expectedLanguage,
       });
+
+      if (!validation.ok && validation.code === 'language_mismatch' && expectedLanguage === 'english') {
+        const remainingTimeoutMs = timeoutMs - (now() - requestStartedAt);
+        if (remainingTimeoutMs > 0) {
+          response = await raceGeminiRequestWithTimeout(
+            ai.models.generateContent({
+              ...geminiRequest,
+              contents: appendEnglishLanguageCorrection(basePrompt),
+            }),
+            { timeoutMs: remainingTimeoutMs }
+          );
+          durationMs = now() - requestStartedAt;
+          finishReason = getGeminiFinishReason(response);
+          blocked = isGeminiResponseBlocked(response);
+          validation = validateGeminiResponse({
+            responseText: blocked ? '' : response.text,
+            mode,
+            existingTranslations,
+            sourceTranslation,
+            blocked,
+            expectedLanguage,
+          });
+        }
+      }
+
       if (!validation.ok) {
         emitCompletion({
           outcome: validation.code,

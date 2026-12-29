@@ -1,3 +1,5 @@
+import { isNonEnglishText } from './languageGuard.js';
+
 const JSON_FENCE_PATTERN = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i;
 export const MAX_EXISTING_TRANSLATIONS = 60;
 const CONTENT_BLOCKING_FINISH_REASONS = new Set([
@@ -10,6 +12,10 @@ const CONTENT_BLOCKING_FINISH_REASONS = new Set([
     'IMAGE_PROHIBITED_CONTENT',
     'IMAGE_RECITATION',
 ]);
+
+function isUnexpectedNonEnglishSuggestion(text, expectedLanguage) {
+    return expectedLanguage === 'english' && isNonEnglishText(text);
+}
 
 function normalizeForComparison(value) {
     const collapsed = value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -95,6 +101,7 @@ export function validateGeminiResponse({
     existingTranslations = [],
     sourceTranslation,
     blocked = false,
+    expectedLanguage = 'unknown',
 } = {}) {
     if (blocked) {
         return failure('blocked_response');
@@ -119,7 +126,11 @@ export function validateGeminiResponse({
         if (translation === null || !translation.trim()) {
             return failure('schema_failure');
         }
-        translations.push({ translation: translation.trim() });
+        const trimmed = translation.trim();
+        if (isUnexpectedNonEnglishSuggestion(trimmed, expectedLanguage)) {
+            return failure('language_mismatch');
+        }
+        translations.push({ translation: trimmed });
     }
 
     const excluded = new Set();
@@ -418,6 +429,7 @@ export function createStreamingTranslationValidator({
     mode,
     existingTranslations = [],
     sourceTranslation,
+    expectedLanguage = 'unknown',
 } = {}) {
     if (!isValidMode(mode)) {
         return {
@@ -461,6 +473,10 @@ export function createStreamingTranslationValidator({
                     return failedResult;
                 }
                 const trimmed = translation.trim();
+                if (isUnexpectedNonEnglishSuggestion(trimmed, expectedLanguage)) {
+                    failedResult = failure('language_mismatch');
+                    return failedResult;
+                }
                 const key = normalizeForComparison(trimmed);
                 if (excluded.has(key)) {
                     continue;

@@ -117,6 +117,25 @@ const ENGLISH_WORDS = new Set([
   'already', 'always', 'never', 'every', 'just', 'so', 'but', 'from', 'about',
   'into', 'them', 'they', 'their', 'his', 'her', 'she', 'him', 'he', 'a', 'an',
   'yes', 'no', 'okay', 'ok', 'thanks', 'thank',
+  'bath', 'shower', 'pajamas', 'coat', 'jacket', 'socks', 'pants', 'backpack',
+  'seatbelt', 'hitting', 'biting', 'kicking', 'yelling', 'screaming', 'running',
+  'jumping', 'throwing', 'touching', 'gentle', 'inside', 'outside', 'upstairs',
+  'downstairs', 'voice', 'screen', 'screens', 'ipad', 'potty', 'breakfast',
+  'food', 'clothes', 'dressed', 'hurry', 'calm', 'careful', 'seat', 'chair',
+  'floor', 'kitchen', 'bathroom', 'bedroom', 'sister', 'brother', 'mommy',
+  'daddy', 'mom', 'dad', 'until', 'stay', 'walk', 'play', 'read', 'move',
+  'keep', 'close', 'share', 'again', 'first', 'next', 'soon', 'today',
+  'tonight', 'tomorrow', 'seconds', 'back',
+]);
+
+/**
+ * Words in ENGLISH_WORDS that also appear frequently in other Latin-script
+ * languages, so they must not independently anchor an input as English.
+ */
+const CROSS_LINGUAL_ENGLISH_WORDS = new Set([
+  'a', 'an', 'i', 'no', 'so', 'ok', 'okay', 'stop', 'on', 'to', 'is', 'of',
+  'for', 'do', 'her', 'still', 'will', 'has', 'come', 'want', 'time', 'bed',
+  'school', 'room', 'just',
 ]);
 
 /**
@@ -129,30 +148,34 @@ export function normalizeQuotesKeepLength(text) {
   return text.replace(/[\u2018\u2019\u02BC`]/g, "'");
 }
 
-/**
- * Returns true if the input text appears to be non-English (either non-Latin
- * script or Latin-script non-English such as Dutch, German, French, Spanish,
- * or Danish). Conservative on very short 1-2 word ambiguous English phrases.
- * @param {string} text
- * @returns {boolean}
- */
-export function isNonEnglishText(text) {
-  if (typeof text !== 'string') return false;
+function analyzeTextLanguage(text) {
+  const empty = {
+    trimmed: '',
+    isNonEnglish: false,
+    tokenCount: 0,
+    englishHits: 0,
+    strongEnglishHits: 0,
+    nonEnglishHits: 0,
+    strongDiacriticTokens: 0,
+    generalDiacriticTokens: 0,
+  };
+
+  if (typeof text !== 'string') return empty;
   const trimmed = text.trim();
-  if (!trimmed) return false;
+  if (!trimmed) return empty;
 
   if (NON_LATIN_REGEX.test(trimmed)) {
-    return true;
+    return { ...empty, trimmed, isNonEnglish: true };
   }
 
   const normalized = normalizeQuotesKeepLength(trimmed);
 
   if (INVERTED_SPANISH_PUNCTUATION_REGEX.test(normalized)) {
-    return true;
+    return { ...empty, trimmed, isNonEnglish: true };
   }
 
   if (UNAMBIGUOUS_NON_ENGLISH_PHRASES_REGEX.test(normalized)) {
-    return true;
+    return { ...empty, trimmed, isNonEnglish: true };
   }
 
   const tokens = normalized
@@ -160,11 +183,12 @@ export function isNonEnglishText(text) {
     .match(/[\p{L}]+(?:['-][\p{L}]+)*/gu);
 
   if (!tokens || tokens.length === 0) {
-    return false;
+    return { ...empty, trimmed };
   }
 
   let nonEnglishHits = 0;
   let englishHits = 0;
+  let strongEnglishHits = 0;
   let strongDiacriticTokens = 0;
   let generalDiacriticTokens = 0;
 
@@ -173,6 +197,9 @@ export function isNonEnglishText(text) {
       nonEnglishHits += 1;
     } else if (ENGLISH_WORDS.has(token)) {
       englishHits += 1;
+      if (!CROSS_LINGUAL_ENGLISH_WORDS.has(token)) {
+        strongEnglishHits += 1;
+      }
     }
 
     if (STRONG_DIACRITIC_REGEX.test(token)) {
@@ -183,27 +210,86 @@ export function isNonEnglishText(text) {
   }
 
   const tokenCount = tokens.length;
+  let isNonEnglish;
 
   // Conservative on 1-2 word phrases so short English commands/names do not false-positive
   if (tokenCount <= 2) {
     if (englishHits > 0 && nonEnglishHits === 0) {
-      return false;
+      isNonEnglish = false;
+    } else if (nonEnglishHits >= 2) {
+      isNonEnglish = true;
+    } else if (
+      nonEnglishHits >= 1 &&
+      (strongDiacriticTokens >= 1 || generalDiacriticTokens >= 1) &&
+      englishHits === 0
+    ) {
+      isNonEnglish = true;
+    } else {
+      isNonEnglish = false;
     }
-    if (nonEnglishHits >= 2) {
-      return true;
-    }
-    if (nonEnglishHits >= 1 && (strongDiacriticTokens >= 1 || generalDiacriticTokens >= 1) && englishHits === 0) {
-      return true;
-    }
-    return false;
+  } else if (englishHits >= 2 && nonEnglishHits < 2) {
+    isNonEnglish = false;
+  } else {
+    const nonEnglishScore =
+      nonEnglishHits + strongDiacriticTokens * 1.5 + generalDiacriticTokens * 0.75;
+    isNonEnglish = nonEnglishScore >= 2 && nonEnglishScore > englishHits;
   }
 
-  const nonEnglishScore =
-    nonEnglishHits + strongDiacriticTokens * 1.5 + generalDiacriticTokens * 0.75;
+  return {
+    trimmed,
+    isNonEnglish,
+    tokenCount,
+    englishHits,
+    strongEnglishHits,
+    nonEnglishHits,
+    strongDiacriticTokens,
+    generalDiacriticTokens,
+  };
+}
 
-  if (englishHits >= 2 && nonEnglishHits < 2) {
-    return false;
+/**
+ * Returns true if the input text appears to be non-English (either non-Latin
+ * script or Latin-script non-English such as Dutch, German, French, Spanish,
+ * or Danish). Conservative on very short 1-2 word ambiguous English phrases.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isNonEnglishText(text) {
+  return analyzeTextLanguage(text).isNonEnglish;
+}
+
+/**
+ * Classifies input text as 'english', 'non_english', or 'unknown'.
+ * Conservative so unlisted Latin-script languages and ambiguous single cognates
+ * return 'unknown' rather than being forced to English.
+ * @param {string} text
+ * @returns {'english' | 'non_english' | 'unknown'}
+ */
+export function detectInputLanguage(text) {
+  const analysis = analyzeTextLanguage(text);
+  if (!analysis.trimmed) return 'unknown';
+  if (analysis.isNonEnglish) return 'non_english';
+  if (analysis.tokenCount === 0) return 'unknown';
+  if (analysis.strongEnglishHits >= 2 && analysis.strongEnglishHits > analysis.nonEnglishHits) {
+    return 'english';
   }
-
-  return nonEnglishScore >= 2 && nonEnglishScore > englishHits;
+  if (
+    analysis.tokenCount <= 3 &&
+    analysis.strongEnglishHits >= 1 &&
+    analysis.nonEnglishHits === 0 &&
+    analysis.strongDiacriticTokens === 0 &&
+    analysis.generalDiacriticTokens === 0
+  ) {
+    return 'english';
+  }
+  if (
+    analysis.tokenCount >= 1 &&
+    analysis.tokenCount <= 2 &&
+    analysis.nonEnglishHits === 0 &&
+    analysis.strongDiacriticTokens === 0 &&
+    analysis.generalDiacriticTokens === 0
+  ) {
+    return 'english';
+  }
+  return 'unknown';
 }
