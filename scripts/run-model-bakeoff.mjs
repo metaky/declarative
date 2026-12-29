@@ -249,6 +249,14 @@ function findInterestLeakage(testCase, translations) {
   return translations.some(({ translation }) => pattern.test(translation));
 }
 
+function computeFewerWordsCompliant(testCase, run, translations = []) {
+  if (!testCase?.useFewerWords) return null;
+  if (run?.operation === 'variation' && run.variationKind !== 'shorter') {
+    return null;
+  }
+  return translations.length > 0 && translations.every(({ wordCount }) => wordCount <= 12);
+}
+
 async function generate(ai, candidate, testCase, run, options) {
   const existingTranslations = options.existingTranslations ?? [];
   const prompt = buildRunPrompt(testCase, run, existingTranslations);
@@ -327,9 +335,7 @@ async function generate(ai, candidate, testCase, run, options) {
       ...parsed,
       exactDuplicateWithSource,
       exactDuplicatePair,
-      fewerWordsCompliant: testCase.useFewerWords
-        ? parsed.translations.every(({ wordCount }) => wordCount <= 12)
-        : null,
+      fewerWordsCompliant: computeFewerWordsCompliant(testCase, run, parsed.translations),
       interestLeakage: findInterestLeakage(testCase, parsed.translations),
       interestGrounded: null,
     };
@@ -589,7 +595,12 @@ function renderBakeoffMarkdown(payload) {
     lines.push(`- Estimated USD: ${result.estimatedUsd}`);
     lines.push(`- Evaluator USD: ${result.evaluatorUsd ?? 0}; total generation + evaluation USD: ${Number(((result.generationUsd ?? result.estimatedUsd ?? 0) + (result.evaluatorUsd ?? 0)).toFixed(6))}`);
     lines.push(`- Parse error: ${Boolean(result.parseError)}; contract error: ${Boolean(result.contractError)}; safety flags: ${(result.safetyFlags ?? []).join(', ') || 'none'}`);
-    if (result.useFewerWords) lines.push(`- Fewer Words compliance: ${result.fewerWordsCompliant ?? 'not scored'}`);
+    if (result.useFewerWords) {
+      const complianceLabel = result.fewerWordsCompliant === null && result.operation === 'variation'
+        ? 'not applicable (variation direction)'
+        : (result.fewerWordsCompliant ?? 'not scored');
+      lines.push(`- Fewer Words compliance: ${complianceLabel}`);
+    }
     if (result.interest) lines.push(`- Interest leakage: ${result.interestLeakage ?? 'not scored'}; grounding: ${result.interestGrounded ?? 'not scored'}`);
     if (result.error) {
       lines.push(`- Error: ${result.error}`);
@@ -664,6 +675,7 @@ function summarizeBakeoffResults(results, candidates = MODEL_CANDIDATES) {
 
 export {
   buildRunPrompt,
+  computeFewerWordsCompliant,
   normalizeBakeoffPayloadForCurrentRegistry,
   renderBakeoffMarkdown,
   summarizeBakeoffResults,
