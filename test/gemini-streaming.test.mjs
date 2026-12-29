@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import { createGeminiTranslationHandler } from '../services/geminiTranslationHan
 import { buildGeminiCompletionEvent } from '../services/geminiObservability.js';
 import { createDynamicCompressionMiddleware } from '../services/httpCompression.js';
 import { getTranslationErrorType } from '../services/networkErrors.ts';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,15 +25,6 @@ const MODEL_CONFIG = {
   model: 'gemini-3.5-flash-lite',
   thinkingLevel: 'minimal',
 };
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => (error ? reject(error) : resolve())));
-  return port;
-}
 
 async function withStreamingServer(options, run) {
   const events = [];

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { createGeminiTranslationHandler } from '../services/geminiTranslationHandler.js';
 import { buildGeminiCompletionEvent } from '../services/geminiObservability.js';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const MODEL_CONFIG = {
   id: 'gemini-3.5-flash-lite-minimal',
@@ -13,15 +13,6 @@ const MODEL_CONFIG = {
   thinkingLevel: 'minimal',
 };
 const VALID_TEXT = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is ready for the blocks."},{"translation":"The blocks can head to their shelf."}]';
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
 
 function postJson(port, body, forwardedFor) {
   return new Promise((resolve, reject) => {

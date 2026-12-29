@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs/promises';
-import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
@@ -27,46 +24,16 @@ import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scr
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
 import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';
 import { CORE_SHELL_URLS } from '../scripts/build-sw.mjs';
+import {
+  fileExists,
+  requestHttp,
+  startMockServer,
+  stopServer,
+} from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
-
-async function fileExists(targetPath) {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())));
-  return port;
-}
-
-function requestHttp(port, pathname, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, path: pathname, headers }, (res) => {
-      const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => {
-        const buffer = Buffer.concat(chunks);
-        resolve({
-          statusCode: res.statusCode,
-          headers: res.headers,
-          body: buffer.toString('utf8'),
-        });
-      });
-    });
-    req.on('error', reject);
-  });
-}
 
 function requestRawHttp(port, rawRequestTarget, host = 'declarativeapp.org') {
   return new Promise((resolve, reject) => {
@@ -96,50 +63,6 @@ function requestRawHttp(port, rawRequestTarget, host = 'declarativeapp.org') {
       resolve({ statusCode, headers, body });
     });
   });
-}
-
-async function startMockServer() {
-  const port = await findAvailablePort();
-  const child = spawn(process.execPath, ['server.js'], {
-    cwd: ROOT_DIR,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      NODE_ENV: 'development',
-      DEV_USE_MOCK_TRANSLATIONS: 'true',
-      DEV_BYPASS_CHALLENGE: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk; });
-  child.stderr.on('data', (chunk) => { output += chunk; });
-
-  await new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error(`mock server did not start within 10s: ${output}`)),
-      10_000
-    );
-    child.stdout.on('data', (chunk) => {
-      if (chunk.toString().includes(`Server listening on port ${port}`)) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-    child.once('exit', (exitCode) => {
-      clearTimeout(timeout);
-      reject(new Error(`mock server exited before accepting traffic (${exitCode}): ${output}`));
-    });
-  });
-
-  return { child, port };
-}
-
-async function stopServer(child) {
-  if (child.exitCode !== null) return;
-  const stopped = once(child, 'exit');
-  child.kill('SIGTERM');
-  await stopped;
 }
 
 test('routeManifest helpers normalize paths, match routes, and build head markup cleanly', () => {
