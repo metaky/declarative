@@ -9,6 +9,8 @@ import {
   scanDemand,
   isNonEnglishText,
   hasAllPositiveDeclarativeClauses,
+  buildDemandIgnoreKey,
+  normalizeDemandIgnoreKey,
 } from '../services/demandRadar.ts';
 import {
   AUTONOMY_CLAUSE_REGEX,
@@ -2026,6 +2028,177 @@ test('useDemandRadar keeps AI Demand Radar submit-only without typing-time pre-w
   assert.doesNotMatch(source, /useEffect\(\(\) => \{[\s\S]*?analyzeSubmittedText\(trimmed\)[\s\S]*?\}, \[debouncedText/);
 });
 
+test('Demand Radar - buildDemandIgnoreKey and normalizeDemandIgnoreKey normalize curly quotes, casing, and whitespace', () => {
+  assert.equal(
+    buildDemandIgnoreKey('negative', '  Don\u2019t touch the stove  '),
+    "negative:don't touch the stove"
+  );
+  assert.equal(
+    buildDemandIgnoreKey('urgency', 'We\u2018re going to be late'),
+    "urgency:we're going to be late"
+  );
+  assert.equal(
+    buildDemandIgnoreKey('imperative', 'Let\u02BCs put the toys away'),
+    "imperative:let's put the toys away"
+  );
+  assert.equal(
+    normalizeDemandIgnoreKey('  NEGATIVE :  Don\u2019t touch the stove  '),
+    "negative:don't touch the stove"
+  );
+  assert.equal(normalizeDemandIgnoreKey('   '), '');
+});
+
+test('Demand Radar - Ignoring curly-apostrophe phrases suppresses them with both normalized and raw keys', () => {
+  const curlyPhrases = [
+    'Don\u2019t touch the stove',
+    'It\u2019s bedtime',
+    'We\u2019re going to be late',
+    'Let\u2019s put the toys away',
+    'You\u2019re supposed to be getting dressed',
+    'Why can\u2019t you just listen?',
+    'If you don\u2019t get out of the bath',
+  ];
+
+  for (const statement of curlyPhrases) {
+    const initial = scanDemand(statement);
+    assert.ok(initial.signals.length > 0, `Expected initial signal(s) for "${statement}"`);
+
+    const normalizedIgnored = new Set(
+      initial.signals.map((sig) => buildDemandIgnoreKey(sig.category, sig.phrase))
+    );
+    const afterNormalizedIgnore = scanDemand(statement, normalizedIgnored);
+    assert.equal(
+      afterNormalizedIgnore.signals.length,
+      0,
+      `Expected normalized ignore keys to suppress all signals for "${statement}", got ${JSON.stringify(afterNormalizedIgnore.signals)}`
+    );
+
+    // Raw unnormalized curly-quote keys passed directly to scanDemand must also suppress cleanly
+    const rawCurlyIgnored = new Set(
+      initial.signals.map((sig) => `${sig.category}:${sig.phrase.toLowerCase().trim()}`)
+    );
+    const afterRawIgnore = scanDemand(statement, rawCurlyIgnored);
+    assert.equal(
+      afterRawIgnore.signals.length,
+      0,
+      `Expected raw curly-quote ignore keys to suppress all signals for "${statement}", got ${JSON.stringify(afterRawIgnore.signals)}`
+    );
+  }
+});
+
+test('Demand Radar - Ignoring multi-word spans suppresses overlapping sub-phrases and cross-category re-matches', () => {
+  // 1. "right now" -> ignoring urgency:right now must not re-flag urgency:now
+  const rightNowInput = 'Put your shoes on right now';
+  const rightNowInitial = scanDemand(rightNowInput);
+  const rightNowUrgency = rightNowInitial.signals.find((s) => s.category === 'urgency');
+  assert.ok(rightNowUrgency, 'Expected urgency signal for "right now"');
+  assert.equal(rightNowUrgency.phrase.toLowerCase(), 'right now');
+
+  const afterRightNowIgnore = scanDemand(
+    rightNowInput,
+    new Set([buildDemandIgnoreKey(rightNowUrgency.category, rightNowUrgency.phrase)])
+  );
+  assert.equal(
+    afterRightNowIgnore.signals.some((s) => s.category === 'urgency'),
+    false,
+    `Expected no overlapping urgency signal after ignoring "right now", got ${JSON.stringify(afterRightNowIgnore.signals)}`
+  );
+  assert.equal(afterRightNowIgnore.signals.length, 1);
+  assert.equal(afterRightNowIgnore.signals[0].category, 'imperative');
+
+  // 2. "Hurry up" -> ignoring urgency:hurry up must not re-flag urgency:hurry or imperative:Hurry up
+  const hurryUpInitial = scanDemand('Hurry up');
+  assert.equal(hurryUpInitial.signals.length, 1);
+  assert.equal(hurryUpInitial.signals[0].category, 'urgency');
+  const afterHurryUpIgnore = scanDemand(
+    'Hurry up',
+    new Set([buildDemandIgnoreKey(hurryUpInitial.signals[0].category, hurryUpInitial.signals[0].phrase)])
+  );
+  assert.equal(
+    afterHurryUpIgnore.signals.length,
+    0,
+    `Expected 0 signals after ignoring "Hurry up", got ${JSON.stringify(afterHurryUpIgnore.signals)}`
+  );
+
+  // 3. "Come on" -> ignoring urgency:come on must not re-flag imperative:Come on
+  const comeOnInitial = scanDemand('Come on');
+  assert.equal(comeOnInitial.signals.length, 1);
+  assert.equal(comeOnInitial.signals[0].category, 'urgency');
+  const afterComeOnIgnore = scanDemand(
+    'Come on',
+    new Set([buildDemandIgnoreKey(comeOnInitial.signals[0].category, comeOnInitial.signals[0].phrase)])
+  );
+  assert.equal(
+    afterComeOnIgnore.signals.length,
+    0,
+    `Expected 0 signals after ignoring "Come on", got ${JSON.stringify(afterComeOnIgnore.signals)}`
+  );
+});
+
+test('Demand Radar - Dual-category "Stop" remains independently dismissible per category', () => {
+  const input = 'Stop yelling';
+  const initial = scanDemand(input);
+  assert.equal(initial.signals.length, 2);
+
+  // Ignore only negative -> imperative remains
+  const afterIgnoreNegative = scanDemand(input, new Set([buildDemandIgnoreKey('negative', 'Stop')]));
+  assert.deepEqual(
+    afterIgnoreNegative.signals.map((s) => s.category),
+    ['imperative']
+  );
+
+  // Ignore only imperative -> negative remains
+  const afterIgnoreImperative = scanDemand(input, new Set([buildDemandIgnoreKey('imperative', 'Stop')]));
+  assert.deepEqual(
+    afterIgnoreImperative.signals.map((s) => s.category),
+    ['negative']
+  );
+
+  // Ignore both -> zero signals
+  const afterIgnoreBoth = scanDemand(
+    input,
+    new Set([
+      buildDemandIgnoreKey('negative', 'Stop'),
+      buildDemandIgnoreKey('imperative', 'Stop'),
+    ])
+  );
+  assert.equal(afterIgnoreBoth.signals.length, 0);
+  assert.equal(afterIgnoreBoth.score, 0);
+  assert.equal(afterIgnoreBoth.label, 'Gentle');
+});
+
+test('useDemandRadar - mergeWithAiSignals and computeMergedDemandSignalCategories normalize curly-quote ignore keys', async () => {
+  const { mergeWithAiSignals, computeMergedDemandSignalCategories } = await loadUseDemandRadarModule();
+  const text = 'I\u2019d really appreciate it if you\u2019d finish your plate before dessert';
+  const phrase = 'you\u2019d finish your plate';
+  const start = text.indexOf(phrase);
+  const aiSignal = {
+    id: `ai:imperative:${phrase}:${start}`,
+    start,
+    end: start + phrase.length,
+    phrase,
+    category: 'imperative',
+    severity: 'mild',
+    note: 'Indirect expectation framed politely can still feel like a demand.',
+  };
+  const aiSignalsByText = { [text]: [aiSignal] };
+  const baseResult = scanDemand(text);
+
+  // Unignored: AI signal merges and category is emitted
+  assert.equal(mergeWithAiSignals(baseResult, text, aiSignalsByText, new Set()).signals.length, 1);
+  assert.deepEqual(computeMergedDemandSignalCategories(text, aiSignalsByText, new Set()), ['imperative']);
+
+  // Ignored with normalized straight-quote key
+  const straightKeySet = new Set(["imperative:you'd finish your plate"]);
+  assert.equal(mergeWithAiSignals(baseResult, text, aiSignalsByText, straightKeySet).signals.length, 0);
+  assert.deepEqual(computeMergedDemandSignalCategories(text, aiSignalsByText, straightKeySet), []);
+
+  // Ignored with raw curly-quote key
+  const curlyKeySet = new Set(['imperative:you\u2019d finish your plate']);
+  assert.equal(mergeWithAiSignals(baseResult, text, aiSignalsByText, curlyKeySet).signals.length, 0);
+  assert.deepEqual(computeMergedDemandSignalCategories(text, aiSignalsByText, curlyKeySet), []);
+});
+
 test('Demand Radar handler - Passes config.abortSignal on cache misses and aborts it on timeout while keeping bypass fallback', async () => {
   const redis = createFakeRedis();
   let capturedSignal = null;
@@ -2217,4 +2390,3 @@ test('Demand Radar handler - Skips generateContent, writeCache, and response wri
   assert.equal(redis.calls.set.length, 0);
   assert.equal(closeListeners.size, 0);
 });
-
