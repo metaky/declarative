@@ -25,7 +25,12 @@ import {
 } from '../constants/routeSeoSchemas.js';
 import { generateLlmsFullTxt, generateLlmsTxt, generateSitemapXml } from '../scripts/prerender.mjs';
 import { NAMED_TONE_GUIDES } from '../constants/tones.ts';
-import { CAPACITY_LADDER_TIERS, HIDDEN_DEMAND_PATTERNS } from '../constants/learnContent.ts';
+import {
+  CAPACITY_LADDER_TIERS,
+  FOUR_TONES_SCENARIOS,
+  HIDDEN_DEMAND_PATTERNS,
+  HIDDEN_DEMAND_PROMPTS,
+} from '../constants/learnContent.ts';
 import { CORE_SHELL_URLS } from '../scripts/build-sw.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -451,6 +456,28 @@ test('llms.txt and llms-full.txt generators follow llmstxt.org format, stay in s
   for (const pattern of HIDDEN_DEMAND_PATTERNS) {
     assert.ok(llmsFullTxt.includes(`**${pattern.title}**`), `llms-full.txt missing demand pattern ${pattern.title}`);
   }
+  assert.ok(llmsFullTxt.includes('#### Spot the Hidden Demand (All 6 Prompts & Swaps)'));
+  for (const prompt of HIDDEN_DEMAND_PROMPTS) {
+    assert.ok(llmsFullTxt.includes(prompt.contextLabel), `llms-full.txt missing quiz contextLabel "${prompt.contextLabel}"`);
+    assert.ok(llmsFullTxt.includes(prompt.fullSentence), `llms-full.txt missing quiz fullSentence for "${prompt.id}"`);
+    assert.ok(llmsFullTxt.includes(prompt.swapText), `llms-full.txt missing quiz swapText for "${prompt.id}"`);
+    assert.ok(llmsFullTxt.includes(prompt.whyItWorks), `llms-full.txt missing quiz whyItWorks for "${prompt.id}"`);
+    for (const token of prompt.tokens.filter((t) => t.isDemand)) {
+      assert.ok(llmsFullTxt.includes(token.tagLabel), `llms-full.txt missing tagLabel "${token.tagLabel}"`);
+      assert.ok(llmsFullTxt.includes(token.coachingNote), `llms-full.txt missing coachingNote for "${prompt.id}:${token.id}"`);
+    }
+  }
+  assert.ok(llmsFullTxt.includes('#### Same Moment, Four Tones (All 32 Phrases)'));
+  for (const scenario of FOUR_TONES_SCENARIOS) {
+    assert.ok(llmsFullTxt.includes(scenario.label), `llms-full.txt missing Four Tones scenario "${scenario.label}"`);
+    assert.ok(llmsFullTxt.includes(scenario.imperativePrompt), `llms-full.txt missing imperativePrompt for "${scenario.id}"`);
+    for (const tone of NAMED_TONE_GUIDES) {
+      const phrase = scenario.phrases[tone.name];
+      assert.ok(llmsFullTxt.includes(phrase.standard), `llms-full.txt missing standard phrase for "${scenario.id}:${tone.name}"`);
+      assert.ok(llmsFullTxt.includes(phrase.fewerWords), `llms-full.txt missing fewerWords phrase for "${scenario.id}:${tone.name}"`);
+      assert.ok(llmsFullTxt.includes(phrase.whyItHelps), `llms-full.txt missing whyItHelps for "${scenario.id}:${tone.name}"`);
+    }
+  }
   assert.ok(llmsFullTxt.includes('not medical advice, clinical diagnosis, therapy, crisis support'));
 
   const flipCards = JSON.parse(
@@ -624,6 +651,24 @@ test('built dist and server.js serve standalone prerendered routes, 301 redirect
     assert.ok(llmsFullRes.body.includes('## Practice Page & Core Concepts'));
     assert.ok(llmsFullRes.body.includes('### The Capacity Ladder'));
     assert.ok(llmsFullRes.body.includes('### 6 Hidden Demand Patterns'));
+    assert.ok(llmsFullRes.body.includes('#### Spot the Hidden Demand (All 6 Prompts & Swaps)'));
+    assert.ok(llmsFullRes.body.includes('#### Same Moment, Four Tones (All 32 Phrases)'));
+    for (const prompt of HIDDEN_DEMAND_PROMPTS) {
+      assert.ok(llmsFullRes.body.includes(prompt.swapText), `Served /llms-full.txt missing quiz swap for "${prompt.id}"`);
+    }
+    for (const scenario of FOUR_TONES_SCENARIOS) {
+      for (const tone of NAMED_TONE_GUIDES) {
+        const phrase = scenario.phrases[tone.name];
+        assert.ok(
+          llmsFullRes.body.includes(phrase.standard),
+          `Served /llms-full.txt missing standard phrase for "${scenario.id}:${tone.name}"`
+        );
+        assert.ok(
+          llmsFullRes.body.includes(phrase.fewerWords),
+          `Served /llms-full.txt missing fewerWords phrase for "${scenario.id}:${tone.name}"`
+        );
+      }
+    }
     assert.ok(llmsFullRes.body.includes('## Representative Before-and-After Examples'));
     assert.ok(llmsFullRes.body.includes('## Educational Guardrails and Privacy'));
     for (const route of ROUTES) {
@@ -748,4 +793,40 @@ test('/other-tools metadata, CollectionPage JSON-LD, prerendered content, headin
     learnMainMatch[1].includes('href="/other-tools"'),
     'Expected reciprocal contextual internal link to /other-tools inside /learn <main>'
   );
+
+  // Prerendered /learn/index.html exposes all curated phrases, swaps, and coaching notes inside <details> drawers
+  const decodedLearnHtml = learnHtml
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
+  assert.ok(
+    decodedLearnHtml.includes('Pathological Demand Avoidance (PDA)'),
+    'Prerendered /learn/index.html must mention Pathological Demand Avoidance (PDA)'
+  );
+  assert.ok(
+    decodedLearnHtml.includes('examples'),
+    'Prerendered /learn/index.html must mention declarative language examples'
+  );
+  const learnDetailsBlocks = [...decodedLearnHtml.matchAll(/<details\b[^>]*>[\s\S]*?<\/details>/g)].map(
+    (m) => m[0]
+  );
+  assert.equal(learnDetailsBlocks.length, 2, 'Expected 2 <details> drawers in prerendered /learn/index.html');
+  const allDetailsText = learnDetailsBlocks.join('\n');
+  for (const scenario of FOUR_TONES_SCENARIOS) {
+    assert.ok(allDetailsText.includes(scenario.imperativePrompt));
+    for (const tone of NAMED_TONE_GUIDES) {
+      const phrase = scenario.phrases[tone.name];
+      assert.ok(allDetailsText.includes(phrase.standard));
+      assert.ok(allDetailsText.includes(phrase.fewerWords));
+      assert.ok(allDetailsText.includes(phrase.whyItHelps));
+    }
+  }
+  for (const prompt of HIDDEN_DEMAND_PROMPTS) {
+    assert.ok(allDetailsText.includes(prompt.fullSentence));
+    assert.ok(allDetailsText.includes(prompt.swapText));
+    assert.ok(allDetailsText.includes(prompt.whyItWorks));
+    for (const token of prompt.tokens.filter((t) => t.isDemand)) {
+      assert.ok(allDetailsText.includes(token.coachingNote));
+    }
+  }
 });
