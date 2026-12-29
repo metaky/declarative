@@ -429,7 +429,9 @@ export function createGeminiDemandRadarHandler({
         return res.json({ signals: [] });
       }
 
-      await writeCache(cacheKey, normalizedText, validatedItems);
+      void writeCache(cacheKey, normalizedText, validatedItems).catch((error) => {
+        emitCacheError('set', error);
+      });
 
       return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
     } catch {

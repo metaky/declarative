@@ -46,7 +46,6 @@ import {
   mergeWithAiSignals,
   resolveSnapshotWithLatestAiSignals,
   useDemandRadar,
-  waitForAiDemandSignals,
 } from '../hooks/useDemandRadar';
 import { useTranslatorState } from '../hooks/useTranslatorState';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
@@ -869,17 +868,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             [requestText]: lateSignals,
           };
         }
-      });
-      const resolvedAiSignals = await waitForAiDemandSignals(aiAnalysisPromise);
-      if (activeTranslateRequestRef.current.requestId !== translateRequestId) {
-        return;
-      }
-      if (resolvedAiSignals.length > 0) {
-        aiSignalsByTextRef.current = {
-          ...aiSignalsByTextRef.current,
-          [requestText]: resolvedAiSignals,
-        };
-      }
+      }).catch(() => {});
     }
 
     let outcome: 'success' | 'error' = 'error';

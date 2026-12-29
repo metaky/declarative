@@ -709,16 +709,19 @@ test('Translator wires Start fresh controls and aligns Clear History with resetW
     /This will permanently delete your saved translations and clear your current workspace\./
   );
 
-  // handleTranslate guards against resetWorkspace() racing with pre-flight AI Demand Radar analysis
+  // handleTranslate dispatches AI Demand Radar concurrently and guards against resetWorkspace() races
+  assert.doesNotMatch(translatorSource, /waitForAiDemandSignals\(/);
   assert.match(
     translatorSource,
-    /const resolvedAiSignals = await waitForAiDemandSignals\(aiAnalysisPromise\);\s*if \(activeTranslateRequestRef\.current\.requestId !== translateRequestId\) \{\s*return;\s*\}/
+    /const aiAnalysisPromise = analyzeSubmittedText\(requestText\);\s*void aiAnalysisPromise\.then\(\(lateSignals\) => \{\s*if \(activeTranslateRequestRef\.current\.requestId !== translateRequestId\) \{\s*return;\s*\}/
   );
-  const waitIndex = translatorSource.indexOf('await waitForAiDemandSignals(aiAnalysisPromise);');
-  const guardIndex = translatorSource.indexOf('if (activeTranslateRequestRef.current.requestId !== translateRequestId)', waitIndex);
-  const setPrevIndex = translatorSource.indexOf('setPreviousSubmission(currentSubmission);', waitIndex);
-  const translateCallIndex = translatorSource.indexOf('getDeclarativeTranslations({', waitIndex);
-  assert.ok(waitIndex !== -1 && guardIndex > waitIndex, 'Expected staleness guard after waitForAiDemandSignals');
-  assert.ok(guardIndex < setPrevIndex && guardIndex < translateCallIndex, 'Expected staleness guard before setPreviousSubmission and getDeclarativeTranslations');
+  const aiStartIndex = translatorSource.indexOf('const aiAnalysisPromise = analyzeSubmittedText(requestText);');
+  const translateCallIndex = translatorSource.indexOf('getDeclarativeTranslations({', aiStartIndex);
+  const postTranslateGuardIndex = translatorSource.indexOf(
+    'if (activeTranslateRequestRef.current.requestId !== translateRequestId)',
+    translateCallIndex
+  );
+  assert.ok(aiStartIndex !== -1 && translateCallIndex > aiStartIndex, 'Expected getDeclarativeTranslations after launching concurrent AI Demand Radar');
+  assert.ok(postTranslateGuardIndex > translateCallIndex, 'Expected staleness guard after getDeclarativeTranslations');
 });
 

@@ -757,6 +757,9 @@ test('Demand Radar handler - Fails open to Gemini when Redis get or set throws',
   assert.equal(geminiCalls, 1);
   assert.equal(res.body.signals.length, 1);
   assert.equal(res.body.signals[0].phrase, 'before we leave');
+
+  // Allow non-blocking background writeCache rejection to settle
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(
     loggedErrors.map((entry) => entry.op),
     ['get', 'set']
@@ -816,6 +819,12 @@ test('Demand Radar handler - Bounds Redis get/set latency with cacheTimeoutMs an
     assert.equal(res.body.signals.length, 1);
     assert.equal(res.body.signals[0].phrase, 'before dinner');
     assert.ok(elapsedMs < 500, `Expected bounded Redis timeout, took ${elapsedMs}ms`);
+
+    // Wait for non-blocking background writeCache timeout (20ms) to fire
+    const waitDeadline = Date.now() + 500;
+    while (logged.length < 2 && Date.now() < waitDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
 
     assert.equal(logged.length, 2);
     const parsedGet = JSON.parse(logged[0]);
@@ -1951,7 +1960,7 @@ test('Demand Radar handler - Curly apostrophes match Gemini ASCII apostrophes wi
   );
 });
 
-test('Demand Radar handler - Awaits bounded writeCache before sending res.json and fails open on slow Redis', async () => {
+test('Demand Radar handler - Sends res.json without awaiting slow writeCache and completes background write cleanly', async () => {
   let resolveRedisSet;
   let redisSetCompleted = false;
   let resJsonCalledAt = null;
@@ -2001,23 +2010,100 @@ test('Demand Radar handler - Awaits bounded writeCache before sending res.json a
     return originalJson(payload);
   };
 
-  const requestPromise = handler(
+  const startedAt = Date.now();
+  await handler(
     { body: { text: 'It would be nice if the dishes were done before dinner' }, ip: '127.0.0.1' },
     res
   );
-
-  // Give the async handler a tick to reach await writeCache(...)
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(resJsonCalledAt, null, 'Expected handler to await writeCache before calling res.json');
-  assert.equal(redisSetCompleted, false);
-
-  resolveRedisSet();
-  await requestPromise;
+  const responseLatencyMs = Date.now() - startedAt;
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.signals.length, 1);
+  assert.ok(resJsonCalledAt !== null, 'Expected res.json to be called immediately without awaiting writeCache');
+  assert.equal(redisSetCompleted, false, 'Expected redis.set to still be pending when res.json returns');
+  assert.ok(responseLatencyMs < 100, `Expected non-blocking response, took ${responseLatencyMs}ms`);
+
+  resolveRedisSet();
+  await new Promise((resolve) => setImmediate(resolve));
+
   assert.equal(redisSetCompleted, true);
-  assert.ok(resJsonCalledAt >= redisResolvedAt, 'Expected res.json to fire only after writeCache resolves');
+  assert.ok(resJsonCalledAt <= redisResolvedAt, 'Expected res.json to fire before slow writeCache resolves');
+});
+
+test('Translator dispatches translation concurrently without waiting on /api/demand-radar', async () => {
+  const translatorSource = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
+  const handleTranslateMatch = translatorSource.match(
+    /const handleTranslate = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/
+  );
+  assert.ok(handleTranslateMatch, 'Expected handleTranslate callback in components/Translator.tsx');
+  const handleTranslateSource = handleTranslateMatch[0];
+
+  assert.doesNotMatch(
+    handleTranslateSource,
+    /waitForAiDemandSignals/,
+    'Expected handleTranslate not to block on waitForAiDemandSignals'
+  );
+  assert.doesNotMatch(
+    handleTranslateSource,
+    /await\s+analyzeSubmittedText\(/,
+    'Expected handleTranslate not to await analyzeSubmittedText directly'
+  );
+  assert.match(
+    handleTranslateSource,
+    /const aiAnalysisPromise = analyzeSubmittedText\(requestText\);\s*void aiAnalysisPromise\.then\(\(lateSignals\) => \{/
+  );
+  assert.match(handleTranslateSource, /\.catch\(\(\) => \{\}\);/);
+
+  // Timing verification: a 1,000 ms /api/demand-radar delay adds < 20 ms to translation start latency
+  const { createDemandRadarSessionAnalyzer, isEligibleForAiDemandRadar } = await loadUseDemandRadarModule();
+  const subtlePhrase = 'It would be nice if the dishes were done before dinner';
+  assert.equal(isEligibleForAiDemandRadar(scanDemand(subtlePhrase)), true);
+
+  const expectedSignal = {
+    id: 'ai:imperative:the dishes were done:20',
+    start: 20,
+    end: 40,
+    phrase: 'the dishes were done',
+    category: 'imperative',
+    severity: 'mild',
+    note: 'Indirect expectation.',
+  };
+
+  let receivedResult = null;
+  let latestInFlight = new Set();
+  const analyzer = createDemandRadarSessionAnalyzer({
+    fetchFn: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return {
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ signals: [expectedSignal] }),
+      };
+    },
+    onResult: (trimmed, signals) => {
+      receivedResult = { trimmed, signals };
+    },
+    onInFlightChange: (texts) => {
+      latestInFlight = new Set(texts);
+    },
+  });
+
+  const submitStartedAt = performance.now();
+  const aiPromise = analyzer.analyzeSubmittedText(subtlePhrase);
+  const translateDispatchedAt = performance.now();
+  const translationStartOverheadMs = translateDispatchedAt - submitStartedAt;
+
+  assert.ok(
+    translationStartOverheadMs < 20,
+    `Expected < 20 ms overhead before translation dispatch with 1,000 ms /api/demand-radar delay, got ${translationStartOverheadMs.toFixed(2)} ms`
+  );
+  assert.equal(latestInFlight.has(subtlePhrase), true, 'Expected Demand Radar loading state while in flight');
+
+  const resolvedSignals = await aiPromise;
+  assert.deepEqual(resolvedSignals, [expectedSignal]);
+  assert.deepEqual(receivedResult, { trimmed: subtlePhrase, signals: [expectedSignal] });
+  assert.equal(latestInFlight.size, 0, 'Expected Demand Radar loading state to clear on resolve');
+  assert.equal(analyzer.sessionCache.has(subtlePhrase), true);
 });
 
 test('useDemandRadar keeps AI Demand Radar submit-only without typing-time pre-warming', async () => {
