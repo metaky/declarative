@@ -2025,3 +2025,132 @@ test('useDemandRadar keeps AI Demand Radar submit-only without typing-time pre-w
   assert.doesNotMatch(source, /prewarmChallengeToken|isEligibleForAiPrewarm|PREWARM_AI_RADAR_/);
   assert.doesNotMatch(source, /useEffect\(\(\) => \{[\s\S]*?analyzeSubmittedText\(trimmed\)[\s\S]*?\}, \[debouncedText/);
 });
+
+test('Demand Radar handler - Passes config.abortSignal on cache misses and aborts it on timeout while keeping bypass fallback', async () => {
+  const redis = createFakeRedis();
+  let capturedSignal = null;
+  const unhandled = [];
+  const captureUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', captureUnhandled);
+
+  try {
+    const handler = createGeminiDemandRadarHandler({
+      geminiApiKey: 'test-key',
+      geminiModelConfig: DEFAULT_MODEL_CONFIG,
+      redis,
+      isDevChallengeBypassEnabled: true,
+      timeoutMs: 15,
+      createGeminiClient: () => ({
+        models: {
+          generateContent: (params) => {
+            capturedSignal = params?.config?.abortSignal ?? null;
+            return new Promise((_, reject) => {
+              capturedSignal?.addEventListener('abort', () => {
+                setTimeout(() => {
+                  const err = new Error('Demand Radar timed out');
+                  err.name = 'AbortError';
+                  reject(err);
+                }, 5);
+              }, { once: true });
+            });
+          },
+        },
+      }),
+    });
+
+    const res = createMockRes();
+    await handler({ body: { text: 'Shoes by the front door before we leave' }, ip: '127.0.0.1' }, res);
+
+    assert.ok(capturedSignal instanceof AbortSignal, 'config.abortSignal must be passed to generateContent');
+    assert.equal(capturedSignal.aborted, true, 'config.abortSignal must be aborted on timeout');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { signals: [] });
+    assert.equal(res.headers.get('x-demand-radar-cache'), 'bypass');
+    assert.equal(redis.calls.set.length, 0);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', captureUnhandled);
+  }
+});
+
+test('Demand Radar handler - Aborts config.abortSignal, skips cache and response writes, and cleans up listener on client disconnect', async () => {
+  const redis = createFakeRedis();
+  let capturedSignal = null;
+  let resolveStarted;
+  const started = new Promise((resolve) => { resolveStarted = resolve; });
+  const unhandled = [];
+  const captureUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', captureUnhandled);
+
+  try {
+    const handler = createGeminiDemandRadarHandler({
+      geminiApiKey: 'test-key',
+      geminiModelConfig: DEFAULT_MODEL_CONFIG,
+      redis,
+      isDevChallengeBypassEnabled: true,
+      timeoutMs: 5_000,
+      createGeminiClient: () => ({
+        models: {
+          generateContent: (params) => {
+            capturedSignal = params?.config?.abortSignal ?? null;
+            resolveStarted();
+            return new Promise((_, reject) => {
+              capturedSignal?.addEventListener('abort', () => {
+                const err = new Error('Client disconnected');
+                err.name = 'AbortError';
+                reject(err);
+              }, { once: true });
+            });
+          },
+        },
+      }),
+    });
+
+    const closeListeners = new Set();
+    let jsonCalled = false;
+    const res = {
+      ...createMockRes(),
+      writableEnded: false,
+      destroyed: false,
+      on(event, fn) {
+        if (event === 'close') closeListeners.add(fn);
+      },
+      off(event, fn) {
+        if (event === 'close') closeListeners.delete(fn);
+      },
+      json(payload) {
+        jsonCalled = true;
+        this.body = payload;
+        this.writableEnded = true;
+        return this;
+      },
+    };
+
+    const handlerPromise = handler(
+      { body: { text: 'Shoes by the front door before we leave' }, ip: '127.0.0.1' },
+      res
+    );
+
+    await started;
+    assert.equal(closeListeners.size, 1, 'Expected disconnect listener to be registered');
+    for (const listener of [...closeListeners]) {
+      listener();
+    }
+
+    await handlerPromise;
+
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, true, 'config.abortSignal must be aborted on client disconnect');
+    assert.equal(jsonCalled, false, 'Expected response writes to be skipped after client disconnect');
+    assert.equal(res.headers.has('x-demand-radar-cache'), false);
+    assert.equal(redis.calls.set.length, 0, 'Expected writeCache to be skipped after client disconnect');
+    assert.equal(closeListeners.size, 0, 'Expected disconnect listener to be removed in finally');
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', captureUnhandled);
+  }
+});

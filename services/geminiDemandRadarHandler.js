@@ -1,6 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
-import { isGeminiResponseBlocked, raceGeminiRequestWithTimeout } from './geminiResponse.js';
+import {
+  attachResponseDisconnectAbort,
+  isGeminiResponseBlocked,
+  raceGeminiRequestWithTimeout,
+} from './geminiResponse.js';
 import { verifyChallengeToken } from './challengeVerification.js';
 import { isNonEnglishText } from './languageGuard.js';
 import {
@@ -378,6 +382,12 @@ export function createGeminiDemandRadarHandler({
       return res.json({ signals: mapPhraseItemsToSignals(cachedItems, text) });
     }
 
+    const abortController = new AbortController();
+    let clientClosed = false;
+    const detachDisconnectListener = attachResponseDisconnectAbort(res, abortController, () => {
+      clientClosed = true;
+    });
+
     try {
       const ai = createGeminiClient(geminiApiKey);
       const response = await raceGeminiRequestWithTimeout(
@@ -385,6 +395,7 @@ export function createGeminiDemandRadarHandler({
           model: geminiModelConfig.model,
           contents: `Analyze demand signals in: "${trimmed}"`,
           config: {
+            abortSignal: abortController.signal,
             ...(geminiThinkingConfig ? { thinkingConfig: geminiThinkingConfig } : {}),
             systemInstruction: DEMAND_RADAR_SYSTEM_INSTRUCTION,
             maxOutputTokens: MAX_DEMAND_RADAR_OUTPUT_TOKENS,
@@ -404,8 +415,12 @@ export function createGeminiDemandRadarHandler({
             },
           },
         }),
-        { timeoutMs }
+        { timeoutMs, abortController }
       );
+
+      if (clientClosed) {
+        return;
+      }
 
       if (isGeminiResponseBlocked(response)) {
         markBypassCacheHeader(res);
@@ -429,13 +444,26 @@ export function createGeminiDemandRadarHandler({
         return res.json({ signals: [] });
       }
 
+      if (clientClosed) {
+        return;
+      }
+
       await writeCache(cacheKey, normalizedText, validatedItems);
+
+      if (clientClosed) {
+        return;
+      }
 
       return res.json({ signals: mapPhraseItemsToSignals(validatedItems, text) });
     } catch {
+      if (clientClosed) {
+        return;
+      }
       // Fail gracefully so client-side syntactic signals still display without interruption
       markBypassCacheHeader(res);
       return res.json({ signals: [] });
+    } finally {
+      detachDisconnectListener();
     }
   };
 }

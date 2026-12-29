@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   MAX_EXISTING_TRANSLATIONS,
+  attachResponseDisconnectAbort,
   classifyGeminiFailure,
   createStreamingTranslationValidator,
   isGeminiResponseBlocked,
@@ -260,10 +261,12 @@ export function createGeminiTranslationHandler({
       inputWordCountBucket: getInputWordCountBucket(text),
     };
 
+    const abortController = new AbortController();
     const geminiRequest = {
       model: geminiModelConfig.model,
       contents: basePrompt,
       config: {
+        abortSignal: abortController.signal,
         thinkingConfig: geminiThinkingConfig,
         systemInstruction,
         maxOutputTokens: MAX_TRANSLATION_OUTPUT_TOKENS,
@@ -324,19 +327,20 @@ export function createGeminiTranslationHandler({
       const clientClosedPromise = new Promise((resolve) => {
         resolveClientClosed = resolve;
       });
-      const handleClientClose = () => {
-        if (!res.writableEnded) {
-          clientClosed = true;
-          resolveClientClosed({ clientClosed: true });
-        }
-      };
-      res.on('close', handleClientClose);
+      const detachDisconnectListener = attachResponseDisconnectAbort(res, abortController, () => {
+        clientClosed = true;
+        resolveClientClosed({ clientClosed: true });
+      });
 
       let timeoutId;
       const timeoutPromise = new Promise((_, reject) => {
         timeoutId = setTimeout(() => {
           timedOut = true;
-          reject(new Error(STREAM_TIMEOUT_ERROR_MESSAGE));
+          const timeoutError = new Error(STREAM_TIMEOUT_ERROR_MESSAGE);
+          if (!abortController.signal.aborted) {
+            abortController.abort(timeoutError);
+          }
+          reject(timeoutError);
         }, timeoutMs);
       });
       // Prevent unhandled rejection if timeout fires after stream settles
@@ -361,8 +365,11 @@ export function createGeminiTranslationHandler({
       };
 
       try {
+        const streamPromise = Promise.resolve().then(() => ai.models.generateContentStream(geminiRequest));
+        streamPromise.catch(() => {});
+
         const streamOrClosed = await Promise.race([
-          Promise.resolve().then(() => ai.models.generateContentStream(geminiRequest)),
+          streamPromise,
           timeoutPromise,
           clientClosedPromise,
         ]);
@@ -387,8 +394,11 @@ export function createGeminiTranslationHandler({
         iterator = stream[Symbol.asyncIterator]();
 
         while (!clientClosed && !timedOut) {
+          const nextPromise = Promise.resolve().then(() => iterator.next());
+          nextPromise.catch(() => {});
+
           const nextStep = await Promise.race([
-            iterator.next(),
+            nextPromise,
             timeoutPromise,
             clientClosedPromise,
           ]);
@@ -442,6 +452,11 @@ export function createGeminiTranslationHandler({
                 translation: item.translation,
               })) {
                 clientClosed = true;
+                if (!abortController.signal.aborted) {
+                  const abortError = new Error('Client disconnected.');
+                  abortError.name = 'AbortError';
+                  abortController.abort(abortError);
+                }
                 break;
               }
             }
@@ -493,7 +508,12 @@ export function createGeminiTranslationHandler({
         return;
       } finally {
         clearTimeout(timeoutId);
-        res.off('close', handleClientClose);
+        detachDisconnectListener();
+        if (!streamDone && !abortController.signal.aborted) {
+          const abortError = new Error('Stream exited early.');
+          abortError.name = 'AbortError';
+          abortController.abort(abortError);
+        }
         if (iterator && !streamDone && typeof iterator.return === 'function') {
           void Promise.resolve(iterator.return()).catch(() => {});
         }
@@ -501,13 +521,33 @@ export function createGeminiTranslationHandler({
     }
 
     let requestStartedAt = null;
+    let clientClosed = false;
+    const detachDisconnectListener = attachResponseDisconnectAbort(res, abortController, () => {
+      clientClosed = true;
+    });
     try {
       const ai = createGeminiClient(geminiApiKey);
       requestStartedAt = now();
       const response = await raceGeminiRequestWithTimeout(
         ai.models.generateContent(geminiRequest),
-        { timeoutMs }
+        { timeoutMs, abortController }
       );
+      if (clientClosed) {
+        emitCompletion({
+          outcome: 'client_aborted',
+          revision,
+          config: geminiModelConfig,
+          mode,
+          variationKind,
+          ...completionMetadata,
+          avgOutputWordCount: null,
+          durationMs: Math.max(0, now() - requestStartedAt),
+          usageMetadata: response?.usageMetadata,
+          suggestionCount: 0,
+          finishReason: getGeminiFinishReason(response),
+        });
+        return;
+      }
       const durationMs = now() - requestStartedAt;
       const finishReason = getGeminiFinishReason(response);
       const blocked = isGeminiResponseBlocked(response);
@@ -550,6 +590,22 @@ export function createGeminiTranslationHandler({
       });
       return res.json(validation.suggestions);
     } catch (error) {
+      if (clientClosed) {
+        if (requestStartedAt !== null) {
+          emitCompletion({
+            outcome: 'client_aborted',
+            revision,
+            config: geminiModelConfig,
+            mode,
+            variationKind,
+            ...completionMetadata,
+            avgOutputWordCount: null,
+            durationMs: Math.max(0, now() - requestStartedAt),
+            suggestionCount: 0,
+          });
+        }
+        return;
+      }
       if (requestStartedAt !== null) {
         emitCompletion({
           outcome: classifyGeminiFailure(error),
@@ -564,6 +620,8 @@ export function createGeminiTranslationHandler({
         });
       }
       return res.status(500).json({ error: SAFE_ERROR_MESSAGE });
+    } finally {
+      detachDisconnectListener();
     }
   };
 }

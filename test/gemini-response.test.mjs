@@ -5,6 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   MAX_EXISTING_TRANSLATIONS,
+  attachResponseDisconnectAbort,
   classifyGeminiFailure,
   isGeminiResponseBlocked,
   raceGeminiRequestWithTimeout,
@@ -410,6 +411,111 @@ test('clears the timeout after the timeout wins the Gemini request race', async 
   timers.fireNext();
   await assert.rejects(result, /Request timed out/);
   assert.equal(timers.cleared.length, 1, 'the timeout winner must still be cleared in finally');
+});
+
+test('aborts abortController on timeout and absorbs late request abort rejections without unhandledRejection', async () => {
+  const unhandled = [];
+  const capture = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', capture);
+
+  try {
+    const timers = createTimerHarness();
+    const abortController = new AbortController();
+    const pendingRequest = new Promise((_, reject) => {
+      abortController.signal.addEventListener('abort', () => {
+        // Reject asynchronously on the next microtask/timer to simulate SDK fetch abort
+        setTimeout(() => {
+          const err = new Error('The operation was aborted.');
+          err.name = 'AbortError';
+          reject(err);
+        }, 5);
+      });
+    });
+
+    const result = raceGeminiRequestWithTimeout(pendingRequest, {
+      timeoutMs: 30_000,
+      abortController,
+      setTimeoutFn: timers.setTimeout,
+      clearTimeoutFn: timers.clearTimeout,
+    });
+
+    assert.equal(abortController.signal.aborted, false);
+    timers.fireNext();
+    await assert.rejects(result, /Request timed out/);
+    assert.equal(abortController.signal.aborted, true, 'timeout must abort the provided AbortController');
+    assert.match(String(abortController.signal.reason?.message), /Request timed out/);
+    assert.equal(timers.cleared.length, 1);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', capture);
+  }
+});
+
+test('rejects and clears timeout immediately when abortController is aborted externally', async () => {
+  const timers = createTimerHarness();
+  const abortController = new AbortController();
+  const result = raceGeminiRequestWithTimeout(new Promise(() => {}), {
+    timeoutMs: 30_000,
+    abortController,
+    setTimeoutFn: timers.setTimeout,
+    clearTimeoutFn: timers.clearTimeout,
+  });
+
+  const disconnectError = new Error('Client disconnected.');
+  disconnectError.name = 'AbortError';
+  abortController.abort(disconnectError);
+
+  await assert.rejects(result, /Client disconnected/);
+  assert.equal(timers.cleared.length, 1, 'external abort must clear the scheduled timeout');
+});
+
+test('attachResponseDisconnectAbort handles plain mocks, ignores normal close after writableEnded, and aborts on early close', () => {
+  // Plain mock res without on/off
+  const plainController = new AbortController();
+  const detachPlain = attachResponseDisconnectAbort({ status() {}, json() {} }, plainController);
+  assert.equal(plainController.signal.aborted, false);
+  detachPlain();
+
+  // EventEmitter-like res: close after writableEnded must NOT abort
+  const listeners = new Map();
+  const mockRes = {
+    writableEnded: false,
+    destroyed: false,
+    on(event, fn) {
+      listeners.set(event, fn);
+    },
+    off(event, fn) {
+      if (listeners.get(event) === fn) listeners.delete(event);
+    },
+  };
+
+  const completedController = new AbortController();
+  let completedDisconnects = 0;
+  const detachCompleted = attachResponseDisconnectAbort(mockRes, completedController, () => {
+    completedDisconnects += 1;
+  });
+  mockRes.writableEnded = true;
+  listeners.get('close')?.();
+  assert.equal(completedController.signal.aborted, false);
+  assert.equal(completedDisconnects, 0);
+  detachCompleted();
+  assert.equal(listeners.has('close'), false);
+
+  // EventEmitter-like res: close before writableEnded MUST abort
+  mockRes.writableEnded = false;
+  const abortedController = new AbortController();
+  let abortedDisconnects = 0;
+  const detachAborted = attachResponseDisconnectAbort(mockRes, abortedController, () => {
+    abortedDisconnects += 1;
+  });
+  listeners.get('close')?.();
+  assert.equal(abortedController.signal.aborted, true);
+  assert.equal(abortedController.signal.reason?.name, 'AbortError');
+  assert.equal(abortedDisconnects, 1);
+  detachAborted();
+  assert.equal(listeners.has('close'), false);
 });
 
 test('deduplicates More Ideas responses against all 60 provided existingTranslations', () => {
