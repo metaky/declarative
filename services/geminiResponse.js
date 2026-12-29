@@ -84,13 +84,13 @@ export function attachResponseDisconnectAbort(res, abortController, onDisconnect
             return;
         }
         triggered = true;
+        onDisconnect?.();
         if (abortController && !abortController.signal?.aborted) {
             abortController.abort(createAbortError('Client disconnected.'));
         }
-        onDisconnect?.();
     };
 
-    if (res?.destroyed && !res?.writableEnded) {
+    if ((res?.destroyed || res?.closed) && !res?.writableEnded) {
         handleClose();
         return () => {};
     }
@@ -129,10 +129,10 @@ export function raceGeminiRequestWithTimeout(request, {
         timeoutId = setTimeoutFn(
             () => {
                 const timeoutError = new Error('Request timed out. The AI service took too long to respond.');
+                reject(timeoutError);
                 if (abortController && !abortController.signal?.aborted) {
                     abortController.abort(timeoutError);
                 }
-                reject(timeoutError);
             },
             timeoutMs,
         );

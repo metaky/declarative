@@ -459,7 +459,7 @@ test('streaming aborts config.abortSignal when timeout fires before generateCont
   }
 });
 
-test('streaming aborts config.abortSignal on pre-header client disconnect before generateContentStream resolves', async () => {
+test('streaming aborts config.abortSignal on client disconnect before generateContentStream resolves', async () => {
   let capturedSignal = null;
   let resolveStreamStarted;
   const streamStarted = new Promise((resolve) => { resolveStreamStarted = resolve; });
@@ -509,7 +509,7 @@ test('streaming aborts config.abortSignal on pre-header client disconnect before
 
       await Promise.race([
         signalAborted,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('abortSignal was not aborted after pre-header disconnect')), 500)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('abortSignal was not aborted after disconnect before stream resolved')), 500)),
       ]);
       assert.ok(capturedSignal instanceof AbortSignal);
       assert.equal(capturedSignal.aborted, true);
@@ -525,6 +525,108 @@ test('streaming aborts config.abortSignal on pre-header client disconnect before
   } finally {
     process.off('unhandledRejection', captureUnhandled);
   }
+});
+
+test('streaming skips flushHeaders and generateContentStream when res is already destroyed or closed', async () => {
+  for (const state of [{ destroyed: true, writableEnded: false }, { closed: true, writableEnded: false }]) {
+    let clientCalled = false;
+    let streamCalled = false;
+    let flushCalled = false;
+    const handler = createGeminiTranslationHandler({
+      geminiApiKey: 'test-key',
+      geminiModelConfig: MODEL_CONFIG,
+      geminiThinkingConfig: { thinkingLevel: 'minimal' },
+      isDevChallengeBypassEnabled: true,
+      createGeminiClient: () => {
+        clientCalled = true;
+        return {
+          models: {
+            generateContentStream: () => {
+              streamCalled = true;
+              throw new Error('should not be called');
+            },
+          },
+        };
+      },
+    });
+
+    const req = {
+      body: { mode: 'translate', text: 'Please put your shoes on.' },
+      headers: { accept: 'application/x-ndjson' },
+      ip: '198.51.100.54',
+      get(name) {
+        return name.toLowerCase() === 'accept' ? 'application/x-ndjson' : undefined;
+      },
+    };
+    const res = {
+      ...state,
+      status() { return this; },
+      setHeader() {},
+      flushHeaders() { flushCalled = true; },
+      json() { return this; },
+      write() { return true; },
+      end() { this.writableEnded = true; },
+      on() {},
+      off() {},
+    };
+
+    await handler(req, res);
+    assert.equal(clientCalled, false);
+    assert.equal(flushCalled, false);
+    assert.equal(streamCalled, false);
+  }
+});
+
+test('streaming aborts config.abortSignal and calls iterator.return() on early blocked-chunk exit', async () => {
+  let capturedSignal = null;
+  let iteratorReturned = false;
+
+  await withStreamingServer({
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: async (params) => {
+          capturedSignal = params?.config?.abortSignal ?? null;
+          return {
+            [Symbol.asyncIterator]() {
+              let step = 0;
+              return {
+                async next() {
+                  step += 1;
+                  if (step === 1) {
+                    return {
+                      value: {
+                        text: '',
+                        candidates: [{ finishReason: 'SAFETY' }],
+                      },
+                      done: false,
+                    };
+                  }
+                  return { value: undefined, done: true };
+                },
+                async return() {
+                  iteratorReturned = true;
+                  return { value: undefined, done: true };
+                },
+              };
+            },
+          };
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Please put your shoes on.' },
+      '198.51.100.55'
+    );
+
+    assert.deepEqual(response.frames, [{ type: 'error', error: 'AI translation unavailable.' }]);
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, true, 'config.abortSignal must be aborted on early blocked exit');
+    assert.equal(iteratorReturned, true, 'iterator.return() must be called on early blocked exit');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'blocked_response');
+  });
 });
 
 test('streaming stops upstream iteration and aborts config.abortSignal when the client aborts mid-stream', async () => {

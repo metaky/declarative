@@ -471,6 +471,34 @@ test('rejects and clears timeout immediately when abortController is aborted ext
   assert.equal(timers.cleared.length, 1, 'external abort must clear the scheduled timeout');
 });
 
+test('rejects immediately when abortController is already aborted without unhandledRejection', async () => {
+  const unhandled = [];
+  const capture = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', capture);
+
+  try {
+    const timers = createTimerHarness();
+    const abortController = new AbortController();
+    const preAbortedError = new Error('Already aborted.');
+    preAbortedError.name = 'AbortError';
+    abortController.abort(preAbortedError);
+
+    const lateRejected = Promise.reject(new Error('Late request rejection'));
+    const result = raceGeminiRequestWithTimeout(lateRejected, {
+      timeoutMs: 30_000,
+      abortController,
+      setTimeoutFn: timers.setTimeout,
+      clearTimeoutFn: timers.clearTimeout,
+    });
+
+    await assert.rejects(result, /Already aborted/);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', capture);
+  }
+});
+
 test('attachResponseDisconnectAbort handles plain mocks, ignores normal close after writableEnded, and aborts on early close', () => {
   // Plain mock res without on/off
   const plainController = new AbortController();
@@ -503,19 +531,60 @@ test('attachResponseDisconnectAbort handles plain mocks, ignores normal close af
   detachCompleted();
   assert.equal(listeners.has('close'), false);
 
-  // EventEmitter-like res: close before writableEnded MUST abort
+  // EventEmitter-like res: close before writableEnded MUST run onDisconnect before aborting
   mockRes.writableEnded = false;
   const abortedController = new AbortController();
+  const order = [];
+  abortedController.signal.addEventListener('abort', () => order.push('abort'));
   let abortedDisconnects = 0;
   const detachAborted = attachResponseDisconnectAbort(mockRes, abortedController, () => {
     abortedDisconnects += 1;
+    order.push('onDisconnect');
   });
   listeners.get('close')?.();
   assert.equal(abortedController.signal.aborted, true);
   assert.equal(abortedController.signal.reason?.name, 'AbortError');
   assert.equal(abortedDisconnects, 1);
+  assert.deepEqual(order, ['onDisconnect', 'abort']);
   detachAborted();
   assert.equal(listeners.has('close'), false);
+
+  // Upfront destroyed or closed response fires immediately without registering listeners
+  for (const state of [{ destroyed: true, writableEnded: false }, { closed: true, writableEnded: false }]) {
+    const upfrontListeners = new Map();
+    const upfrontRes = {
+      ...state,
+      on(event, fn) {
+        upfrontListeners.set(event, fn);
+      },
+    };
+    const upfrontController = new AbortController();
+    let upfrontDisconnects = 0;
+    const detachUpfront = attachResponseDisconnectAbort(upfrontRes, upfrontController, () => {
+      upfrontDisconnects += 1;
+    });
+    assert.equal(upfrontController.signal.aborted, true);
+    assert.equal(upfrontDisconnects, 1);
+    assert.equal(upfrontListeners.size, 0);
+    detachUpfront();
+  }
+
+  // Fallback detach via removeListener when off is absent
+  const legacyListeners = new Map();
+  const legacyRes = {
+    writableEnded: false,
+    destroyed: false,
+    on(event, fn) {
+      legacyListeners.set(event, fn);
+    },
+    removeListener(event, fn) {
+      if (legacyListeners.get(event) === fn) legacyListeners.delete(event);
+    },
+  };
+  const detachLegacy = attachResponseDisconnectAbort(legacyRes, new AbortController());
+  assert.equal(legacyListeners.has('close'), true);
+  detachLegacy();
+  assert.equal(legacyListeners.has('close'), false);
 });
 
 test('deduplicates More Ideas responses against all 60 provided existingTranslations', () => {

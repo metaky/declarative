@@ -2154,3 +2154,67 @@ test('Demand Radar handler - Aborts config.abortSignal, skips cache and response
     process.off('unhandledRejection', captureUnhandled);
   }
 });
+
+test('Demand Radar handler - Skips generateContent, writeCache, and response writes when client disconnects during readCache', async () => {
+  const redis = createFakeRedis();
+  let clientCalled = false;
+  let generateCalled = false;
+  let jsonCalled = false;
+  let res;
+
+  const originalGet = redis.get.bind(redis);
+  redis.get = async (...args) => {
+    res.destroyed = true;
+    return originalGet(...args);
+  };
+
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    redis,
+    isDevChallengeBypassEnabled: true,
+    timeoutMs: 5_000,
+    createGeminiClient: () => {
+      clientCalled = true;
+      return {
+        models: {
+          generateContent: () => {
+            generateCalled = true;
+            throw new Error('should not be called');
+          },
+        },
+      };
+    },
+  });
+
+  const closeListeners = new Set();
+  res = {
+    ...createMockRes(),
+    writableEnded: false,
+    destroyed: false,
+    on(event, fn) {
+      if (event === 'close') closeListeners.add(fn);
+    },
+    off(event, fn) {
+      if (event === 'close') closeListeners.delete(fn);
+    },
+    json(payload) {
+      jsonCalled = true;
+      this.body = payload;
+      this.writableEnded = true;
+      return this;
+    },
+  };
+
+  await handler(
+    { body: { text: 'Shoes by the front door before we leave' }, ip: '127.0.0.1' },
+    res
+  );
+
+  assert.equal(clientCalled, false);
+  assert.equal(generateCalled, false);
+  assert.equal(jsonCalled, false);
+  assert.equal(redis.calls.set.length, 0);
+  assert.equal(closeListeners.size, 0);
+});
+

@@ -389,6 +389,10 @@ export function createGeminiDemandRadarHandler({
     });
 
     try {
+      if (clientClosed) {
+        return;
+      }
+
       const ai = createGeminiClient(geminiApiKey);
       const response = await raceGeminiRequestWithTimeout(
         ai.models.generateContent({
@@ -442,10 +446,6 @@ export function createGeminiDemandRadarHandler({
       if (parsed.length > 0 && validatedItems.length === 0) {
         markBypassCacheHeader(res);
         return res.json({ signals: [] });
-      }
-
-      if (clientClosed) {
-        return;
       }
 
       await writeCache(cacheKey, normalizedText, validatedItems);

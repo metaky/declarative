@@ -741,3 +741,56 @@ test('JSON fallback aborts config.abortSignal and records client_aborted telemet
     });
   });
 });
+
+test('JSON fallback skips generateContent and response writes when client already disconnected', async () => {
+  await assertNoUnhandledRejection(async () => {
+    const events = [];
+    let clientCalled = false;
+    let generateCalled = false;
+    let jsonCalled = false;
+    let statusCalled = false;
+
+    const handler = createGeminiTranslationHandler({
+      geminiApiKey: 'test-key',
+      geminiModelConfig: MODEL_CONFIG,
+      geminiThinkingConfig: { thinkingLevel: 'minimal' },
+      isDevChallengeBypassEnabled: true,
+      completionLogger: (details) => events.push(details),
+      createGeminiClient: () => {
+        clientCalled = true;
+        return {
+          models: {
+            generateContent: () => {
+              generateCalled = true;
+              throw new Error('should not be called');
+            },
+          },
+        };
+      },
+    });
+
+    const req = {
+      body: { mode: 'translate', text: 'Please put the blocks away.' },
+      headers: {},
+      ip: '203.0.113.53',
+      get() { return undefined; },
+    };
+    const res = {
+      destroyed: true,
+      writableEnded: false,
+      status() { statusCalled = true; return this; },
+      json() { jsonCalled = true; return this; },
+      on() {},
+      off() {},
+    };
+
+    await handler(req, res);
+
+    assert.equal(clientCalled, false);
+    assert.equal(generateCalled, false);
+    assert.equal(statusCalled, false);
+    assert.equal(jsonCalled, false);
+    assert.equal(events.length, 0);
+  });
+});
+

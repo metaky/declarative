@@ -283,6 +283,10 @@ export function createGeminiTranslationHandler({
     };
 
     if (acceptsNdjson(req)) {
+      if ((res?.destroyed || res?.closed) && !res?.writableEnded) {
+        return;
+      }
+
       let ai;
       try {
         ai = createGeminiClient(geminiApiKey);
@@ -331,16 +335,20 @@ export function createGeminiTranslationHandler({
         clientClosed = true;
         resolveClientClosed({ clientClosed: true });
       });
+      if (clientClosed) {
+        detachDisconnectListener();
+        return;
+      }
 
       let timeoutId;
       const timeoutPromise = new Promise((_, reject) => {
         timeoutId = setTimeout(() => {
           timedOut = true;
           const timeoutError = new Error(STREAM_TIMEOUT_ERROR_MESSAGE);
+          reject(timeoutError);
           if (!abortController.signal.aborted) {
             abortController.abort(timeoutError);
           }
-          reject(timeoutError);
         }, timeoutMs);
       });
       // Prevent unhandled rejection if timeout fires after stream settles
@@ -515,7 +523,7 @@ export function createGeminiTranslationHandler({
           abortController.abort(abortError);
         }
         if (iterator && !streamDone && typeof iterator.return === 'function') {
-          void Promise.resolve(iterator.return()).catch(() => {});
+          void Promise.resolve().then(() => iterator.return()).catch(() => {});
         }
       }
     }
@@ -526,6 +534,9 @@ export function createGeminiTranslationHandler({
       clientClosed = true;
     });
     try {
+      if (clientClosed) {
+        return;
+      }
       const ai = createGeminiClient(geminiApiKey);
       requestStartedAt = now();
       const response = await raceGeminiRequestWithTimeout(
