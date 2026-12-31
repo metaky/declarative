@@ -198,6 +198,67 @@ const IMPERATIVE_VERBS = new Set([
   'hush', 'be',
 ]);
 
+const BE_COMPLIANCE_ADJECTIVE_REGEX =
+  /^be\s+(quiet|still|nice|careful|good|gentle|patient|polite|quick|ready|calm|kind|silent|done)\b/i;
+
+const HAVE_YOU_COMPLIANCE_PARTICIPLES = new Set([
+  'brushed', 'cleaned', 'finished', 'washed', 'put', 'done', 'eaten',
+  'taken', 'picked', 'packed', 'turned', 'flushed', 'dressed', 'changed',
+  'cleared', 'wiped', 'tidied', 'started',
+]);
+
+const GENUINE_CHOICE_OR_OFFER_REGEX =
+  /(?:,\s*|\s+)or\s+(?:should\s+(?:i|we)|can\s+(?:i|we)|do\s+you\s+(?:want|prefer)|would\s+you\s+(?:like|prefer|rather))\b/i;
+
+const SUPPORTIVE_USE_OFFER_REGEX =
+  /^(?:could|can)\s+you\s+use\s+(?:a\s+(?:break|breather|hug|hand|minute|moment|rest|snack|drink|nap|squeeze|pause)|some\s+(?:help|space|water|rest|quiet\s+time|time|comfort|air|food))\b/i;
+
+const DISGUISED_QUESTION_OPENER_REGEX =
+  /^(can you|will you|won't you|wont you|could you|would you|are you going to|are you ready to|did you|have you)\s+(.+)$/i;
+
+function isDirectComplianceVerbClause(clause: string): boolean {
+  const firstWordMatch = /^([a-z]+)\b/i.exec(clause);
+  if (!firstWordMatch) return false;
+  const verb = firstWordMatch[1].toLowerCase();
+  if (verb === 'stop') return true;
+  if (verb === 'be') return BE_COMPLIANCE_ADJECTIVE_REGEX.test(clause);
+  return IMPERATIVE_VERBS.has(verb);
+}
+
+function isDisguisedComplianceQuestion(trimmedSentence: string): boolean {
+  if (
+    GENUINE_CHOICE_OR_OFFER_REGEX.test(trimmedSentence) ||
+    SUPPORTIVE_USE_OFFER_REGEX.test(trimmedSentence)
+  ) {
+    return false;
+  }
+
+  const qMatch = DISGUISED_QUESTION_OPENER_REGEX.exec(trimmedSentence);
+  if (!qMatch) return false;
+
+  const opener = qMatch[1].toLowerCase();
+  const rest = qMatch[2];
+
+  if (opener === 'have you') {
+    const afterModifier = rest.replace(/^already\s+/i, '');
+    const rememberedMatch = /^remembered\s+to\s+(.+)$/i.exec(afterModifier);
+    if (rememberedMatch) {
+      return isDirectComplianceVerbClause(rememberedMatch[1]);
+    }
+    const participleMatch = /^([a-z]+)\b/i.exec(afterModifier);
+    return Boolean(participleMatch && HAVE_YOU_COMPLIANCE_PARTICIPLES.has(participleMatch[1].toLowerCase()));
+  }
+
+  const afterModifiers =
+    opener === 'did you'
+      ? rest.replace(/^(?:(?:please|just|already)\s+){0,2}/i, '')
+      : rest.replace(/^(?:(?:please|just)\s+){0,2}/i, '');
+
+  const rememberMatch = /^remember\s+to\s+(.+)$/i.exec(afterModifiers);
+  const verbClause = rememberMatch ? rememberMatch[1] : afterModifiers;
+  return isDirectComplianceVerbClause(verbClause);
+}
+
 // Words that end a verb phrase span so urgency markers or next clauses are separate
 const VERB_PHRASE_BOUNDARY_REGEX =
   /(?:,\s*|\s+(now|right now|immediately|quickly|asap|at once|hurry|before it gets too late|and\b|or\b|so\b|because\b|while\b|when\b|if\b|[.!?;]))/i;
@@ -387,10 +448,7 @@ function scanSentence(
 
   // 2. Disguised question-demands ("Can you be quiet?", "Are you ready to turn off the TV?", "Will you...")
   if (!isWholeSentenceRhetorical && !isPoliteConditionalModal) {
-    const disguisedQRegex =
-      /^(can you|will you|won't you|wont you|could you|would you|are you going to|are you ready to|did you|have you)\s+(?:please\s+|just\s+)?([a-z]+.*)$/i;
-    const qMatch = disguisedQRegex.exec(trimmed);
-    if (qMatch) {
+    if (isDisguisedComplianceQuestion(trimmed)) {
       const leadSpace = sentenceText.indexOf(trimmed);
       addSignal(
         'rhetorical',
@@ -531,7 +589,7 @@ function scanSentence(
 
       if (candidateVerb === 'be') {
         const afterBe = sentenceText.slice(clauseMatch.index + verbOffsetInMatch);
-        if (!/^be\s+(quiet|still|nice|careful|good|gentle|patient|polite|quick|ready|calm|kind|silent|done)\b/i.test(afterBe)) {
+        if (!BE_COMPLIANCE_ADJECTIVE_REGEX.test(afterBe)) {
           continue;
         }
       }

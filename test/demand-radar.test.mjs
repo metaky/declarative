@@ -279,6 +279,83 @@ test('Demand Radar - Disguised questions with conditional tails are flagged whil
   }
 });
 
+test('Demand Radar - Genuine choices, collaborative offers, and everyday questions stay gentle while compliance questions emit rhetorical:mild', () => {
+  const gentleQuestions = [
+    'Would you like the red cup or the blue cup?',
+    'Can you put your shoes on, or should I help?',
+    'Will you carry your backpack, or can I hold it?',
+    'Are you ready to get dressed, or do you want a minute?',
+    'Would you put your coat on, or would you like me to bring it?',
+    'Could you use a break?',
+    'Will you be at the park tomorrow?',
+    'Have you seen my keys?',
+    'Did you have fun at school today?',
+    'Have you been to the zoo?',
+    'Have you ever tried sushi?',
+    'Have you felt better today?',
+    'Have you had water?',
+    'Could you use a break before we head out?',
+    'Did you remember your dream?',
+    'Are you going to the park?',
+  ];
+
+  for (const statement of gentleQuestions) {
+    const result = scanDemand(statement);
+    assert.equal(
+      result.signals.length,
+      0,
+      `Expected 0 signals for genuine question "${statement}", got ${JSON.stringify(result.signals)}`
+    );
+    assert.equal(result.score, 0, `Expected score 0 for "${statement}", got ${result.score}`);
+    assert.equal(result.label, 'Gentle', `Expected Gentle label for "${statement}"`);
+  }
+
+  const complianceQuestions = [
+    'Can you be quiet?',
+    'Will you be careful?',
+    'Have you brushed your teeth?',
+    'Have you already cleaned your room?',
+    'Did you remember to brush your teeth?',
+    'Can you remember to put your shoes on?',
+    'Can you stop yelling?',
+    'Can you use a quiet voice?',
+    'Would you brush your teeth if you want dessert?',
+  ];
+
+  for (const statement of complianceQuestions) {
+    const result = scanDemand(statement);
+    const rhetorical = result.signals.find((s) => s.category === 'rhetorical' && s.severity === 'mild');
+    assert.ok(
+      rhetorical,
+      `Expected rhetorical:mild signal for compliance question "${statement}", got ${JSON.stringify(result.signals)}`
+    );
+    assert.ok(result.score >= 40, `Expected score >= 40 for "${statement}", got ${result.score}`);
+  }
+
+  // Skipped genuine questions keep isWholeSentenceRhetorical=false so trailing urgency/imperative clauses still scan
+  const trailingUrgency = scanDemand('Will you be at the park right now?');
+  assert.equal(
+    trailingUrgency.signals.some((s) => s.category === 'rhetorical'),
+    false,
+    'Skipped genuine question should not emit rhetorical'
+  );
+  assert.ok(
+    trailingUrgency.signals.some((s) => s.category === 'urgency' && /right now/i.test(s.phrase)),
+    `Expected trailing urgency to still scan, got ${JSON.stringify(trailingUrgency.signals)}`
+  );
+
+  const trailingImperative = scanDemand('Can you put your shoes on, or should I help, and grab your coat?');
+  assert.equal(
+    trailingImperative.signals.some((s) => s.category === 'rhetorical'),
+    false,
+    'Skipped collaborative offer should not emit rhetorical'
+  );
+  assert.ok(
+    trailingImperative.signals.some((s) => s.category === 'imperative' && /grab your coat/i.test(s.phrase)),
+    `Expected trailing imperative after collaborative offer, got ${JSON.stringify(trailingImperative.signals)}`
+  );
+});
+
 test('Demand Radar - Mixed declarative-plus-subtle statements do not set hasPositiveDeclarativeMarkers', () => {
   const mixedStatements = [
     'Dinner is ready. Your plate is getting cold.',
@@ -1812,12 +1889,13 @@ test('Demand Radar - scanDemand detects unpunctuated question-demands, multi-wor
     'Are you ready to turn off the TV',
     'Will you brush your teeth now',
     'Did you clean up your room',
+    'Have you brushed your teeth',
   ];
   for (const statement of unpunctuatedQuestions) {
     const res = scanDemand(statement);
     assert.ok(
-      res.signals.some((s) => s.category === 'rhetorical'),
-      `Expected rhetorical signal for unpunctuated question "${statement}"`
+      res.signals.some((s) => s.category === 'rhetorical' && s.severity === 'mild'),
+      `Expected rhetorical:mild signal for unpunctuated question "${statement}"`
     );
   }
 
