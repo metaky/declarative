@@ -366,8 +366,8 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
   const entryStat = await fs.stat(entryPath);
   const entrySource = await fs.readFile(entryPath, 'utf8');
 
-  // Accounts for PR #36-#54 Translator, offline status, Demand Radar rules, and homepage guide enhancements while staying below the 373,599 B pre-split baseline.
-  const MAX_ENTRY_BYTES = 370_000;
+  // Accounts for PR #36-#65 Translator, offline status, Demand Radar rules, homepage guide, interest-based flow, and shared link primitive enhancements while staying below the 373,599 B pre-split baseline.
+  const MAX_ENTRY_BYTES = 373_500;
   assert.ok(
     entryStat.size <= MAX_ENTRY_BYTES,
     `Expected homepage entry chunk <= ${MAX_ENTRY_BYTES} B, got ${entryStat.size} B`

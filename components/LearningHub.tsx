@@ -42,7 +42,7 @@ export const LearningHub: React.FC = () => {
           Building Good Declarative Language Habits
         </h1>
         <p className="text-lg text-gray-600 max-w-2xl mx-auto leading-relaxed">
-          Practice spotting hidden demands, explore all four tones, and match your words to nervous system capacity.
+          Practice spotting hidden demands, explore all four tones with real declarative language examples, and match your words to nervous system capacity for Pathological Demand Avoidance (PDA) and neurodivergent communication.
         </p>
         <p className="text-sm text-text-muted">
           Looking to rephrase something right now?{' '}
