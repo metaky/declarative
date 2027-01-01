@@ -722,3 +722,53 @@ test('Translator wires Start fresh controls and aligns Clear History with resetW
   assert.ok(guardIndex < setPrevIndex && guardIndex < translateCallIndex, 'Expected staleness guard before setPreviousSubmission and getDeclarativeTranslations');
 });
 
+test('translatorSessionStorage normalizes and deduplicates legacy curly-quote ignoredKeys on load and save', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const { scanDemand } = await vite.ssrLoadModule('/services/demandRadar.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      // Simulate a legacy session saved with unnormalized curly-quote, mixed-case, and duplicate keys
+      mockStorage.setItem(
+        storageMod.TRANSLATOR_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          version: storageMod.TRANSLATOR_SESSION_STORAGE_VERSION,
+          state: {
+            inputValue: 'Don\u2019t touch the stove right now',
+            submittedRadarText: 'Don\u2019t touch the stove right now',
+            ignoredKeys: [
+              'negative:don\u2019t touch the stove',
+              "negative:don't touch the stove",
+              '  URGENCY : Right Now  ',
+              'urgency:right now',
+              '   ',
+            ],
+          },
+        })
+      );
+
+      const restored = storageMod.loadTranslatorSessionState();
+      assert.ok(restored, 'Expected legacy session payload to load');
+      assert.deepEqual(restored.ignoredKeys, [
+        "negative:don't touch the stove",
+        'urgency:right now',
+      ]);
+
+      // Restored ignoredKeys suppress both curly-apostrophe and multi-word overlap signals
+      const scanAfterRestore = scanDemand(restored.inputValue, new Set(restored.ignoredKeys));
+      assert.equal(scanAfterRestore.signals.length, 0);
+
+      // Re-saving persists the normalized, deduplicated keys
+      storageMod.saveTranslatorSessionState(restored);
+      const savedRaw = mockStorage.getItem(storageMod.TRANSLATOR_SESSION_STORAGE_KEY);
+      assert.ok(savedRaw);
+      const savedParsed = JSON.parse(savedRaw);
+      assert.deepEqual(savedParsed.state.ignoredKeys, [
+        "negative:don't touch the stove",
+        'urgency:right now',
+      ]);
+    });
+  });
+});
+

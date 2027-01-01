@@ -17,6 +17,7 @@ import {
   CANONICAL_SPEND_LEDGER_RELATIVE_PATH,
   MIGRATION_TOKEN_LIMITS,
   calculateCallUpperBoundNanoUsd,
+  calculateUsageCostNanoUsd,
   readSpendLedger,
   reconcileSpendLedger,
   resolveCanonicalSpendLedgerPath,
@@ -226,6 +227,61 @@ safetyTest('missing usage remains an unresolved reserved liability after dispatc
     await assert.rejects(
       runBudgetedCall(callOptions(context, {
         runId: `missing-usage-${index}`,
+        call: async () => ({ usageMetadata }),
+      })),
+      /unresolved.*missing usage/i,
+    );
+
+    const ledger = await readSpendLedger({ ...context, budgetUsd: 10 });
+    assert.equal(ledger.totalSpendNanoUsd, 0);
+    assert.equal(ledger.reservedNanoUsd, upperBoundNanoUsd);
+    assert.equal(ledger.pendingReservations[0].status, 'unresolved');
+    assert.equal(ledger.pendingReservations[0].reason, 'missing_usage');
+  }
+});
+
+safetyTest('omitted thoughtsTokenCount settles as zero when totalTokenCount accounts for all prompt and candidate tokens', async (t) => {
+  const variants = [
+    { promptTokenCount: 880, candidatesTokenCount: 82, totalTokenCount: 962 },
+    { promptTokenCount: 10, candidatesTokenCount: 5, toolUsePromptTokenCount: 0, totalTokenCount: 15 },
+  ];
+
+  for (const [index, usageMetadata] of variants.entries()) {
+    const context = await fixture(t);
+    const runId = `omitted-zero-thoughts-${index}`;
+    await runBudgetedCall(callOptions(context, {
+      runId,
+      call: async () => ({ usageMetadata }),
+    }));
+
+    const ledger = await readSpendLedger({ ...context, budgetUsd: 10 });
+    const expectedUsage = {
+      promptTokenCount: usageMetadata.promptTokenCount,
+      candidatesTokenCount: usageMetadata.candidatesTokenCount,
+      thoughtsTokenCount: 0,
+    };
+    assert.equal(ledger.pendingReservations.length, 0);
+    assert.equal(ledger.reservedNanoUsd, 0);
+    assert.deepEqual(ledger.completedCalls[`generation:${runId}`].usageMetadata, expectedUsage);
+    assert.equal(ledger.totalSpendNanoUsd, calculateUsageCostNanoUsd(configuration, expectedUsage));
+  }
+});
+
+safetyTest('omitted thoughtsTokenCount fails closed when totalTokenCount is mismatched, tool-use tokens are non-zero, or thoughtsTokenCount is invalid', async (t) => {
+  const upperBoundNanoUsd = calculateCallUpperBoundNanoUsd(configuration, limits);
+  const variants = [
+    { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 25 },
+    { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 14 },
+    { promptTokenCount: 10, candidatesTokenCount: 5, toolUsePromptTokenCount: 3, totalTokenCount: 18 },
+    { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: null, totalTokenCount: 15 },
+    { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: -1, totalTokenCount: 14 },
+  ];
+
+  for (const [index, usageMetadata] of variants.entries()) {
+    const context = await fixture(t);
+    await assert.rejects(
+      runBudgetedCall(callOptions(context, {
+        runId: `invalid-omitted-thoughts-${index}`,
         call: async () => ({ usageMetadata }),
       })),
       /unresolved.*missing usage/i,
