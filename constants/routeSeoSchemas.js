@@ -84,7 +84,7 @@ export const ROUTE_JSON_LD_BY_ID = {
         headline:
           'Building Good Declarative Language Habits: Practice & Field Guide for PDA Communication',
         description:
-          'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
+          'Practice spotting hidden demands and compare declarative language examples across four tones for Pathological Demand Avoidance (PDA) communication.',
         url: `${CANONICAL_ORIGIN}/learn`,
         mainEntityOfPage: {
           '@type': 'WebPage',

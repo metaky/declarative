@@ -16,6 +16,7 @@ import {
   type HiddenDemandQuizState,
 } from '../services/hiddenDemandQuiz';
 import { CategoryIcon } from './DemandRadarIcons';
+import { ChevronDownIcon } from './icons/Icons';
 import { StatusLabel } from './ui/StatusLabel';
 
 export const HiddenDemandQuiz: React.FC = () => {
@@ -354,6 +355,75 @@ export const HiddenDemandQuiz: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Progressive-Disclosure Answer Key Drawer */}
+      <div className="border-t border-gray-200 pt-5">
+        <details className="group">
+          <summary className="flex items-center justify-between gap-3 cursor-pointer list-none py-1.5 px-1 rounded-lg hover:bg-gray-50 transition-colors motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent [&::-webkit-details-marker]:hidden">
+            <span className="text-sm font-semibold text-gray-800">
+              View full answer key and swaps for all 6 prompts
+            </span>
+            <ChevronDownIcon
+              className="w-4 h-4 text-text-muted shrink-0 transition-transform duration-200 motion-reduce:transition-none group-open:rotate-180"
+              aria-hidden="true"
+            />
+          </summary>
+
+          <div className="mt-4 pt-2 space-y-5">
+            {HIDDEN_DEMAND_PROMPTS.map((prompt, index) => {
+              const demandTokens = prompt.tokens.filter((token) => token.isDemand);
+              return (
+                <div
+                  key={prompt.id}
+                  className="rounded-2xl bg-gray-50/70 border border-gray-200 p-4 sm:p-5 space-y-3"
+                >
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                      Prompt {index + 1}: {prompt.contextLabel}
+                    </h3>
+                    <p className="text-sm sm:text-base font-semibold text-gray-900 leading-snug">
+                      &ldquo;{prompt.fullSentence}&rdquo;
+                    </p>
+                  </div>
+
+                  <ul className="space-y-2 text-xs sm:text-sm text-gray-700">
+                    {demandTokens.map((token) => (
+                      <li
+                        key={token.id}
+                        className="rounded-xl bg-white border border-gray-200/80 p-3 space-y-0.5"
+                      >
+                        <p className="font-semibold text-gray-900">
+                          {token.tagLabel}{' '}
+                          <span className="font-normal text-text-muted">
+                            (&ldquo;{token.text}&rdquo;)
+                          </span>
+                        </p>
+                        <p className="text-gray-700 leading-relaxed">{token.coachingNote}</p>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-1.5">
+                    <StatusLabel
+                      tone="positive"
+                      as="span"
+                      className="block text-xs font-bold uppercase tracking-wider"
+                    >
+                      Lower-pressure swap
+                    </StatusLabel>
+                    <p className="text-sm font-semibold text-gray-900 leading-snug">
+                      &ldquo;{prompt.swapText}&rdquo;
+                    </p>
+                    <StatusLabel tone="muted" as="p" className="text-xs sm:text-sm leading-relaxed">
+                      {prompt.whyItWorks}
+                    </StatusLabel>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      </div>
     </section>
   );
 };

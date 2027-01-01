@@ -305,12 +305,14 @@ test('hiddenDemandQuiz state machine handles token hits, idempotency, distractor
   });
 });
 
-test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, and uses single announcePolite channel', async () => {
+test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, collapsed answer key drawer, and uses single announcePolite channel', async () => {
   await withViteSsr(async (vite) => {
-    const [{ HiddenDemandQuiz }, { LiveAnnouncerProvider }] = await Promise.all([
-      vite.ssrLoadModule('/components/HiddenDemandQuiz.tsx'),
-      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
-    ]);
+    const [{ HiddenDemandQuiz }, { LiveAnnouncerProvider }, { HIDDEN_DEMAND_PROMPTS }] =
+      await Promise.all([
+        vite.ssrLoadModule('/components/HiddenDemandQuiz.tsx'),
+        vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+        vite.ssrLoadModule('/constants/learnContent.ts'),
+      ]);
 
     const html = renderToStaticMarkup(
       React.createElement(LiveAnnouncerProvider, null, React.createElement(HiddenDemandQuiz))
@@ -327,12 +329,43 @@ test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, and uses 
     assert.ok(decodedQuiz.includes("What you're practicing:"));
     assert.ok(decodedQuiz.includes('even if they sound polite.'));
     assert.ok(html.includes('Interactive Quiz • Prompt 1 of 6'));
+    assert.ok(html.includes('Found 0 of 3 signals'));
     assert.ok(html.includes('Can you get your coat on'));
     assert.ok(html.includes('right now?'));
     assert.ok(html.includes('First coat, then tablet.'));
     assert.ok(html.includes('Reveal all'));
     assert.ok(html.includes('Previous'));
     assert.ok(html.includes('Next'));
+
+    // Collapsed native <details> answer key drawer with all 6 prompts, 6 swaps, and 15 coaching notes
+    const detailsMatch = decodedQuiz.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/);
+    assert.ok(detailsMatch, 'Expected native <details> answer key drawer in HiddenDemandQuiz');
+    assert.doesNotMatch(detailsMatch[1], /\bopen\b/, 'HiddenDemandQuiz <details> drawer must be collapsed by default');
+    assert.match(
+      detailsMatch[2],
+      /<summary\b[^>]*>[\s\S]*?View full answer key and swaps for all 6 prompts[\s\S]*?<\/summary>/
+    );
+    const drawerHtml = detailsMatch[2];
+    const interactiveQuizHtml = decodedQuiz.slice(0, decodedQuiz.indexOf('<details'));
+    assert.equal(
+      interactiveQuizHtml.includes(HIDDEN_DEMAND_PROMPTS[0].swapText),
+      false,
+      'Interactive quiz must not show Prompt 1 swap spoiler outside the collapsed drawer on initial render'
+    );
+
+    let totalCoachingNotes = 0;
+    for (const prompt of HIDDEN_DEMAND_PROMPTS) {
+      assert.ok(drawerHtml.includes(prompt.contextLabel), `Drawer missing contextLabel "${prompt.contextLabel}"`);
+      assert.ok(drawerHtml.includes(prompt.fullSentence), `Drawer missing fullSentence for "${prompt.id}"`);
+      assert.ok(drawerHtml.includes(prompt.swapText), `Drawer missing swapText for "${prompt.id}"`);
+      assert.ok(drawerHtml.includes(prompt.whyItWorks), `Drawer missing whyItWorks for "${prompt.id}"`);
+      for (const token of prompt.tokens.filter((t) => t.isDemand)) {
+        totalCoachingNotes += 1;
+        assert.ok(drawerHtml.includes(token.tagLabel), `Drawer missing tagLabel "${token.tagLabel}"`);
+        assert.ok(drawerHtml.includes(token.coachingNote), `Drawer missing coachingNote for "${prompt.id}:${token.id}"`);
+      }
+    }
+    assert.equal(totalCoachingNotes, 15, 'Expected 15 demand-token coaching notes across all 6 prompts');
 
     // Single live-announcement channel via useLiveAnnouncement (check quiz <section>, excluding LiveAnnouncerProvider siblings)
     const sectionEnd = html.indexOf('</section>');
@@ -349,12 +382,14 @@ test('HiddenDemandQuiz SSR renders accessible prompt tokens, controls, and uses 
   });
 });
 
-test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, and forced-colors Fewer Words switch', async () => {
+test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, forced-colors switch, and collapsed 32-phrase reference drawer', async () => {
   await withViteSsr(async (vite) => {
-    const [{ FourTonesExplorer }, { LiveAnnouncerProvider }] = await Promise.all([
-      vite.ssrLoadModule('/components/FourTonesExplorer.tsx'),
-      vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
-    ]);
+    const [{ FourTonesExplorer }, { LiveAnnouncerProvider }, { FOUR_TONES_SCENARIOS }] =
+      await Promise.all([
+        vite.ssrLoadModule('/components/FourTonesExplorer.tsx'),
+        vite.ssrLoadModule('/components/LiveAnnouncer.tsx'),
+        vite.ssrLoadModule('/constants/learnContent.ts'),
+      ]);
 
     const html = renderToStaticMarkup(
       React.createElement(LiveAnnouncerProvider, null, React.createElement(FourTonesExplorer))
@@ -385,6 +420,35 @@ test('FourTonesExplorer SSR renders scenario/tone groups, Equalizing default, an
     assert.match(switchMatch[0], /\bborder\s+border-transparent\b/);
     assert.match(switchMatch[0], /forced-colors:border-\[ButtonText\]/);
     assert.match(switchMatch[0], /<span[^>]*aria-hidden="true"[^>]*><\/span>/);
+
+    // Collapsed native <details> reference drawer with all 32 tone phrases and 16 explanations
+    const detailsMatch = decoded.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/);
+    assert.ok(detailsMatch, 'Expected native <details> reference drawer in FourTonesExplorer');
+    assert.doesNotMatch(detailsMatch[1], /\bopen\b/, 'FourTonesExplorer <details> drawer must be collapsed by default');
+    assert.match(
+      detailsMatch[2],
+      /<summary\b[^>]*>[\s\S]*?Browse all 32 tone phrases across 4 everyday moments[\s\S]*?<\/summary>/
+    );
+    const drawerHtml = detailsMatch[2];
+    let phraseCount = 0;
+    let explanationCount = 0;
+    for (const scenario of FOUR_TONES_SCENARIOS) {
+      assert.ok(drawerHtml.includes(scenario.label), `Drawer missing scenario label "${scenario.label}"`);
+      assert.ok(
+        drawerHtml.includes(scenario.imperativePrompt),
+        `Drawer missing imperativePrompt for "${scenario.id}"`
+      );
+      for (const tone of NAMED_TONE_GUIDES) {
+        const phrase = scenario.phrases[tone.name];
+        assert.ok(drawerHtml.includes(phrase.standard), `Drawer missing standard phrase for "${scenario.id}:${tone.name}"`);
+        assert.ok(drawerHtml.includes(phrase.fewerWords), `Drawer missing fewerWords phrase for "${scenario.id}:${tone.name}"`);
+        assert.ok(drawerHtml.includes(phrase.whyItHelps), `Drawer missing whyItHelps for "${scenario.id}:${tone.name}"`);
+        phraseCount += 2;
+        explanationCount += 1;
+      }
+    }
+    assert.equal(phraseCount, 32, 'Expected 32 total tone phrases across 4 scenarios');
+    assert.equal(explanationCount, 16, 'Expected 16 total whyItHelps explanations across 4 scenarios');
   });
 });
 
@@ -514,6 +578,15 @@ test('LearningHub SSR integration renders explainer-first outline, 6 sections wi
 
     const decoded = html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
     assert.equal(decoded.includes('\u2014'), false, 'Rendered /learn HTML should contain zero em dashes');
+    assert.equal(decoded.includes('\u2013'), false, 'Rendered /learn HTML should contain zero en dashes');
+    assert.ok(
+      decoded.includes('Pathological Demand Avoidance (PDA)'),
+      'Rendered /learn HTML should naturally mention Pathological Demand Avoidance (PDA)'
+    );
+    assert.ok(
+      decoded.includes('examples'),
+      'Rendered /learn HTML should naturally mention declarative language examples'
+    );
 
     // Exactly one h1 with approved copy
     const h1Matches = [...decoded.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)];
@@ -596,8 +669,10 @@ test('LearningHub SSR integration renders explainer-first outline, 6 sections wi
     const learnRoute = ROUTES_BY_ID.learn;
     assert.equal(learnRoute.title, 'Practice Declarative Language | PDA Support & Education');
     const expectedDesc =
-      'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.';
+      'Practice spotting hidden demands and compare declarative language examples across four tones for Pathological Demand Avoidance (PDA) communication.';
     assert.equal(learnRoute.description, expectedDesc);
+    assert.ok(learnRoute.description.includes('Pathological Demand Avoidance (PDA)'));
+    assert.ok(learnRoute.description.includes('examples'));
     const article = ROUTE_JSON_LD_BY_ID.learn['@graph'][0];
     assert.equal(
       article.headline,
