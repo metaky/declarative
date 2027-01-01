@@ -87,3 +87,45 @@ export function recordRecentInterest(
 
   return next;
 }
+
+interface RestoreInterestOnToneSelectInput {
+  nextTone: string;
+  currentTone: string;
+  currentInterest: string;
+  recentInterests: readonly string[];
+  hasExplicitlyClearedInterest?: boolean;
+}
+
+interface RestoreInterestOnToneSelectResult {
+  interest: string;
+  wasAutoRestored: boolean;
+}
+
+export function resolveRestoredInterestOnToneSelect({
+  nextTone,
+  currentTone,
+  currentInterest,
+  recentInterests,
+  hasExplicitlyClearedInterest = false,
+}: RestoreInterestOnToneSelectInput): RestoreInterestOnToneSelectResult {
+  const firstRecent = recentInterests
+    .find((item) => typeof item === 'string' && item.trim().length > 0)
+    ?.trim();
+  if (
+    nextTone === 'Interest Based' &&
+    currentTone !== 'Interest Based' &&
+    !currentInterest.trim() &&
+    !hasExplicitlyClearedInterest &&
+    firstRecent
+  ) {
+    return {
+      interest: firstRecent,
+      wasAutoRestored: true,
+    };
+  }
+
+  return {
+    interest: currentInterest,
+    wasAutoRestored: false,
+  };
+}
