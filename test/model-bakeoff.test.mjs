@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  computeFewerWordsCompliant,
   normalizeBakeoffPayloadForCurrentRegistry,
   renderBakeoffMarkdown,
   summarizeBakeoffResults,
@@ -313,4 +314,31 @@ test('evaluator checkpoint tampering fails closed before any scoring callback ca
     }),
   }), /completed.*integrity|journal|hash/i);
   assert.equal(callbackCount, 0);
+});
+
+test('computeFewerWordsCompliant enforces <= 12 words on translations and shorter variations, but exempts non-shorter variation directions', () => {
+  const shortOptions = [{ wordCount: 6 }, { wordCount: 8 }];
+  const longOptions = [{ wordCount: 6 }, { wordCount: 14 }];
+
+  assert.equal(computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'translation' }, shortOptions), true);
+  assert.equal(computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'translation' }, longOptions), false);
+  assert.equal(computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'translation' }, []), false);
+  assert.equal(computeFewerWordsCompliant({ useFewerWords: false }, { operation: 'translation' }, longOptions), null);
+
+  assert.equal(
+    computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'variation', variationKind: 'shorter' }, shortOptions),
+    true,
+  );
+  assert.equal(
+    computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'variation', variationKind: 'shorter' }, longOptions),
+    false,
+  );
+
+  for (const variationKind of ['longer', 'warmer', 'more_playful', 'more_straightforward', 'similar']) {
+    assert.equal(
+      computeFewerWordsCompliant({ useFewerWords: true }, { operation: 'variation', variationKind }, longOptions),
+      null,
+      `Expected ${variationKind} variation to be exempt from <=12 word fewer-words gate`,
+    );
+  }
 });

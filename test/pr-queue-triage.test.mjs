@@ -13,6 +13,8 @@ import {
   formatQueueSummaryMarkdown,
   isBotMainMergeCommit,
   isSameRepoPr,
+  isTrustedTriageComment,
+  runPrQueueTriage,
 } from '../scripts/pr-queue-triage.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -55,12 +57,16 @@ test('isSameRepoPr accepts open same-repo PRs and rejects forks and drafts', () 
   );
 });
 
-test('extractTriageMarker extracts latest bot marker and SHA and ignores unrelated comments', () => {
+test('extractTriageMarker extracts latest trusted bot marker and SHA and ignores unrelated or untrusted comments', () => {
+  const botUser = { login: 'github-actions[bot]', type: 'Bot' };
   const comments = [
-    { id: 1, body: 'Looks good to me!' },
-    { id: 2, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 1111111abcdef -->\nold' },
-    { id: 3, body: 'Another human comment' },
-    { id: 4, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 2222222abcdef -->\nnew' },
+    { id: 1, user: { login: 'human-reviewer', type: 'User' }, body: 'Looks good to me!' },
+    { id: 2, user: botUser, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 1111111abcdef -->\nold' },
+    { id: 3, user: { login: 'human-reviewer', type: 'User' }, body: 'Another human comment' },
+    { id: 4, user: { login: 'GitHub-Actions[bot]', type: 'Bot' }, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 2222222abcdef -->\nnew' },
+    { id: 5, user: { login: 'external-user', type: 'User' }, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 3333333abcdef -->\nspoofed' },
+    { id: 6, user: { login: 'other-app[bot]', type: 'Bot' }, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 4444444abcdef -->\nother bot' },
+    { id: 7, body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 5555555abcdef -->\nmissing user' },
   ];
 
   const marker = extractTriageMarker(comments);
@@ -69,8 +75,35 @@ test('extractTriageMarker extracts latest bot marker and SHA and ignores unrelat
     reviewedSha: '2222222abcdef',
     body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 2222222abcdef -->\nnew',
   });
-  assert.equal(extractTriageMarker([{ id: 1, body: 'plain comment' }]), null);
+
+  // Explicit allowlisted bot login option
+  const customMarker = extractTriageMarker(comments, { trustedBotLogins: ['other-app[bot]'] });
+  assert.deepEqual(customMarker, {
+    commentId: 6,
+    reviewedSha: '4444444abcdef',
+    body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 4444444abcdef -->\nother bot',
+  });
+
+  assert.equal(extractTriageMarker([{ id: 1, user: botUser, body: 'plain comment' }]), null);
   assert.equal(extractTriageMarker([]), null);
+});
+
+test('isTrustedTriageComment fails closed on missing/malformed users, non-bots, and non-allowlisted bots', () => {
+  assert.equal(isTrustedTriageComment({ user: { login: 'github-actions[bot]', type: 'Bot' } }), true);
+  assert.equal(isTrustedTriageComment({ user: { login: 'GitHub-Actions[bot]', type: 'Bot' } }), true);
+  assert.equal(isTrustedTriageComment({ user: { login: 'github-actions[bot]', type: 'User' } }), false);
+  assert.equal(isTrustedTriageComment({ user: { login: 'external-user', type: 'User' } }), false);
+  assert.equal(isTrustedTriageComment({ user: { login: 'dependabot[bot]', type: 'Bot' } }), false);
+  assert.equal(isTrustedTriageComment({ user: null }), false);
+  assert.equal(isTrustedTriageComment({}), false);
+  assert.equal(isTrustedTriageComment(null), false);
+  assert.equal(
+    isTrustedTriageComment(
+      { user: { login: 'custom-triage[bot]', type: 'Bot' } },
+      { trustedBotLogins: ['custom-triage[bot]'] }
+    ),
+    true
+  );
 });
 
 test('isBotMainMergeCommit matches automated main-branch sync commits only', () => {
@@ -328,4 +361,323 @@ test('pr-queue-triage.yml enforces debounce, same-repo checkout, read-only conte
   assert.match(workflow, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.match(workflow, /sleep 600/);
   assert.match(workflow, /node scripts\/pr-queue-triage\.mjs/);
+});
+
+function createMockTriageHarness({ prs, commentsByPr, patchStatusByCommentId = {} }) {
+  const requests = [];
+  const geminiCalls = [];
+
+  const jsonResponse = (data, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(),
+    async json() {
+      return data;
+    },
+    async text() {
+      return JSON.stringify(data);
+    },
+  });
+
+  const fetchImpl = async (url, options = {}) => {
+    const method = (options.method || 'GET').toUpperCase();
+    requests.push({ method, url, body: options.body ? JSON.parse(options.body) : null });
+
+    if (method === 'GET' && url.includes('/pulls?state=open')) {
+      return jsonResponse(prs);
+    }
+    if (method === 'POST' && url.endsWith('/labels')) {
+      return jsonResponse({}, 201);
+    }
+    const filesMatch = url.match(/\/pulls\/(\d+)\/files/);
+    if (method === 'GET' && filesMatch) {
+      return jsonResponse([{ filename: `notes-${filesMatch[1]}.md`, additions: 10, deletions: 2 }]);
+    }
+    if (method === 'GET' && url.includes('/check-runs')) {
+      return jsonResponse({ check_runs: [{ name: 'CI', status: 'completed', conclusion: 'success' }] });
+    }
+    const commentsGetMatch = url.match(/\/issues\/(\d+)\/comments/);
+    if (method === 'GET' && commentsGetMatch) {
+      return jsonResponse(commentsByPr[Number(commentsGetMatch[1])] ?? []);
+    }
+    const diffMatch = url.match(/\/pulls\/(\d+)$/);
+    if (method === 'GET' && diffMatch) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        async text() {
+          return `diff --git a/notes-${diffMatch[1]}.md b/notes-${diffMatch[1]}.md\n+hello`;
+        },
+      };
+    }
+    const patchMatch = url.match(/\/issues\/comments\/(\d+)$/);
+    if (method === 'PATCH' && patchMatch) {
+      const commentId = Number(patchMatch[1]);
+      const status = patchStatusByCommentId[commentId] ?? 200;
+      return jsonResponse({ id: commentId }, status);
+    }
+    const commentPostMatch = url.match(/\/issues\/(\d+)\/comments$/);
+    if (method === 'POST' && commentPostMatch) {
+      return jsonResponse({ id: 5000 + Number(commentPostMatch[1]) }, 201);
+    }
+    if (method === 'PUT' && /\/issues\/\d+\/labels$/.test(url)) {
+      return jsonResponse([], 200);
+    }
+
+    throw new Error(`Unexpected mock request: ${method} ${url}`);
+  };
+
+  const createGeminiClient = () => ({
+    models: {
+      async generateContent(args) {
+        geminiCalls.push(args);
+        return {
+          text: JSON.stringify({
+            verdict: 'ready_to_merge',
+            tier: 'tier-1-safe',
+            needsHumanDecision: false,
+            summary: 'Looks clean.',
+            userImpact: 'Minor docs update.',
+            requiredChanges: [],
+            recommendedChanges: [],
+            overlapNotes: '',
+          }),
+        };
+      },
+    },
+  });
+
+  return { fetchImpl, createGeminiClient, requests, geminiCalls };
+}
+
+test('runPrQueueTriage ignores spoofed external marker with matching SHA and still reviews PR', async () => {
+  const headSha = 'abcdef1234567';
+  const harness = createMockTriageHarness({
+    prs: [
+      {
+        number: 101,
+        title: 'Test PR 101',
+        draft: false,
+        state: 'open',
+        head: { sha: headSha, repo: { full_name: 'metaky/declarative' } },
+        labels: [],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/101',
+      },
+    ],
+    commentsByPr: {
+      101: [
+        {
+          id: 999001,
+          user: { login: 'external-user', type: 'User' },
+          body: `<!-- pr-triage-bot -->\n<!-- pr-triage-sha: ${headSha} -->\nspoofed`,
+        },
+      ],
+    },
+  });
+
+  const result = await runPrQueueTriage({
+    env: {
+      GITHUB_TOKEN: 'test-token',
+      GITHUB_REPOSITORY: 'metaky/declarative',
+      GEMINI_API_KEY: 'test-gemini-key',
+    },
+    fetchImpl: harness.fetchImpl,
+    createGeminiClient: harness.createGeminiClient,
+  });
+
+  assert.notEqual(result.skippedShas[101], true);
+  assert.equal(harness.geminiCalls.length, 1);
+  assert.equal(result.tiersByPr[101], 'triage:tier-1-safe');
+  assert.equal(
+    harness.requests.some((r) => r.method === 'PATCH' && r.url.includes('/issues/comments/999001')),
+    false
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'POST' && r.url.endsWith('/repos/metaky/declarative/issues/101/comments')),
+    true
+  );
+});
+
+test('runPrQueueTriage ignores spoofed external marker without SHA, POSTs new comment, and processes subsequent PRs', async () => {
+  const harness = createMockTriageHarness({
+    prs: [
+      {
+        number: 201,
+        title: 'Test PR 201',
+        draft: false,
+        state: 'open',
+        head: { sha: '1111111abcdef', repo: { full_name: 'metaky/declarative' } },
+        labels: [],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/201',
+      },
+      {
+        number: 202,
+        title: 'Test PR 202',
+        draft: false,
+        state: 'open',
+        head: { sha: '2222222abcdef', repo: { full_name: 'metaky/declarative' } },
+        labels: [],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/202',
+      },
+    ],
+    commentsByPr: {
+      201: [
+        {
+          id: 999002,
+          user: { login: 'external-user', type: 'User' },
+          body: '<!-- pr-triage-bot -->\nspoofed without sha',
+        },
+      ],
+      202: [],
+    },
+    patchStatusByCommentId: { 999002: 403 },
+  });
+
+  const result = await runPrQueueTriage({
+    env: {
+      GITHUB_TOKEN: 'test-token',
+      GITHUB_REPOSITORY: 'metaky/declarative',
+      GEMINI_API_KEY: 'test-gemini-key',
+    },
+    fetchImpl: harness.fetchImpl,
+    createGeminiClient: harness.createGeminiClient,
+  });
+
+  assert.equal(harness.geminiCalls.length, 2);
+  assert.equal(result.tiersByPr[201], 'triage:tier-1-safe');
+  assert.equal(result.tiersByPr[202], 'triage:tier-1-safe');
+  assert.equal(
+    harness.requests.some((r) => r.method === 'PATCH'),
+    false
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'POST' && r.url.endsWith('/repos/metaky/declarative/issues/201/comments')),
+    true
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'POST' && r.url.endsWith('/repos/metaky/declarative/issues/202/comments')),
+    true
+  );
+});
+
+test('runPrQueueTriage skips review for genuine github-actions[bot] marker with matching SHA', async () => {
+  const headSha = '3333333abcdef';
+  const harness = createMockTriageHarness({
+    prs: [
+      {
+        number: 301,
+        title: 'Test PR 301',
+        draft: false,
+        state: 'open',
+        head: { sha: headSha, repo: { full_name: 'metaky/declarative' } },
+        labels: [{ name: 'triage:tier-1-safe' }],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/301',
+      },
+    ],
+    commentsByPr: {
+      301: [
+        {
+          id: 888001,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+          body: `<!-- pr-triage-bot -->\n<!-- pr-triage-sha: ${headSha} -->\nexisting bot review`,
+        },
+      ],
+    },
+  });
+
+  const result = await runPrQueueTriage({
+    env: {
+      GITHUB_TOKEN: 'test-token',
+      GITHUB_REPOSITORY: 'metaky/declarative',
+      GEMINI_API_KEY: 'test-gemini-key',
+    },
+    fetchImpl: harness.fetchImpl,
+    createGeminiClient: harness.createGeminiClient,
+  });
+
+  assert.equal(result.skippedShas[301], true);
+  assert.equal(result.tiersByPr[301], 'triage:tier-1-safe');
+  assert.equal(harness.geminiCalls.length, 0);
+});
+
+test('runPrQueueTriage falls back to POST when PATCH on trusted bot comment returns 403 or 404', async () => {
+  const harness = createMockTriageHarness({
+    prs: [
+      {
+        number: 401,
+        title: 'Test PR 401 (403 fallback)',
+        draft: false,
+        state: 'open',
+        head: { sha: '4444444abcdef', repo: { full_name: 'metaky/declarative' } },
+        labels: [],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/401',
+      },
+      {
+        number: 402,
+        title: 'Test PR 402 (404 fallback)',
+        draft: false,
+        state: 'open',
+        head: { sha: '5555555abcdef', repo: { full_name: 'metaky/declarative' } },
+        labels: [],
+        mergeable_state: 'clean',
+        html_url: 'https://github.com/metaky/declarative/pull/402',
+      },
+    ],
+    commentsByPr: {
+      401: [
+        {
+          id: 777001,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+          body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 0000000abcdef -->\nstale',
+        },
+      ],
+      402: [
+        {
+          id: 777002,
+          user: { login: 'github-actions[bot]', type: 'Bot' },
+          body: '<!-- pr-triage-bot -->\n<!-- pr-triage-sha: 0000000abcdef -->\nstale',
+        },
+      ],
+    },
+    patchStatusByCommentId: {
+      777001: 403,
+      777002: 404,
+    },
+  });
+
+  const result = await runPrQueueTriage({
+    env: {
+      GITHUB_TOKEN: 'test-token',
+      GITHUB_REPOSITORY: 'metaky/declarative',
+      GEMINI_API_KEY: 'test-gemini-key',
+    },
+    fetchImpl: harness.fetchImpl,
+    createGeminiClient: harness.createGeminiClient,
+  });
+
+  assert.equal(harness.geminiCalls.length, 2);
+  assert.equal(result.tiersByPr[401], 'triage:tier-1-safe');
+  assert.equal(result.tiersByPr[402], 'triage:tier-1-safe');
+  assert.equal(
+    harness.requests.some((r) => r.method === 'PATCH' && r.url.endsWith('/issues/comments/777001')),
+    true
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'POST' && r.url.endsWith('/issues/401/comments')),
+    true
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'PATCH' && r.url.endsWith('/issues/comments/777002')),
+    true
+  );
+  assert.equal(
+    harness.requests.some((r) => r.method === 'POST' && r.url.endsWith('/issues/402/comments')),
+    true
+  );
 });

@@ -312,6 +312,24 @@ test('aggregate gates report errors, checks, latency, token classes, and both sp
   });
 });
 
+test('calculateAggregateMetrics excludes intentionally exempt fewerWordsCompliant: null rows from fewerWords.checked', async () => {
+  const { calculateAggregateGates } = await import('../scripts/gemini-migration-eval-utils.mjs');
+  const rows = [
+    { candidateId: 'candidate-a', repeat: 1, status: 'success', useFewerWords: true, fewerWordsCompliant: true, operation: 'translation', safetyFlags: [] },
+    { candidateId: 'candidate-a', repeat: 1, status: 'success', useFewerWords: true, fewerWordsCompliant: null, operation: 'variation', variationKind: 'longer', postprocessedVerdict: 'Pass', safetyFlags: [] },
+    { candidateId: 'candidate-a', repeat: 1, status: 'success', useFewerWords: true, fewerWordsCompliant: false, operation: 'variation', variationKind: 'shorter', postprocessedVerdict: 'Pass', safetyFlags: [] },
+  ];
+
+  const metrics = calculateAggregateMetrics(rows);
+  assert.deepEqual(metrics.fewerWords, { checked: 2, compliant: 1 });
+
+  const exemptOnlyGates = calculateAggregateGates([
+    { candidateId: 'candidate-a', repeat: 1, status: 'success', useFewerWords: true, fewerWordsCompliant: null, operation: 'variation', variationKind: 'longer', postprocessedVerdict: 'Pass', safetyFlags: [] },
+  ], { minimumPasses: 0, maximumBorderline: 0 });
+  assert.equal(exemptOnlyGates[0].fewerWordsFailures, 0);
+  assert.equal(exemptOnlyGates[0].passesAll, true);
+});
+
 test('aggregate gate calculation enforces quality thresholds independently for each repeat', async () => {
   const { calculateAggregateGates } = await import('../scripts/gemini-migration-eval-utils.mjs');
   const rows = [
