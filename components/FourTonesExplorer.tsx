@@ -2,9 +2,10 @@ import React, { useId, useState } from 'react';
 import { FOUR_TONES_SCENARIOS, type NamedTone } from '../constants/learnContent';
 import { NAMED_TONE_GUIDES } from '../constants/tones';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
-import { useRouterContext } from '../hooks/useRouter';
 import { useTranslatorState } from '../hooks/useTranslatorState';
 import { trackEvent } from '../services/analytics';
+import { isPlainPrimaryClick } from './ui/linkUtils';
+import { TextLink } from './ui/TextLink';
 import {
   AlignLeftIcon,
   BalanceScaleIcon,
@@ -37,7 +38,6 @@ export const FourTonesExplorer: React.FC = () => {
   const fewerWordsLabelId = useId();
   const { announcePolite } = useLiveAnnouncement();
   const { prefillTranslator } = useTranslatorState();
-  const { navigate } = useRouterContext();
 
   const scenario =
     FOUR_TONES_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ??
@@ -91,7 +91,8 @@ export const FourTonesExplorer: React.FC = () => {
     announceSelection(scenario.id, selectedTone, nextFewerWords);
   };
 
-  const handleTryInTranslator = () => {
+  const handleTryInTranslator = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
     prefillTranslator({
       inputValue: scenario.imperativePrompt,
       tone: selectedTone,
@@ -104,7 +105,6 @@ export const FourTonesExplorer: React.FC = () => {
       tone: selectedTone,
       use_fewer_words: useFewerWords,
     });
-    navigate('/');
   };
 
   return (
@@ -244,13 +244,13 @@ export const FourTonesExplorer: React.FC = () => {
         </p>
 
         <div className="pt-1">
-          <button
-            type="button"
+          <TextLink
+            href="/"
             onClick={handleTryInTranslator}
-            className="inline-flex items-center min-h-[32px] text-sm font-semibold text-link hover:text-action-primary-hover underline underline-offset-4 rounded-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent"
+            className="inline-flex items-center min-h-[32px] text-sm font-semibold underline-offset-4"
           >
             Try this tone in Translator →
-          </button>
+          </TextLink>
         </div>
       </div>
 

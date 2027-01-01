@@ -1,19 +1,12 @@
 import React from 'react';
 import { useRouterContext } from '../hooks/useRouter';
 import { preloadRouteForPath } from '../routes/clientRoutes';
+import { isPlainPrimaryClick } from './ui/linkUtils';
+
+export { isPlainPrimaryClick };
 
 export interface AppLinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string;
-}
-
-function isPlainPrimaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
-  return (
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey
-  );
 }
 
 /**
