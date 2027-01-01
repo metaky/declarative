@@ -36,7 +36,7 @@ import { CopyIcon, CheckIcon, SpeechBubbleIcon, AlignLeftIcon, LaughingFaceIcon,
 import { AppLink } from './AppLink';
 import { InFeedSupporterCard } from './InFeedSupporterCard';
 import { incrementLifetimeTranslationCount } from '../services/supporterCardStorage';
-import { readRecentInterests, recordRecentInterest, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
+import { readRecentInterests, recordRecentInterest, resolveRestoredInterestOnToneSelect, STARTER_INTEREST_CHIPS } from '../services/recentInterestsStorage';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { createLazyComponent } from '../routes/clientRoutes';
 import { scanDemand } from '../services/demandRadar';
@@ -76,6 +76,12 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ className }) => (
     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
   </svg>
 );
+
+const OFFLINE_BANNER_PILL_CLASS = 'inline-flex items-center px-2.5 sm:px-3 py-1 rounded-full bg-white border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-1';
+const OFFLINE_ERROR_PILL_CLASS = 'inline-flex items-center px-3 py-1 rounded-full bg-white border border-red-200 text-red-900 text-xs font-semibold hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1';
+const STALE_BANNER_PRIMARY_CLASS = 'px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm';
+const STALE_BANNER_LINK_CLASS = 'rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700';
+const STALE_BANNER_OUTLINE_CLASS = 'rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700';
 
 const StreamingPlaceholderCard: React.FC<{ label?: string }> = ({ label = 'Crafting more ideas...' }) => (
   <article
@@ -419,6 +425,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   aiSignalsByTextRef.current = aiSignalsByText;
 
   const [recentInterests, setRecentInterests] = useState<string[]>([]);
+  const [wasInterestAutoRestored, setWasInterestAutoRestored] = useState(false);
+  const [isInterestPickerHighlighted, setIsInterestPickerHighlighted] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -435,8 +443,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const historyCloseButtonRef = useRef<HTMLButtonElement>(null);
   const clearHistoryButtonRef = useRef<HTMLButtonElement>(null);
   const clearConfirmCancelRef = useRef<HTMLButtonElement>(null);
+  const interestPickerRef = useRef<HTMLDivElement>(null);
   const interestInputRef = useRef<HTMLInputElement>(null);
   const shouldFocusInterestInputRef = useRef(false);
+  const shouldScrollToInterestPickerRef = useRef(false);
+  const hasExplicitlyClearedInterestRef = useRef(false);
+  const interestHighlightTimerRef = useRef<number | null>(null);
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
   const toneHelpPointerIntentRef = useRef(false);
@@ -491,14 +503,52 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     });
   }, [error, isOnline, setError, setVariationStates]);
 
+  const prefersReducedMotion = useCallback(() => (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  ), []);
+
+  const scrollInterestPickerIntoView = useCallback(() => {
+    interestPickerRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'nearest',
+    });
+  }, [prefersReducedMotion]);
+
   useEffect(() => {
-    if (tone === 'Interest Based' && shouldFocusInterestInputRef.current) {
-      if (supportsFinePointer()) {
-        interestInputRef.current?.focus();
+    return () => {
+      if (interestHighlightTimerRef.current !== null) {
+        window.clearTimeout(interestHighlightTimerRef.current);
       }
-      shouldFocusInterestInputRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tone !== 'Interest Based') {
+      setWasInterestAutoRestored(false);
     }
-  }, [tone]);
+    if (tone !== 'Interest Based' || Boolean(interest.trim())) {
+      if (interestHighlightTimerRef.current !== null) {
+        window.clearTimeout(interestHighlightTimerRef.current);
+        interestHighlightTimerRef.current = null;
+      }
+      setIsInterestPickerHighlighted(false);
+    }
+  }, [interest, tone]);
+
+  useEffect(() => {
+    if (tone === 'Interest Based') {
+      if (shouldFocusInterestInputRef.current) {
+        if (supportsFinePointer()) {
+          interestInputRef.current?.focus();
+        }
+        shouldFocusInterestInputRef.current = false;
+      }
+      if (shouldScrollToInterestPickerRef.current) {
+        scrollInterestPickerIntoView();
+        shouldScrollToInterestPickerRef.current = false;
+      }
+    }
+  }, [scrollInterestPickerIntoView, tone]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -664,10 +714,10 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const isInterestBasedMissingInterest = tone === 'Interest Based' && !interest.trim();
 
-  const getCommonTelemetry = useCallback((nextTone = tone, nextFewerWords = useFewerWords) => ({
+  const getCommonTelemetry = useCallback((nextTone = tone, nextFewerWords = useFewerWords, nextInterest = interest) => ({
     tone: nextTone,
     use_fewer_words: nextFewerWords,
-    has_interest: nextTone === 'Interest Based' ? Boolean(interest.trim()) : false,
+    has_interest: nextTone === 'Interest Based' ? Boolean(nextInterest.trim()) : false,
   }), [interest, tone, useFewerWords]);
 
   const resolveLatestRunSnapshot = useCallback((snapshot: ActiveRunSnapshot): ActiveRunSnapshot => (
@@ -719,23 +769,65 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, [getCurrentInterest, tone, useFewerWords]);
 
   const handleToneSelect = useCallback((toneName: string) => {
+    const { interest: effectiveInterest, wasAutoRestored } = resolveRestoredInterestOnToneSelect({
+      nextTone: toneName,
+      currentTone: tone,
+      currentInterest: interest,
+      recentInterests,
+      hasExplicitlyClearedInterest: hasExplicitlyClearedInterestRef.current,
+    });
+
     if (toneName === 'Interest Based') {
+      if (wasAutoRestored) {
+        setInterest(effectiveInterest);
+        setWasInterestAutoRestored(true);
+      } else if (tone !== 'Interest Based') {
+        setWasInterestAutoRestored(false);
+      }
+
       if (tone === 'Interest Based') {
         if (supportsFinePointer()) {
           interestInputRef.current?.focus();
+        } else {
+          scrollInterestPickerIntoView();
         }
       } else {
-        shouldFocusInterestInputRef.current = supportsFinePointer();
+        const isFinePointer = supportsFinePointer();
+        shouldFocusInterestInputRef.current = isFinePointer;
+        shouldScrollToInterestPickerRef.current = !isFinePointer;
       }
     } else {
       shouldFocusInterestInputRef.current = false;
+      shouldScrollToInterestPickerRef.current = false;
+      setWasInterestAutoRestored(false);
     }
+
     setTone(toneName);
     setOpenToneHelp(null);
     if (toneName !== tone) {
-      trackEvent('tone_selected', { action: 'tone_select', ...getCommonTelemetry(toneName), previous_tone: tone });
+      trackEvent('tone_selected', {
+        action: 'tone_select',
+        ...getCommonTelemetry(toneName, useFewerWords, effectiveInterest),
+        previous_tone: tone,
+      });
     }
-  }, [getCommonTelemetry, supportsFinePointer, tone]);
+  }, [getCommonTelemetry, interest, recentInterests, scrollInterestPickerIntoView, setInterest, setTone, supportsFinePointer, tone, useFewerWords]);
+
+  const handleGuideToInterestPicker = useCallback(() => {
+    scrollInterestPickerIntoView();
+    setIsInterestPickerHighlighted(true);
+    if (interestHighlightTimerRef.current !== null) {
+      window.clearTimeout(interestHighlightTimerRef.current);
+    }
+    interestHighlightTimerRef.current = window.setTimeout(() => {
+      setIsInterestPickerHighlighted(false);
+      interestHighlightTimerRef.current = null;
+    }, 1800);
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus({ preventScroll: true });
+    }
+    announcePolite('Pick or type an interest to get Interest Based ideas.');
+  }, [announcePolite, scrollInterestPickerIntoView, supportsFinePointer]);
 
   const handleCopyTranslation = useCallback((
     source: 'primary' | 'variation',
@@ -755,17 +847,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleInterestChipSelect = useCallback((chipValue: string) => {
     setInterest(chipValue);
+    setWasInterestAutoRestored(false);
+    hasExplicitlyClearedInterestRef.current = false;
     if (supportsFinePointer()) {
       interestInputRef.current?.focus();
     }
-  }, [supportsFinePointer]);
+  }, [setInterest, supportsFinePointer]);
 
   const handleClearInterest = useCallback(() => {
     setInterest('');
+    setWasInterestAutoRestored(false);
+    hasExplicitlyClearedInterestRef.current = true;
     if (supportsFinePointer()) {
       interestInputRef.current?.focus();
     }
-  }, [supportsFinePointer]);
+  }, [setInterest, supportsFinePointer]);
 
   const handleClearStatement = useCallback(() => {
     setInputValue('');
@@ -774,6 +870,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
   const handleNewStatement = useCallback(() => {
     resetWorkspace({ preservePreferences: true });
+    setIsInterestPickerHighlighted(false);
     setOpenToneHelp(null);
     shouldScrollToResults.current = false;
     announcePolite('Statement and ideas cleared. Preferences kept.');
@@ -784,6 +881,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTone(TONE_OPTIONS[0].name);
     setInterest('');
     setUseFewerWords(false);
+    setWasInterestAutoRestored(false);
+    setIsInterestPickerHighlighted(false);
+    hasExplicitlyClearedInterestRef.current = false;
     setOpenToneHelp(null);
     announcePolite('Tone and word settings reset to defaults.');
   }, [announcePolite, setInterest, setTone, setUseFewerWords]);
@@ -798,6 +898,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setInputValue(activeRunSnapshot.imperativeText);
     setTone(activeRunSnapshot.tone);
     setInterest(activeRunSnapshot.tone === 'Interest Based' ? (activeRunSnapshot.interest ?? '') : '');
+    setWasInterestAutoRestored(false);
     setUseFewerWords(activeRunSnapshot.useFewerWords);
   }, [activeRunSnapshot, setInputValue, setInterest, setTone, setUseFewerWords]);
 
@@ -1179,6 +1280,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     setTranslations(clonedTranslations);
     setTone(resolvedTone);
     setInterest(item.interest || '');
+    setWasInterestAutoRestored(false);
     setUseFewerWords(resolvedUseFewerWords);
     setPreviousSubmission({
       text: trimmedText,
@@ -1200,6 +1302,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleConfirmClearHistory = () => {
     onClearHistory();
     resetWorkspace();
+    setWasInterestAutoRestored(false);
+    setIsInterestPickerHighlighted(false);
     setOpenToneHelp(null);
     shouldScrollToResults.current = false;
     setShowClearConfirm(false);
@@ -1442,6 +1546,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     tone !== TONE_OPTIONS[0].name ||
     interest.trim().length > 0 ||
     useFewerWords;
+  const isGuidedInterestCta = isOnline && Boolean(inputValue.trim()) && !isLoading && isInterestBasedMissingInterest;
+  const canActivatePrimarySubmit = canSubmitInitialTranslation || isGuidedInterestCta;
   const isOfflineError = error === OFFLINE_TRANSLATION_MESSAGE;
   const shouldMountStickySubmit = Boolean(inputValue.trim()) && (translations.length === 0 || isResultsStale);
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
@@ -1492,7 +1598,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
-                    handleTranslate('enter_key');
+                    if (isGuidedInterestCta) {
+                      handleGuideToInterestPicker();
+                    } else {
+                      handleTranslate('enter_key');
+                    }
                   }
                 }}
                 placeholder="e.g., 'Brush your teeth'"
@@ -1573,13 +1683,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                             prefetchDemandRadar();
                             setIsHistoryModalOpen(true);
                           }}
-                          className="inline-flex items-center px-2.5 sm:px-3 py-1 rounded-full bg-white border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-1"
+                          className={OFFLINE_BANNER_PILL_CLASS}
                         >
                           Recent Translations
                         </button>
                         <AppLink
                           href="/learn"
-                          className="inline-flex items-center px-2.5 sm:px-3 py-1 rounded-full bg-white border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-1"
+                          className={OFFLINE_BANNER_PILL_CLASS}
                         >
                           Open Practice
                         </AppLink>
@@ -1717,7 +1827,15 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             </div>
 
             {tone === 'Interest Based' && (
-              <div className="w-full mt-3 space-y-2.5 animate-fade-in">
+              <div
+                ref={interestPickerRef}
+                data-testid="interest-picker-container"
+                className={`mt-3 space-y-2.5 animate-fade-in rounded-2xl p-2 -mx-2 scroll-mt-28 scroll-mb-24 transition-[box-shadow,background-color] duration-200 motion-reduce:transition-none ${
+                  isInterestPickerHighlighted
+                    ? 'bg-sky-50/70 ring-2 ring-sky-600 ring-offset-2'
+                    : ''
+                }`}
+              >
                 <div className="relative">
                   <input
                     ref={interestInputRef}
@@ -1726,11 +1844,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     value={interest}
                     onChange={(e) => {
                       setInterest(e.target.value);
+                      setWasInterestAutoRestored(false);
+                      if (e.target.value.trim().length > 0) {
+                        hasExplicitlyClearedInterestRef.current = false;
+                      }
                     }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
-                        handleTranslate('enter_key');
+                        if (isGuidedInterestCta) {
+                          handleGuideToInterestPicker();
+                        } else {
+                          handleTranslate('enter_key');
+                        }
                       }
                     }}
                     disabled={isLoading}
@@ -1739,7 +1865,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     aria-describedby={interestGuidanceId}
                     maxLength={120}
                     data-ph-mask="true"
-                    className={`ph-no-capture w-full rounded-xl border control-input-border bg-white pl-4 ${interest.length > 0 ? 'pr-12' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                    className={`ph-no-capture w-full rounded-xl border bg-white pl-4 ${interest.length > 0 ? 'pr-12' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50 ${
+                      isInterestPickerHighlighted
+                        ? 'border-sky-600 ring-2 ring-sky-600'
+                        : 'control-input-border'
+                    }`}
                   />
                   {interest.length > 0 && (
                     <button
@@ -1756,21 +1886,39 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   )}
                 </div>
 
+                <p
+                  id={interestGuidanceId}
+                  className={`text-xs leading-snug ${
+                    isInterestBasedMissingInterest
+                      ? isInterestPickerHighlighted
+                        ? 'font-semibold text-sky-900'
+                        : 'font-medium text-slate-700'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {isInterestBasedMissingInterest
+                    ? 'Pick or type an interest to get Interest Based ideas.'
+                    : wasInterestAutoRestored
+                      ? 'Using your last interest. Tap another or clear to change.'
+                      : 'Choose a single interest. Example: Minecraft'}
+                </p>
+
                 {recentInterests.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Recent interests">
-                    <span className="text-xs font-medium text-gray-500 mr-0.5">Recent:</span>
+                    <span className="text-xs font-medium text-slate-600 mr-0.5">Recent:</span>
                     {recentInterests.map((recentItem) => {
                       const isActive = interest.trim().toLowerCase() === recentItem.toLowerCase();
                       return (
                         <button
                           key={recentItem}
                           type="button"
+                          aria-pressed={isActive}
                           onClick={() => handleInterestChipSelect(recentItem)}
                           disabled={isLoading}
                           data-ph-mask="true"
-                          className={`ph-no-capture rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
-                            ? 'bg-sky-100 text-sky-800 border border-sky-300'
-                            : 'bg-sky-50 text-sky-700 border border-sky-100 hover:bg-sky-100'
+                          className={`ph-no-capture rounded-full px-3 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                            ? 'bg-sky-200/80 text-sky-900 border border-sky-400 font-semibold'
+                            : 'bg-sky-50 text-sky-700 border border-sky-200 font-medium hover:bg-sky-100'
                             }`}
                         >
                           {recentItem}
@@ -1781,19 +1929,20 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Starter interests">
-                  <span className="text-xs font-medium text-gray-500 mr-0.5">Try:</span>
+                  <span className="text-xs font-medium text-slate-600 mr-0.5">Try:</span>
                   {STARTER_INTEREST_CHIPS.map((starterChip) => {
                     const isActive = interest.trim().toLowerCase() === starterChip.toLowerCase();
                     return (
                       <button
                         key={starterChip}
                         type="button"
+                        aria-pressed={isActive}
                         onClick={() => handleInterestChipSelect(starterChip)}
                         disabled={isLoading}
                         {...getTranslatorCaptureAttributes('starter_interest_select', { starterInterest: starterChip })}
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
-                          ? 'bg-sky-100 text-sky-800 border border-sky-300'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200/80'
+                        className={`rounded-full px-3 py-1 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${isActive
+                          ? 'bg-sky-200/80 text-sky-900 border border-sky-400 font-semibold'
+                          : 'bg-gray-100 text-gray-700 font-medium hover:bg-gray-200/80'
                           }`}
                       >
                         {starterChip}
@@ -1801,12 +1950,6 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     );
                   })}
                 </div>
-
-                <p id={interestGuidanceId} className="text-xs text-gray-500">
-                  {isInterestBasedMissingInterest
-                    ? 'Pick or type an interest to get Interest Based ideas.'
-                    : 'Choose a single interest. Example: Minecraft'}
-                </p>
               </div>
             )}
 
@@ -1842,14 +1985,14 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             <PrimaryButton
               ref={submitButtonRef}
               type="button"
-              onClick={() => handleTranslate('button')}
-              disabled={!canSubmitInitialTranslation}
+              onClick={() => (isGuidedInterestCta ? handleGuideToInterestPicker() : handleTranslate('button'))}
+              disabled={!canActivatePrimarySubmit}
               tabIndex={shouldShowStickySubmit ? -1 : undefined}
               aria-hidden={shouldShowStickySubmit}
-              {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+              {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' }))}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
-              {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
+              {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isGuidedInterestCta ? 'Pick an interest to get ideas' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
             </PrimaryButton>
           </div>
         </div>
@@ -2016,13 +2159,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       prefetchDemandRadar();
                       setIsHistoryModalOpen(true);
                     }}
-                    className="inline-flex items-center px-3 py-1 rounded-full bg-white border border-red-200 text-red-900 text-xs font-semibold hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+                    className={OFFLINE_ERROR_PILL_CLASS}
                   >
                     Recent Translations
                   </button>
                   <AppLink
                     href="/learn"
-                    className="inline-flex items-center px-3 py-1 rounded-full bg-white border border-red-200 text-red-900 text-xs font-semibold hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+                    className={OFFLINE_ERROR_PILL_CLASS}
                   >
                     Open Practice
                   </AppLink>
@@ -2055,21 +2198,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                         <PrimaryButton
                           type="button"
                           onClick={handleFocusStatement}
-                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                          className={STALE_BANNER_PRIMARY_CLASS}
                         >
                           Focus statement
                         </PrimaryButton>
                         <button
                           type="button"
                           onClick={handleRevertToActiveRun}
-                          className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                          className={STALE_BANNER_LINK_CLASS}
                         >
                           Restore statement
                         </button>
                         <button
                           type="button"
                           onClick={handleNewStatement}
-                          className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                          className={STALE_BANNER_OUTLINE_CLASS}
                         >
                           Clear results
                         </button>
@@ -2078,24 +2221,24 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       <>
                         <PrimaryButton
                           type="button"
-                          onClick={() => handleTranslate('button')}
-                          disabled={!canSubmitInitialTranslation}
-                          {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
-                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                          onClick={() => (isGuidedInterestCta ? handleGuideToInterestPicker() : handleTranslate('button'))}
+                          disabled={!canActivatePrimarySubmit}
+                          {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' }))}
+                          className={STALE_BANNER_PRIMARY_CLASS}
                         >
-                          {!isOnline ? 'Offline (needs connection)' : 'Update ideas'}
+                          {!isOnline ? 'Offline (needs connection)' : isGuidedInterestCta ? 'Pick an interest to get ideas' : 'Update ideas'}
                         </PrimaryButton>
                         <button
                           type="button"
                           onClick={handleRevertToActiveRun}
-                          className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                          className={STALE_BANNER_LINK_CLASS}
                         >
                           Revert
                         </button>
                         <button
                           type="button"
                           onClick={handleNewStatement}
-                          className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                          className={STALE_BANNER_OUTLINE_CLASS}
                         >
                           Clear results
                         </button>
@@ -2165,13 +2308,13 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
         >
           <PrimaryButton
             type="button"
-            onClick={() => handleTranslate('sticky_button')}
-            disabled={!canSubmitInitialTranslation}
+            onClick={() => (isGuidedInterestCta ? handleGuideToInterestPicker() : handleTranslate('sticky_button'))}
+            disabled={!canActivatePrimarySubmit}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
-            {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
+            {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' }))}
             className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
-            {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
+            {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isGuidedInterestCta ? 'Pick an interest to get ideas' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
           </PrimaryButton>
         </div>
       )}
