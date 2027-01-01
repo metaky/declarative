@@ -8,7 +8,12 @@ import type {
   VariationPanelState,
 } from '../types';
 import { TONE_DEFINITIONS } from '../constants/tones';
-import type { DemandCategory, DemandSeverity, DemandSignal } from './demandRadar';
+import {
+  normalizeDemandIgnoreKey,
+  type DemandCategory,
+  type DemandSeverity,
+  type DemandSignal,
+} from './demandRadar';
 import type { PreviousSubmission } from './rephraseTelemetry';
 import { cloneTranslations, ensureTranslations, isTranslationBatchOrigin } from './translationUtils';
 
@@ -362,12 +367,12 @@ const normalizeIgnoredKeys = (value: unknown): string[] => {
     if (typeof item !== 'string') {
       continue;
     }
-    const trimmed = item.trim();
-    if (!trimmed || seen.has(trimmed)) {
+    const normalized = normalizeDemandIgnoreKey(item);
+    if (!normalized || seen.has(normalized)) {
       continue;
     }
-    seen.add(trimmed);
-    result.push(trimmed);
+    seen.add(normalized);
+    result.push(normalized);
   }
 
   return result;
