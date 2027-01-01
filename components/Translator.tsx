@@ -441,6 +441,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const interestInputRef = useRef<HTMLInputElement>(null);
   const shouldFocusInterestInputRef = useRef(false);
   const shouldScrollToInterestPickerRef = useRef(false);
+  const hasExplicitlyClearedInterestRef = useRef(false);
   const interestHighlightTimerRef = useRef<number | null>(null);
   const shouldScrollToResults = useRef(false);
   const toneSectionRef = useRef<HTMLDivElement>(null);
@@ -516,6 +517,9 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   }, []);
 
   useEffect(() => {
+    if (tone !== 'Interest Based') {
+      setWasInterestAutoRestored(false);
+    }
     if (tone !== 'Interest Based' || Boolean(interest.trim())) {
       if (interestHighlightTimerRef.current !== null) {
         window.clearTimeout(interestHighlightTimerRef.current);
@@ -764,6 +768,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       currentTone: tone,
       currentInterest: interest,
       recentInterests,
+      hasExplicitlyClearedInterest: hasExplicitlyClearedInterestRef.current,
     });
 
     if (toneName === 'Interest Based') {
@@ -812,9 +817,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       setIsInterestPickerHighlighted(false);
       interestHighlightTimerRef.current = null;
     }, 1800);
-    interestInputRef.current?.focus({ preventScroll: true });
+    if (supportsFinePointer()) {
+      interestInputRef.current?.focus({ preventScroll: true });
+    }
     announcePolite('Pick or type an interest to get Interest Based ideas.');
-  }, [announcePolite, scrollInterestPickerIntoView]);
+  }, [announcePolite, scrollInterestPickerIntoView, supportsFinePointer]);
 
   const handleCopyTranslation = useCallback((
     source: 'primary' | 'variation',
@@ -835,6 +842,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleInterestChipSelect = useCallback((chipValue: string) => {
     setInterest(chipValue);
     setWasInterestAutoRestored(false);
+    hasExplicitlyClearedInterestRef.current = false;
     if (supportsFinePointer()) {
       interestInputRef.current?.focus();
     }
@@ -843,6 +851,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleClearInterest = useCallback(() => {
     setInterest('');
     setWasInterestAutoRestored(false);
+    hasExplicitlyClearedInterestRef.current = true;
     if (supportsFinePointer()) {
       interestInputRef.current?.focus();
     }
@@ -1272,6 +1281,8 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
   const handleConfirmClearHistory = () => {
     onClearHistory();
     resetWorkspace();
+    setWasInterestAutoRestored(false);
+    setIsInterestPickerHighlighted(false);
     setOpenToneHelp(null);
     shouldScrollToResults.current = false;
     setShowClearConfirm(false);
@@ -1541,7 +1552,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
-                    handleTranslate('enter_key');
+                    if (isGuidedInterestCta) {
+                      handleGuideToInterestPicker();
+                    } else {
+                      handleTranslate('enter_key');
+                    }
                   }
                 }}
                 placeholder="e.g., 'Brush your teeth'"
@@ -1767,7 +1782,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               <div
                 ref={interestPickerRef}
                 data-testid="interest-picker-container"
-                className={`mt-3 space-y-2.5 animate-fade-in rounded-2xl p-2 -m-2 transition-[box-shadow,background-color] duration-200 motion-reduce:transition-none ${
+                className={`mt-3 space-y-2.5 animate-fade-in rounded-2xl p-2 -mx-2 scroll-mt-28 scroll-mb-24 transition-[box-shadow,background-color] duration-200 motion-reduce:transition-none ${
                   isInterestPickerHighlighted
                     ? 'bg-sky-50/70 ring-2 ring-sky-600 ring-offset-2'
                     : ''
@@ -1782,11 +1797,18 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     onChange={(e) => {
                       setInterest(e.target.value);
                       setWasInterestAutoRestored(false);
+                      if (e.target.value.trim().length > 0) {
+                        hasExplicitlyClearedInterestRef.current = false;
+                      }
                     }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
-                        handleTranslate('enter_key');
+                        if (isGuidedInterestCta) {
+                          handleGuideToInterestPicker();
+                        } else {
+                          handleTranslate('enter_key');
+                        }
                       }
                     }}
                     disabled={isLoading}
@@ -1917,7 +1939,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
               disabled={!canActivatePrimarySubmit}
               tabIndex={shouldShowStickySubmit ? -1 : undefined}
               aria-hidden={shouldShowStickySubmit}
-              {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+              {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' }))}
               className="w-full md:w-auto px-8 py-3 rounded-full shadow-md hover:shadow-lg"
             >
               {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isGuidedInterestCta ? 'Pick an interest to get ideas' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}
@@ -2123,12 +2145,12 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   <div className="mt-2.5 flex flex-wrap items-center gap-3">
                     <PrimaryButton
                       type="button"
-                      onClick={() => handleTranslate('button')}
-                      disabled={!canSubmitInitialTranslation}
-                      {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+                      onClick={() => (isGuidedInterestCta ? handleGuideToInterestPicker() : handleTranslate('button'))}
+                      disabled={!canActivatePrimarySubmit}
+                      {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' }))}
                       className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
                     >
-                      {!isOnline ? 'Offline (needs connection)' : 'Update ideas'}
+                      {!isOnline ? 'Offline (needs connection)' : isGuidedInterestCta ? 'Pick an interest to get ideas' : 'Update ideas'}
                     </PrimaryButton>
                     <button
                       type="button"
@@ -2211,7 +2233,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
             onClick={() => (isGuidedInterestCta ? handleGuideToInterestPicker() : handleTranslate('sticky_button'))}
             disabled={!canActivatePrimarySubmit}
             tabIndex={shouldShowStickySubmit ? undefined : -1}
-            {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' })}
+            {...(isGuidedInterestCta ? {} : getTranslatorCaptureAttributes('get_ideas', { trigger: 'sticky_button' }))}
             className={`${shouldShowStickySubmit ? 'pointer-events-auto' : 'pointer-events-none'} w-full px-8 py-3 rounded-full shadow-lg shadow-sky-900/15 hover:shadow-xl md:w-auto`}
           >
             {!isOnline ? 'Offline (needs connection)' : isLoading ? 'Translating...' : isGuidedInterestCta ? 'Pick an interest to get ideas' : isResultsStale ? 'Update Ideas' : 'Get Ideas'}

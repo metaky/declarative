@@ -367,29 +367,69 @@ test('resolveRestoredInterestOnToneSelect auto-restores recentInterests[0] only 
     }),
     { interest: '', wasAutoRestored: false }
   );
+
+  // Respects explicit clear across tone toggles until user sets a new interest
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['Minecraft'],
+      hasExplicitlyClearedInterest: true,
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+
+  // Skips whitespace-only entries in recentInterests
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['   ', 'Lego'],
+    }),
+    { interest: 'Lego', wasAutoRestored: true }
+  );
+
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['   '],
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
 });
 
 test('Translator auto-restores recent interest, smooth-scrolls on touch devices, guides submit CTA, and places inline hint above chips', async () => {
   const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
 
-  // Auto-restore and telemetry with effective interest
+  // Auto-restore, explicit clear tracking, and telemetry with effective interest
   assert.match(source, /resolveRestoredInterestOnToneSelect/);
   assert.match(source, /Using your last interest\. Tap another or clear to change\./);
   assert.match(source, /getCommonTelemetry\(toneName,\s*useFewerWords,\s*effectiveInterest\)/);
+  assert.match(source, /hasExplicitlyClearedInterest:\s*hasExplicitlyClearedInterestRef\.current/);
+  assert.match(source, /const handleClearInterest = useCallback\(\(\) => \{[\s\S]*?hasExplicitlyClearedInterestRef\.current = true;/);
 
-  // Touch smooth scroll respecting prefers-reduced-motion without focusing on coarse pointer
+  // Touch smooth scroll respecting prefers-reduced-motion with sticky-header/CTA clearance
   assert.match(source, /prefers-reduced-motion:\s*reduce/);
   assert.match(source, /interestPickerRef\.current\?\.scrollIntoView\(\{\s*behavior:\s*prefersReducedMotion\(\)\s*\?\s*'auto'\s*:\s*'smooth',\s*block:\s*'nearest'/);
   assert.match(source, /shouldScrollToInterestPickerRef\.current\s*=\s*!isFinePointer;/);
+  assert.match(source, /scroll-mt-28 scroll-mb-24/);
 
-  // Guided CTA enabled for both inline and sticky PrimaryButtons when Interest Based is missing an interest
+  // Guided CTA enabled for inline, stale-results banner, and sticky PrimaryButtons when Interest Based is missing an interest
   assert.match(source, /const isGuidedInterestCta = isOnline && Boolean\(inputValue\.trim\(\)\) && !isLoading && isInterestBasedMissingInterest;/);
   assert.match(source, /const canActivatePrimarySubmit = canSubmitInitialTranslation \|\| isGuidedInterestCta;/);
   const guidedCtaLabelMatches = source.match(/Pick an interest to get ideas/g) || [];
-  assert.equal(guidedCtaLabelMatches.length, 2, 'Expected both inline and sticky buttons to use guided CTA label');
+  assert.equal(guidedCtaLabelMatches.length, 3, 'Expected inline, stale-results banner, and sticky buttons to use guided CTA label');
+  const gatedCaptureMatches = source.match(/\{\.\.\.\(isGuidedInterestCta \? \{\} : getTranslatorCaptureAttributes\('get_ideas', \{ trigger: '(?:button|sticky_button)' \}\)\)\}/g) || [];
+  assert.equal(gatedCaptureMatches.length, 3, 'Expected PostHog get_ideas capture attributes to be omitted when guided CTA is active');
   assert.match(source, /handleGuideToInterestPicker/);
-  assert.match(source, /interestInputRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\)/);
+  assert.match(source, /if \(supportsFinePointer\(\)\) \{\s*interestInputRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/);
   assert.match(source, /announcePolite\('Pick or type an interest to get Interest Based ideas\.'\)/);
+  const enterGuidedMatches = source.match(/if \(isGuidedInterestCta\) \{\s*handleGuideToInterestPicker\(\);\s*\} else \{\s*handleTranslate\('enter_key'\);\s*\}/g) || [];
+  assert.equal(enterGuidedMatches.length, 2, 'Expected both Enter handlers to guide when interest is missing');
 
   // Higher-contrast inline hint placed directly beneath input and before Recent / Try chips
   const inputIdx = source.indexOf('id="interest-based-input"');

@@ -196,7 +196,7 @@ test('Translator wires stale banner, accessible live region, sticky Update Ideas
   assert.match(source, /role="status"\s+aria-live="polite"\s+aria-atomic="true"/);
   assert.match(source, /data-testid="stale-results-banner"/);
   assert.match(source, /Refinements and Get more ideas apply to the displayed run\./);
-  assert.match(source, /disabled=\{!canSubmitInitialTranslation\}[\s\S]*?>\s*\{!isOnline \? 'Offline \(needs connection\)' : 'Update ideas'\}\s*<\/PrimaryButton>/);
+  assert.match(source, /disabled=\{!canActivatePrimarySubmit\}[\s\S]*?>\s*\{!isOnline \? 'Offline \(needs connection\)' : isGuidedInterestCta \? 'Pick an interest to get ideas' : 'Update ideas'\}\s*<\/PrimaryButton>/);
   assert.match(source, /onClick=\{handleRevertToActiveRun\}[\s\S]*?>\s*Revert\s*<\/button>/);
 
   // Sticky submit mounts when results are stale and both buttons switch to Update Ideas
