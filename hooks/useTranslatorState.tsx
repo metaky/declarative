@@ -73,6 +73,10 @@ export function normalizeTranslatorPrefill(
 
 export type { ActiveVariationRequest };
 
+export interface ResetWorkspaceOptions {
+  preservePreferences?: boolean;
+}
+
 export interface TranslatorStateContextValue {
   inputValue: string;
   setInputValue: React.Dispatch<React.SetStateAction<string>>;
@@ -108,7 +112,7 @@ export interface TranslatorStateContextValue {
   activeMoreIdeasRequestRef: React.MutableRefObject<ActiveMoreIdeasRequest>;
   activeVariationRequestRef: React.MutableRefObject<ActiveVariationRequest>;
   prefillTranslator: (options: TranslatorPrefillOptions) => void;
-  resetWorkspace: () => void;
+  resetWorkspace: (options?: ResetWorkspaceOptions) => void;
 }
 
 export const TranslatorStateContext = createContext<TranslatorStateContextValue | null>(null);
@@ -298,7 +302,9 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     setPreviousSubmission(null);
   }, []);
 
-  const resetWorkspace = useCallback(() => {
+  const resetWorkspace = useCallback((options?: ResetWorkspaceOptions) => {
+    const preservePreferences = Boolean(options?.preservePreferences);
+
     activeMoreIdeasRequestRef.current.controller?.abort();
     activeMoreIdeasRequestRef.current = {
       controller: null,
@@ -325,9 +331,11 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
     setIsLoading(false);
     setLoadingMessage(DEFAULT_LOADING_MESSAGE);
     setIsGeneratingMore(false);
-    setTone(TONE_DEFINITIONS[0].name);
-    setInterest('');
-    setUseFewerWords(false);
+    if (!preservePreferences) {
+      setTone(TONE_DEFINITIONS[0].name);
+      setInterest('');
+      setUseFewerWords(false);
+    }
     setIgnoredKeys(new Set());
     setAiSignalsByText({});
     setInFlightTexts(new Set());
@@ -337,7 +345,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
       analyzerRef.current = null;
     }
 
-    if (enableSessionStorage) {
+    if (enableSessionStorage && !preservePreferences) {
       clearTranslatorSessionState();
     }
   }, [enableSessionStorage]);

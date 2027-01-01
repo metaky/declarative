@@ -772,13 +772,26 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     demandInputRef.current?.focus();
   }, [setInputValue]);
 
-  const handleResetWorkspace = useCallback(() => {
-    resetWorkspace();
+  const handleNewStatement = useCallback(() => {
+    resetWorkspace({ preservePreferences: true });
     setOpenToneHelp(null);
     shouldScrollToResults.current = false;
-    announcePolite('Workspace cleared. Ready for a new statement.');
+    announcePolite('Statement and ideas cleared. Preferences kept.');
     demandInputRef.current?.focus();
   }, [announcePolite, resetWorkspace]);
+
+  const handleResetSettings = useCallback(() => {
+    setTone(TONE_OPTIONS[0].name);
+    setInterest('');
+    setUseFewerWords(false);
+    setOpenToneHelp(null);
+    announcePolite('Tone and word settings reset to defaults.');
+  }, [announcePolite, setInterest, setTone, setUseFewerWords]);
+
+  const handleFocusStatement = useCallback(() => {
+    demandInputRef.current?.focus();
+    demandInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }, []);
 
   const handleRevertToActiveRun = useCallback(() => {
     if (!activeRunSnapshot) return;
@@ -1416,6 +1429,19 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
     ? formatStaleRunSummary(activeRunSnapshot, liveControls)
     : '';
   const canSubmitInitialTranslation = isOnline && Boolean(inputValue.trim()) && !isLoading && !isInterestBasedMissingInterest;
+  const isStatementCleared = !inputValue.trim();
+  const hasActiveStatementWork =
+    inputValue.length > 0 ||
+    translations.length > 0 ||
+    Boolean(error) ||
+    isLoading ||
+    isGeneratingMore ||
+    Boolean(activeRunSnapshot) ||
+    Boolean(submittedRadarText);
+  const hasCustomPreferences =
+    tone !== TONE_OPTIONS[0].name ||
+    interest.trim().length > 0 ||
+    useFewerWords;
   const isOfflineError = error === OFFLINE_TRANSLATION_MESSAGE;
   const shouldMountStickySubmit = Boolean(inputValue.trim()) && (translations.length === 0 || isResultsStale);
   const shouldShowStickySubmit = shouldMountStickySubmit && isStickySubmitActive;
@@ -1441,9 +1467,21 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
       <div className="relative w-full bg-white p-6 md:p-8 rounded-3xl border border-gray-200 shadow-xl shadow-sky-100/50">
         <div className="flex flex-col space-y-6">
           <div className="space-y-2">
-            <label htmlFor={demandInputId} className="block font-semibold text-gray-800">
-              Statement to translate
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={demandInputId} className="block text-sm sm:text-base font-semibold text-gray-800">
+                Statement to translate
+              </label>
+              {hasActiveStatementWork && (
+                <button
+                  type="button"
+                  onClick={handleNewStatement}
+                  className="inline-flex items-center gap-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg border border-gray-200 bg-gray-100 text-gray-700 hover:bg-gray-200/80 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold whitespace-nowrap"
+                >
+                  <RefreshIcon className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                  <span>New statement</span>
+                </button>
+              )}
+            </div>
             <div className="relative">
               <textarea
                 ref={demandInputRef}
@@ -1461,7 +1499,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                 aria-describedby={showDemandCharCount ? demandCharCountId : undefined}
                 data-ph-mask="true"
                 maxLength={1000}
-                className={`ph-no-capture w-full py-4 pl-4 ${inputValue.length > 0 && !isLoading ? 'pr-11' : 'pr-4'} text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500`}
+                className={`ph-no-capture w-full py-4 pl-4 ${inputValue.length > 0 && !isLoading ? 'pr-14' : 'pr-4'} text-lg bg-gray-50 border control-input-border rounded-xl resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-shadow placeholder:text-gray-500`}
                 rows={3}
                 disabled={isLoading}
               />
@@ -1470,9 +1508,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                   type="button"
                   onClick={handleClearStatement}
                   aria-label="Clear statement"
-                  className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full control-icon-btn-neutral hover:bg-gray-200/70 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="group absolute right-1.5 top-1.5 flex h-11 w-11 items-center justify-center rounded-full control-icon-btn-neutral transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
-                  ×
+                  <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-200/70 group-hover:bg-gray-200 text-lg leading-none transition-colors">
+                    ×
+                  </span>
                 </button>
               )}
             </div>
@@ -1553,16 +1593,16 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
 
           <div ref={toneSectionRef} className="space-y-4 pt-5 border-t border-gray-200 mt-2 animate-fade-in">
             <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
-              <span id={toneGroupLabelId} className="block font-semibold text-gray-800">Choose a Tone</span>
-              <div className="flex items-center gap-2">
-                {(inputValue.length > 0 || translations.length > 0 || Boolean(error) || isLoading || isGeneratingMore || Boolean(activeRunSnapshot) || Boolean(submittedRadarText)) && (
+              <span id={toneGroupLabelId} className="block text-sm sm:text-base font-semibold text-gray-800 whitespace-nowrap">Choose a Tone</span>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                {hasCustomPreferences && (
                   <button
                     type="button"
-                    onClick={handleResetWorkspace}
-                    className="flex items-center space-x-1 px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
+                    onClick={handleResetSettings}
+                    disabled={isLoading}
+                    className="px-1 py-1 rounded-md text-xs md:text-sm font-medium text-gray-500 hover:text-gray-700 hover:bg-gray-100/80 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    <RefreshIcon className="w-4 h-4" aria-hidden="true" />
-                    <span>Start fresh</span>
+                    Reset settings
                   </button>
                 )}
                 <button
@@ -1573,7 +1613,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     setIsHistoryModalOpen(true);
                   }}
                   {...getTranslatorCaptureAttributes('open_history')}
-                  className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold"
+                  className="flex items-center space-x-1 px-2 py-1 md:px-3 md:py-1.5 rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-500 text-xs md:text-sm font-semibold whitespace-nowrap"
                   aria-label="View History"
                 >
                   <HistoryIcon className="w-4 h-4" aria-hidden="true" />
@@ -1699,7 +1739,7 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     aria-describedby={interestGuidanceId}
                     maxLength={120}
                     data-ph-mask="true"
-                    className={`ph-no-capture w-full rounded-xl border control-input-border bg-white pl-4 ${interest.length > 0 ? 'pr-10' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
+                    className={`ph-no-capture w-full rounded-xl border control-input-border bg-white pl-4 ${interest.length > 0 ? 'pr-12' : 'pr-4'} py-3 text-sm text-gray-800 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-shadow disabled:opacity-50`}
                   />
                   {interest.length > 0 && (
                     <button
@@ -1707,9 +1747,11 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                       onClick={handleClearInterest}
                       disabled={isLoading}
                       aria-label="Clear interest"
-                      className="absolute inset-y-0 right-2.5 my-auto flex h-7 w-7 items-center justify-center rounded-full control-icon-btn-neutral hover:bg-gray-100 text-lg leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="group absolute inset-y-0 right-0.5 my-auto flex h-11 w-11 items-center justify-center rounded-full control-icon-btn-neutral transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      ×
+                      <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 group-hover:bg-gray-200/80 text-lg leading-none transition-colors">
+                        ×
+                      </span>
                     </button>
                   )}
                 </div>
@@ -2008,29 +2050,57 @@ export const Translator: React.FC<TranslatorProps> = ({ history, onHistorySave, 
                     Refinements and Get more ideas apply to the displayed run.
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                    <PrimaryButton
-                      type="button"
-                      onClick={() => handleTranslate('button')}
-                      disabled={!canSubmitInitialTranslation}
-                      {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
-                    >
-                      {!isOnline ? 'Offline (needs connection)' : 'Update ideas'}
-                    </PrimaryButton>
-                    <button
-                      type="button"
-                      onClick={handleRevertToActiveRun}
-                      className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
-                    >
-                      Revert
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResetWorkspace}
-                      className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
-                    >
-                      Start fresh
-                    </button>
+                    {isStatementCleared ? (
+                      <>
+                        <PrimaryButton
+                          type="button"
+                          onClick={handleFocusStatement}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                        >
+                          Focus statement
+                        </PrimaryButton>
+                        <button
+                          type="button"
+                          onClick={handleRevertToActiveRun}
+                          className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                        >
+                          Restore statement
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleNewStatement}
+                          className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                        >
+                          Clear results
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <PrimaryButton
+                          type="button"
+                          onClick={() => handleTranslate('button')}
+                          disabled={!canSubmitInitialTranslation}
+                          {...getTranslatorCaptureAttributes('get_ideas', { trigger: 'button' })}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm"
+                        >
+                          {!isOnline ? 'Offline (needs connection)' : 'Update ideas'}
+                        </PrimaryButton>
+                        <button
+                          type="button"
+                          onClick={handleRevertToActiveRun}
+                          className="rounded text-xs font-semibold text-amber-900 hover:text-amber-950 hover:underline underline-offset-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                        >
+                          Revert
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleNewStatement}
+                          className="rounded-full border border-amber-300 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-700"
+                        >
+                          Clear results
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
