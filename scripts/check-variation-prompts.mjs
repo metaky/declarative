@@ -285,7 +285,7 @@ async function runVariation(promptCase, variationKind, { shouldScore = true } = 
   return output;
 }
 
-function summarizeVariationResults(results, activeConfiguration) {
+export function summarizeVariationResults(results, activeConfiguration) {
   const gateRows = results.flatMap((result) => (result.outputs ?? []).map((output) => ({
     candidateId: activeConfiguration?.id ?? output.effectiveConfiguration?.id ?? 'unknown',
     repeat: 1,
