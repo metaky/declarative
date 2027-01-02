@@ -1,83 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import http from 'node:http';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
-
-function requestHttp(port, { method = 'GET', pathname, headers = {}, body = null }) {
-  return new Promise((resolve, reject) => {
-    const requestHeaders = { ...headers };
-    if (body !== null && requestHeaders['content-length'] === undefined && requestHeaders['Content-Length'] === undefined) {
-      requestHeaders['Content-Length'] = Buffer.byteLength(body);
-    }
-    const request = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: requestHeaders }, (response) => {
-      let responseBody = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => { responseBody += chunk; });
-      response.on('end', () => resolve({ statusCode: response.statusCode, headers: response.headers, body: responseBody }));
-    });
-    request.on('error', reject);
-    if (body !== null) {
-      request.write(body);
-    }
-    request.end();
-  });
-}
+import {
+  findAvailablePort,
+  requestHttp,
+  startMockServer,
+  stopServer,
+} from '../test-helpers/serverHarness.mjs';
 
 function requestJson(port, pathname, headers = {}) {
   return requestHttp(port, { method: 'GET', pathname, headers });
-}
-
-async function startMockServer() {
-  const port = await findAvailablePort();
-  const child = spawn(process.execPath, ['server.js'], {
-    cwd: new URL('..', import.meta.url),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      NODE_ENV: 'development',
-      DEV_USE_MOCK_TRANSLATIONS: 'true',
-      DEV_BYPASS_CHALLENGE: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk; });
-  child.stderr.on('data', (chunk) => { output += chunk; });
-
-  const started = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`mock server did not start: ${output}`)), 2_000);
-    child.stdout.on('data', (chunk) => {
-      if (chunk.toString().includes(`Server listening on port ${port}`)) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-    child.once('exit', (exitCode) => {
-      clearTimeout(timeout);
-      reject(new Error(`mock server exited before accepting traffic (${exitCode}): ${output}`));
-    });
-  });
-
-  await started;
-  return { child, port };
-}
-
-async function stopServer(child) {
-  if (child.exitCode !== null) return;
-  const stopped = once(child, 'exit');
-  child.kill('SIGTERM');
-  await stopped;
 }
 
 test('serves the exact non-model readiness response on the public API path before static serving', async () => {

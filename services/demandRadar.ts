@@ -202,6 +202,35 @@ const IMPERATIVE_VERBS = new Set([
 const VERB_PHRASE_BOUNDARY_REGEX =
   /(?:,\s*|\s+(now|right now|immediately|quickly|asap|at once|hurry|before it gets too late|and\b|or\b|so\b|because\b|while\b|when\b|if\b|[.!?;]))/i;
 
+export function buildDemandIgnoreKey(category: DemandCategory, phrase: string): string {
+  return `${category}:${normalizeQuotesKeepLength(phrase).toLowerCase().trim()}`;
+}
+
+export function normalizeDemandIgnoreKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return '';
+  const separatorIndex = trimmed.indexOf(':');
+  if (separatorIndex === -1) {
+    return normalizeQuotesKeepLength(trimmed).toLowerCase();
+  }
+  const category = trimmed.slice(0, separatorIndex).trim().toLowerCase();
+  const phrase = normalizeQuotesKeepLength(trimmed.slice(separatorIndex + 1))
+    .toLowerCase()
+    .trim();
+  return `${category}:${phrase}`;
+}
+
+function normalizeIgnoredKeySet(ignoredKeys: Set<string>): Set<string> {
+  const normalized = new Set<string>();
+  for (const key of ignoredKeys) {
+    const normalizedKey = normalizeDemandIgnoreKey(key);
+    if (normalizedKey) {
+      normalized.add(normalizedKey);
+    }
+  }
+  return normalized;
+}
+
 export function hasAllPositiveDeclarativeClauses(text: string): boolean {
   return evaluatePositiveDeclarativeClauses(text);
 }
@@ -253,16 +282,15 @@ function scanSentence(
 ): DemandSignal[] {
   const sentenceText = normalizeQuotesKeepLength(rawSentenceText);
   const signals: DemandSignal[] = [];
+  const ignoredSpans: Array<{ start: number; end: number; category: DemandCategory }> = [];
   const trimmed = sentenceText.trim();
   if (!trimmed) return signals;
 
   const makeId = (category: DemandCategory, phrase: string, start: number) =>
     `${category}:${phrase.toLowerCase()}:${start}`;
 
-  const isIgnored = (category: DemandCategory, phrase: string) => {
-    const key = `${category}:${phrase.toLowerCase().trim()}`;
-    return ignoredKeys.has(key);
-  };
+  const isIgnored = (category: DemandCategory, phrase: string) =>
+    ignoredKeys.has(buildDemandIgnoreKey(category, phrase));
 
   const addSignal = (
     category: DemandCategory,
@@ -277,16 +305,21 @@ function scanSentence(
 
     // Slice from original rawSentenceText so original typography (e.g. curly apostrophes) is preserved
     const exactPhrase = rawSentenceText.slice(localStart, localStart + cleanLen);
-    if (isIgnored(category, normalizeQuotesKeepLength(exactPhrase))) return;
-
     const globalStart = sentenceOffset + localStart;
     const globalEnd = globalStart + exactPhrase.length;
 
-    const duplicate = signals.some((s) => {
-      if (allowSameSpanDifferentCategory && s.category !== category) return false;
-      const overlaps = Math.max(s.start, globalStart) < Math.min(s.end, globalEnd);
-      return overlaps && (s.category === category || !allowSameSpanDifferentCategory);
-    });
+    if (isIgnored(category, exactPhrase)) {
+      ignoredSpans.push({ start: globalStart, end: globalEnd, category });
+      return;
+    }
+
+    const overlapsSpan = (span: { start: number; end: number; category: DemandCategory }) => {
+      if (allowSameSpanDifferentCategory && span.category !== category) return false;
+      const overlaps = Math.max(span.start, globalStart) < Math.min(span.end, globalEnd);
+      return overlaps && (span.category === category || !allowSameSpanDifferentCategory);
+    };
+
+    const duplicate = signals.some(overlapsSpan) || ignoredSpans.some(overlapsSpan);
 
     if (!duplicate) {
       signals.push({
@@ -631,11 +664,12 @@ export function scanDemand(
     };
   }
 
+  const normalizedIgnoredKeys = normalizeIgnoredKeySet(ignoredKeys);
   const sentenceSpans = splitIntoSentenceSpans(text);
   const allSignals: DemandSignal[] = [];
 
   for (const span of sentenceSpans) {
-    const sentenceSignals = scanSentence(span.text, span.start, ignoredKeys);
+    const sentenceSignals = scanSentence(span.text, span.start, normalizedIgnoredKeys);
     allSignals.push(...sentenceSignals);
   }
 

@@ -15,7 +15,7 @@ import type {
   VariationPanelState,
 } from '../types';
 import { createIdleVariationRequest } from '../services/translationUtils';
-import type { DemandSignal } from '../services/demandRadar';
+import { buildDemandIgnoreKey, type DemandSignal } from '../services/demandRadar';
 import type { PreviousSubmission } from '../services/rephraseTelemetry';
 import { TONE_DEFINITIONS, type ToneName } from '../constants/tones';
 import {
@@ -252,7 +252,7 @@ function useCreateTranslatorStore(enableSessionStorage: boolean) {
   }, [ensureAnalyzer]);
 
   const ignoreSignal = useCallback((signal: DemandSignal) => {
-    const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
+    const key = buildDemandIgnoreKey(signal.category, signal.phrase);
     setIgnoredKeys((prev) => {
       const next = new Set(prev);
       next.add(key);

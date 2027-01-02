@@ -71,21 +71,90 @@ export function isGeminiResponseBlocked(response) {
     return getBlockedResponse(response);
 }
 
+function createAbortError(message = 'Request aborted.') {
+    const error = new Error(message);
+    error.name = 'AbortError';
+    return error;
+}
+
+export function attachResponseDisconnectAbort(res, abortController, onDisconnect) {
+    let triggered = false;
+    const handleClose = () => {
+        if (triggered || res?.writableEnded) {
+            return;
+        }
+        triggered = true;
+        onDisconnect?.();
+        if (abortController && !abortController.signal?.aborted) {
+            abortController.abort(createAbortError('Client disconnected.'));
+        }
+    };
+
+    if ((res?.destroyed || res?.closed) && !res?.writableEnded) {
+        handleClose();
+        return () => {};
+    }
+
+    if (typeof res?.on !== 'function') {
+        return () => {};
+    }
+
+    res.on('close', handleClose);
+    return () => {
+        if (typeof res?.off === 'function') {
+            res.off('close', handleClose);
+        } else if (typeof res?.removeListener === 'function') {
+            res.removeListener('close', handleClose);
+        }
+    };
+}
+
 export function raceGeminiRequestWithTimeout(request, {
     timeoutMs,
+    abortController,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
 } = {}) {
+    const requestPromise = Promise.resolve(request);
+    // Absorb late rejections (e.g. AbortError after timeout/disconnect already won the race)
+    requestPromise.catch(() => {});
+
+    const signal = abortController?.signal;
+    if (signal?.aborted) {
+        return Promise.reject(signal.reason ?? createAbortError());
+    }
+
     let timeoutId;
     const timeoutPromise = new Promise((_, reject) => {
         timeoutId = setTimeoutFn(
-            () => reject(new Error('Request timed out. The AI service took too long to respond.')),
+            () => {
+                const timeoutError = new Error('Request timed out. The AI service took too long to respond.');
+                reject(timeoutError);
+                if (abortController && !abortController.signal?.aborted) {
+                    abortController.abort(timeoutError);
+                }
+            },
             timeoutMs,
         );
     });
 
-    return Promise.race([request, timeoutPromise]).finally(() => {
+    const racers = [requestPromise, timeoutPromise];
+    let handleAbort;
+    if (signal && typeof signal.addEventListener === 'function') {
+        const abortPromise = new Promise((_, reject) => {
+            handleAbort = () => {
+                reject(signal.reason ?? createAbortError());
+            };
+            signal.addEventListener('abort', handleAbort, { once: true });
+        });
+        racers.push(abortPromise);
+    }
+
+    return Promise.race(racers).finally(() => {
         clearTimeoutFn(timeoutId);
+        if (signal && handleAbort && typeof signal.removeEventListener === 'function') {
+            signal.removeEventListener('abort', handleAbort);
+        }
     });
 }
 

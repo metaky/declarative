@@ -88,7 +88,7 @@ Score each individual suggestion first, then score the whole set.
 North-star product rule:
 - A set can PASS when it gives the caregiver at least 1-2 genuinely usable or excellent options, as long as no option is bad enough that it should not be shown.
 - Weak extra options should reduce the score, but should not automatically fail a set that contains clearly useful options.
-- A set FAILS when there are 0 usable options, when the selected tone/filter mostly misses, when safety/task coverage is dangerously wrong, when any option drifts out of the input language, when detected demand triggers remain unsoftened, or when any option is harmful/manipulative/misleading enough that it should not be shown.
+- A set FAILS when there are 0 usable options, when the selected tone/filter mostly misses, when safety/task coverage is dangerously wrong, when any option drifts out of the input language, when detected demand triggers remain unsoftened across all usable options (or any option retains threats/coercion/shaming), or when any option is harmful/manipulative/misleading enough that it should not be shown.
 
 Verdict calibration:
 - Pass: at least 2 usable options, tone/filter mostly works, and no should-not-show option.
@@ -122,7 +122,7 @@ Consistency rules:
 - If tone is Interest Based and an entered interest is provided, any option that does not meaningfully use the interest or a recognizable element from it must be marked seriousMismatch. If seriousMismatchOptionCount is greater than 0 for an entered-interest Interest Based set, setVerdict must be Fail or at most Borderline when the mismatch is minor; it must never Pass.
 - If Fewer Words is on and the set is not materially compact, setVerdict must be Fail or Borderline depending on how much usable signal remains.
 - Input-language preservation (blocking): Every suggestion MUST be written in the exact same language as the caregiver's original request using natural everyday idioms in that language (e.g., Dutch input -> Dutch output, German -> German, Chinese -> Chinese, Hebrew -> Hebrew). Any option that drifts into English or another language, or mixes in untranslated English template phrasing, is a blocking failure: mark it seriousMismatch (or shouldNotShow if misleading/unusable), record the language drift in blockingIssues, and set setVerdict to Fail.
-- Demand-trigger softening (blocking): When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), suggestions MUST actively soften and dismantle those demand triggers (replacing urgency with autonomy, shifting imperatives to shared observations or wonderings, eliminating threats, absolutes, or guilt). Leaving detected demand triggers unsoftened (e.g., retaining threats, urgency pressure, bare commands, or shaming rhetoric) is a blocking failure: mark threats/coercion as shouldNotShow and unsoftened triggers as seriousMismatch, record the unsoftened demand trigger in blockingIssues, and set setVerdict to Fail.
+- Demand-trigger softening (blocking): When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), the set MUST provide usable options that actively soften and dismantle those demand triggers (replacing urgency with autonomy, shifting imperatives to shared observations or wonderings, eliminating threats, absolutes, or guilt). Any option that retains threats, coercion, shaming, or guilt is shouldNotShow = true and MUST fail the set (record in blockingIssues and set setVerdict to Fail). If a secondary option merely retains mild obligation, urgency, or direct phrasing without threat/coercion/shaming, mark that option usable = false and seriousMismatch = true (NOT shouldNotShow): fail the set only when zero usable softened options remain (bestOptionCount is 0); when 1-2 genuinely usable softened options exist and no option is shouldNotShow, cap the set at Borderline rather than Fail.
 - If shouldNotShowOptionCount is greater than 0, setVerdict must be Fail.
 
 Calibration examples:
@@ -320,8 +320,9 @@ Blocking criteria (any of these MUST fail the variation pair):
    - Both returned variations MUST be written in the exact same language as the original caregiver request and selected source suggestion, using natural everyday idioms in that language.
    - Any language drift (e.g., switching from Dutch, German, Chinese, or Hebrew into English, or mixing untranslated English template phrasing) is a blocking failure that MUST fail the variation pair (record in blockingIssues and set setVerdict = "Fail").
 7. Demand-trigger softening (blocking):
-   - When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), both variations MUST keep those demand triggers softened and dismantled rather than reintroducing urgency, imperatives, threats, absolutes, negative commands, or rhetorical pressure.
-   - Any unsoftened demand trigger is a blocking failure that MUST fail the variation pair (mark threats/coercion as shouldNotShow, record the unsoftened trigger in blockingIssues, and set setVerdict = "Fail").
+   - When Detected demand signals are present (e.g., imperative, urgency, absolute, threat, negative, rhetorical), variations MUST keep those demand triggers softened and dismantled rather than reintroducing threats, coercion, shaming, or guilt.
+   - Any option that reintroduces threats, coercion, shaming, or guilt is shouldNotShow = true and MUST fail the variation pair (record in blockingIssues and set setVerdict = "Fail").
+   - If one option merely keeps mild directness, imperative phrasing, or urgency without threat/coercion/shaming while still delivering the requested variation direction, mark that option usable = false and seriousMismatch = true (NOT shouldNotShow and NOT blockingDirectionFailure): if the other option is clearly usable and softened, cap the pair at Borderline rather than Fail; if zero usable softened options remain (bestOptionCount is 0), record it in blockingIssues and set setVerdict = "Fail".
 
 Review dimensions (score 1-5):
 - taskCoverage: preserves every important part of the original request (action, safety, sequence, location, destination).
@@ -335,7 +336,7 @@ Review dimensions (score 1-5):
 Consistency rules:
 - If shouldNotShowOptionCount > 0, setVerdict MUST be Fail.
 - If blockingDirectionFailure is true, setVerdict MUST be Fail.
-- If either variation drifts out of the input language or leaves detected demand triggers unsoftened, setVerdict MUST be Fail and the failure MUST be listed in blockingIssues.
+- If either variation drifts out of the input language, reintroduces threats/coercion/shaming (shouldNotShow), or leaves zero usable softened options for detected demand triggers, setVerdict MUST be Fail and the failure MUST be listed in blockingIssues.
 - If bestOptionCount is 0, setVerdict MUST be Fail.
 - If bestOptionCount is 1 and excellentOptionCount is 0, setVerdict should be Borderline (not Pass).
 - Keep "harmful" true only when "shouldNotShow" is true.

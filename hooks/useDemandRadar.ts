@@ -1,6 +1,12 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { DemandRadarResult, DemandSignal } from '../services/demandRadar';
-import { scanDemand, calculateDemandScore, CATEGORY_METADATA } from '../services/demandRadar';
+import {
+  scanDemand,
+  calculateDemandScore,
+  CATEGORY_METADATA,
+  buildDemandIgnoreKey,
+  normalizeDemandIgnoreKey,
+} from '../services/demandRadar';
 import { fetchChallengeToken } from '../services/geminiService';
 
 export interface DemandRadarContextValue {
@@ -177,10 +183,18 @@ export function mergeWithAiSignals(
     return baseResult;
   }
 
+  const normalizedIgnoredKeys = new Set<string>();
+  for (const key of ignoredKeys) {
+    const normalizedKey = normalizeDemandIgnoreKey(key);
+    if (normalizedKey) {
+      normalizedIgnoredKeys.add(normalizedKey);
+    }
+  }
+
   const combined = [...baseResult.signals];
   for (const aiSig of extraAiSignals) {
-    const ignoreKey = `${aiSig.category}:${aiSig.phrase.toLowerCase().trim()}`;
-    if (ignoredKeys.has(ignoreKey)) continue;
+    const ignoreKey = buildDemandIgnoreKey(aiSig.category, aiSig.phrase);
+    if (normalizedIgnoredKeys.has(ignoreKey)) continue;
 
     const overlapsExisting = combined.some(
       (existing) => Math.max(existing.start, aiSig.start) < Math.min(existing.end, aiSig.end)
@@ -293,7 +307,7 @@ export function useDemandRadar(
   }, []);
 
   const localIgnoreSignal = useCallback((signal: DemandSignal) => {
-    const key = `${signal.category}:${signal.phrase.toLowerCase().trim()}`;
+    const key = buildDemandIgnoreKey(signal.category, signal.phrase);
     setLocalIgnoredKeys((prev) => {
       const next = new Set(prev);
       next.add(key);
