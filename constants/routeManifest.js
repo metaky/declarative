@@ -114,7 +114,7 @@ export const ROUTE_PATHS = ROUTES.map((route) => route.path);
 
 export const ROUTES_BY_ID = Object.fromEntries(ROUTES.map((route) => [route.id, route]));
 
-export const ROUTES_BY_PATH = Object.fromEntries(ROUTES.map((route) => [route.path, route]));
+const ROUTES_BY_PATH = Object.fromEntries(ROUTES.map((route) => [route.path, route]));
 
 export const LEGACY_HASH_REDIRECTS = {
   '#/': '/',

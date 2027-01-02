@@ -24,7 +24,7 @@ const ROUTE_DISPLAY_NAMES = Object.freeze({
   terms: 'Terms of Service',
 });
 
-export const RELATED_COMMUNITY_TOOLS = Object.freeze([
+const RELATED_COMMUNITY_TOOLS = Object.freeze([
   {
     name: 'PDA Your IEP Assistant',
     url: 'https://pdayouriep.org/',
@@ -42,7 +42,7 @@ export const RELATED_COMMUNITY_TOOLS = Object.freeze([
 const DEFAULT_TONE_FALLBACK_DESCRIPTION =
   'Balanced, warm, everyday declarative phrasing that shares information without placing a direct demand.';
 
-export const TRANSLATOR_TONES = Object.freeze(
+const TRANSLATOR_TONES = Object.freeze(
   TONE_DEFINITIONS.map((tone) =>
     Object.freeze({
       name: tone.name,

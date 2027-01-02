@@ -30,25 +30,25 @@ import {
   type DemandRadarContextValue,
 } from './useDemandRadar';
 
-export const DEFAULT_LOADING_MESSAGE = 'Forming recommendations. This only takes a few seconds...';
+const DEFAULT_LOADING_MESSAGE = 'Forming recommendations. This only takes a few seconds...';
 
-export interface ActiveTranslateRequest {
+interface ActiveTranslateRequest {
   requestId: number;
 }
 
-export interface ActiveMoreIdeasRequest {
+interface ActiveMoreIdeasRequest {
   controller: AbortController | null;
   requestId: number;
 }
 
-export interface TranslatorPrefillOptions {
+interface TranslatorPrefillOptions {
   inputValue: string;
   tone?: ToneName;
   interest?: string;
   useFewerWords?: boolean;
 }
 
-export interface NormalizedTranslatorPrefill {
+interface NormalizedTranslatorPrefill {
   inputValue: string;
   tone: string;
   interest: string;
@@ -70,8 +70,6 @@ export function normalizeTranslatorPrefill(
     useFewerWords: Boolean(options.useFewerWords),
   };
 }
-
-export type { ActiveVariationRequest };
 
 export interface ResetWorkspaceOptions {
   preservePreferences?: boolean;
@@ -115,7 +113,7 @@ export interface TranslatorStateContextValue {
   resetWorkspace: (options?: ResetWorkspaceOptions) => void;
 }
 
-export const TranslatorStateContext = createContext<TranslatorStateContextValue | null>(null);
+const TranslatorStateContext = createContext<TranslatorStateContextValue | null>(null);
 
 function useCreateTranslatorStore(enableSessionStorage: boolean) {
   const [inputValue, setInputValue] = useState('');

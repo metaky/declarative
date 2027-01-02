@@ -23,7 +23,7 @@ export interface HistoryItem {
   variations?: VariationHistoryMap;
 }
 
-export interface VariationHistoryUpdate {
+interface VariationHistoryUpdate {
   sourceTranslationId: string;
   variationKind: VariationKind;
   translations: Translation[];

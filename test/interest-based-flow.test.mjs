@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +10,7 @@ import { createServer } from 'vite';
 
 import { createGeminiTranslationHandler } from '../services/geminiTranslationHandler.js';
 import { buildTranslationPrompt, buildVariationPrompt, getToneInstruction } from '../services/translationPrompt.js';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,15 +50,6 @@ async function loadRecentInterestsModule() {
   } finally {
     await vite.close();
   }
-}
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => (error ? reject(error) : resolve())));
-  return port;
 }
 
 function postJson(port, body, forwardedFor) {

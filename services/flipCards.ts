@@ -218,7 +218,7 @@ export function getFlipCardCategories(cards: FlipCardData[]): FlipCardCategoryCh
 /**
  * Filters cards by category ('All' returns all cards).
  */
-export function filterFlipCards(cards: FlipCardData[], category: string): FlipCardData[] {
+function filterFlipCards(cards: FlipCardData[], category: string): FlipCardData[] {
   if (!category || category === ALL_FLIP_CATEGORIES) {
     return cards;
   }
@@ -229,7 +229,7 @@ export function filterFlipCards(cards: FlipCardData[], category: string): FlipCa
  * Fisher-Yates shuffle returning a new reordered array.
  * Guarantees order changes when there are 2+ distinct cards.
  */
-export function shuffleFlipCards(
+function shuffleFlipCards(
   cards: FlipCardData[],
   rng: () => number = Math.random
 ): FlipCardData[] {

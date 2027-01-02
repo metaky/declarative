@@ -1,11 +1,11 @@
 export const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
-export interface ServiceWorkerRegistrationLike {
+interface ServiceWorkerRegistrationLike {
   update(): Promise<unknown>;
   unregister(): Promise<boolean>;
 }
 
-export interface ServiceWorkerContainerLike {
+interface ServiceWorkerContainerLike {
   register(
     scriptURL: string,
     options?: RegistrationOptions
@@ -13,12 +13,12 @@ export interface ServiceWorkerContainerLike {
   getRegistrations(): Promise<readonly ServiceWorkerRegistrationLike[]>;
 }
 
-export interface WindowLike {
+interface WindowLike {
   addEventListener(type: string, listener: () => void, options?: AddEventListenerOptions): void;
   removeEventListener?(type: string, listener: () => void): void;
 }
 
-export interface DocumentLike {
+interface DocumentLike {
   readyState: string;
   visibilityState: string;
   addEventListener(type: string, listener: () => void): void;

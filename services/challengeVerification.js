@@ -1,5 +1,5 @@
 export const CHALLENGE_KEY_PREFIX = 'declarative:challenge:';
-export const MAX_CHALLENGE_ID_LENGTH = 64;
+const MAX_CHALLENGE_ID_LENGTH = 64;
 
 /**
  * Verifies and atomically consumes a one-time Redis challenge token from `x-challenge-id`.

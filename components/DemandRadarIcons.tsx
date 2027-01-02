@@ -13,20 +13,20 @@ export const RadarPulseIcon: React.FC<IconProps> = ({ className = 'w-5 h-5' }) =
   </svg>
 );
 
-export const ImperativeIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const ImperativeIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
   </svg>
 );
 
-export const UrgencyIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const UrgencyIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="10" />
     <polyline points="12 6 12 12 16 14" />
   </svg>
 );
 
-export const AbsoluteIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const AbsoluteIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
     <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
@@ -36,7 +36,7 @@ export const AbsoluteIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => 
   </svg>
 );
 
-export const ThreatIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const ThreatIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
     <line x1="12" y1="8" x2="12" y2="12" />
@@ -44,14 +44,14 @@ export const ThreatIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   </svg>
 );
 
-export const NegativeFramingIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const NegativeFramingIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="10" />
     <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
   </svg>
 );
 
-export const RhetoricalIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+const RhetoricalIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="10" />
     <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />

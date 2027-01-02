@@ -15,7 +15,7 @@ export const CORE_SHELL_URLS = [
   '/apple-touch-icon.png',
 ];
 
-export const STALE_WHILE_REVALIDATE_PATHS = [
+const STALE_WHILE_REVALIDATE_PATHS = [
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
