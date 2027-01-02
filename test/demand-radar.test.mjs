@@ -2390,3 +2390,30 @@ test('Demand Radar handler - Skips generateContent, writeCache, and response wri
   assert.equal(redis.calls.set.length, 0);
   assert.equal(closeListeners.size, 0);
 });
+
+test('Demand Radar system instruction requires coaching notes to be written in English', async () => {
+  let capturedSystemInstruction = '';
+  const handler = createGeminiDemandRadarHandler({
+    geminiApiKey: 'test-key',
+    geminiModelConfig: DEFAULT_MODEL_CONFIG,
+    isDevChallengeBypassEnabled: true,
+    timeoutMs: 5_000,
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async (params) => {
+          capturedSystemInstruction = params?.config?.systemInstruction ?? '';
+          return { text: '[]' };
+        },
+      },
+    }),
+  });
+
+  const res = createMockRes();
+  await handler(
+    { body: { text: 'It would be nice if the dishes were done before dinner' }, ip: '127.0.0.1' },
+    res
+  );
+
+  assert.match(capturedSystemInstruction, /Write every "note" in English\./);
+});
+

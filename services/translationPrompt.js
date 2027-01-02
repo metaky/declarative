@@ -1,4 +1,8 @@
-import { isNonEnglishText } from './languageGuard.js';
+import {
+    classifyInputLanguage,
+    isNonEnglishText,
+    resolveExpectedOutputLanguage,
+} from './languageGuard.js';
 
 export const systemInstruction = `You are an AI assistant named "Declarative," designed as a co-regulation tool for parents and caregivers of children with a Pathological Demand Avoidance (PDA) profile. Your primary job is to turn caregiver demands into real, sayable, low-pressure language.
 
@@ -20,7 +24,7 @@ Questions are allowed when they feel natural and useful. Use them as one strateg
 Avoid overusing environment-first phrasing. "The floor is for walking" style captions often sound like rules. Use environment observations only when they feel natural and useful.
 
 Hard requirements:
-- Language preservation: Always respond in the exact same language as the caregiver's input statement, using natural everyday caregiver idioms in that language. Never translate into English unless the input is in English.
+- Language: Always respond in natural, everyday English by default. Only respond in another language when the caregiver's input statement is unmistakably written in that language; in that case, respond strictly in the exact same language as the caregiver's input statement using natural everyday caregiver idioms in that language, and never switch to an unrelated third language.
 - Multi-step requests must keep the important steps together.
 - Safety or speed prompts must keep a concrete safer alternative, such as walking inside or running outside, without threat language.
 - Cleanup or put-away prompts must keep the destination.
@@ -374,7 +378,13 @@ export function buildTranslationPrompt({
         .map(truncateVerbatimTranslation);
     const isFollowUp = recentVerbatimTranslations.length > 0;
     const isInterestBasedFollowUp = isFollowUp && tone === 'Interest Based' && Boolean(trimmedInterest);
-    const isNonEnglishInput = isNonEnglishText(text);
+    const inputLanguage = classifyInputLanguage(text);
+    const isNonEnglishInput = inputLanguage === 'non-english';
+    const languageInstruction = inputLanguage === 'english'
+        ? 'Write every suggestion in natural, everyday English.'
+        : inputLanguage === 'non-english'
+            ? "Write every suggestion in the exact same language as the caregiver's input statement, using natural everyday idioms in that language. Do not switch to English or any other language."
+            : "Write every suggestion in natural, everyday English unless the caregiver's input statement is unmistakably written in another language, in which case respond in the exact same language as the caregiver's input statement.";
 
     const toneInstruction = getToneInstruction(tone, trimmedInterest, { isFollowUp, isNonEnglish: isNonEnglishInput });
     const contextInstruction = buildContextInstruction(text, tone, trimmedInterest, { isNonEnglish: isNonEnglishInput });
@@ -389,10 +399,16 @@ export function buildTranslationPrompt({
     const followUpOpeningNote = followUpCoverage.openingPatterns.length > 0
         ? ` Used openings: ${followUpCoverage.openingPatterns.join('; ')}.`
         : '';
+    const followUpCount = isInterestBasedFollowUp ? '4' : '3-4';
+    const followUpWriteLine = inputLanguage === 'english'
+        ? `Write ${followUpCount} genuinely new alternatives in natural, everyday English.`
+        : inputLanguage === 'non-english'
+            ? `Write ${followUpCount} genuinely new alternatives in the exact same language as the caregiver's input statement.`
+            : `Write ${followUpCount} genuinely new alternatives in natural, everyday English unless the caregiver's input statement is unmistakably written in another language.`;
     const followUpInstruction = isFollowUp
         ? followUpCoverage.isNonEnglish
-            ? `\nAlready shown suggestions (do not repeat, closely reword, or reuse the opening phrases of any of these):\n${verbatimList}\n${followUpOpeningNote.trim()}${followUpOpeningNote ? ' ' : ''}Write ${isInterestBasedFollowUp ? '4' : '3-4'} genuinely new alternatives in the exact same language as the caregiver's input statement. Treat those earlier suggestions, openings, and sentence shapes as used. Start each suggestion differently from the earlier set, explore fresh angles, and avoid stock frames or recycled sentence skeletons.`
-            : `\nAlready shown suggestions (do not repeat, closely reword, or reuse the opening phrases of any of these):\n${verbatimList}\nCovered angles: ${followUpCoverage.usedAngles}. Used openings: ${followUpCoverage.openingPatterns.join('; ')}. Underused angles to lean on next: ${followUpCoverage.underusedAngles}. Write ${isInterestBasedFollowUp ? '4' : '3-4'} genuinely new alternatives. Treat those earlier suggestions, angles, openings, and sentence shapes as used. Favor the underused angles first, start each suggestion differently from the earlier set, and avoid stock frames or recycled sentence skeletons.`
+            ? `\nAlready shown suggestions (do not repeat, closely reword, or reuse the opening phrases of any of these):\n${verbatimList}\n${followUpOpeningNote.trim()}${followUpOpeningNote ? ' ' : ''}${followUpWriteLine} Treat those earlier suggestions, openings, and sentence shapes as used. Start each suggestion differently from the earlier set, explore fresh angles, and avoid stock frames or recycled sentence skeletons.`
+            : `\nAlready shown suggestions (do not repeat, closely reword, or reuse the opening phrases of any of these):\n${verbatimList}\nCovered angles: ${followUpCoverage.usedAngles}. Used openings: ${followUpCoverage.openingPatterns.join('; ')}. Underused angles to lean on next: ${followUpCoverage.underusedAngles}. ${followUpWriteLine} Treat those earlier suggestions, angles, openings, and sentence shapes as used. Favor the underused angles first, start each suggestion differently from the earlier set, and avoid stock frames or recycled sentence skeletons.`
         : '';
 
     const demandInstruction = Array.isArray(demandSignals) && demandSignals.length > 0
@@ -403,7 +419,7 @@ export function buildTranslationPrompt({
         ? 'return 4 distinct interest-grounded suggestions when possible to leave deduplication margin against earlier rounds'
         : 'prefer returning exactly 3 strong suggestions over adding a fourth weak filler suggestion';
 
-    return `Rewrite into 3-4 declarative alternatives that preserve full meaning while reducing pressure: "${text}". Address all parts. Write every suggestion in the exact same language as the caregiver's input statement, using natural everyday idioms in that language.${contextInstruction} Tone: ${toneInstruction}${lengthInstruction}${demandInstruction}
+    return `Rewrite into 3-4 declarative alternatives that preserve full meaning while reducing pressure: "${text}". Address all parts. ${languageInstruction}${contextInstruction} Tone: ${toneInstruction}${lengthInstruction}${demandInstruction}
 
 Privately draft more candidates than you need, then return only the best 3-4. Keep the winners varied. A winning set should include at least 1-2 options a real caregiver could use immediately. Reject candidates that sound like rules, vague captions, hidden commands, gimmicks, emotional pressure, generic AI phrasing, or tone-mismatched filler. If the tone is Interest Based and an interest was entered, ${interestCountGuidance}, reject every candidate that does not use the interest or a recognizable element from it in a way that logically connects to the task, and reject candidates that incorporate the interest by falsely renaming the real task objects. Return only the JSON array.${followUpInstruction}`;
 }
@@ -417,7 +433,13 @@ export function buildVariationPrompt({
     useFewerWords,
     demandSignals = [],
 }) {
-    const isNonEnglishInput = isNonEnglishText(text) || isNonEnglishText(sourceTranslation);
+    const expectedLanguage = resolveExpectedOutputLanguage({ mode: 'variation', text, sourceTranslation });
+    const isNonEnglishInput = expectedLanguage === 'non-english';
+    const variationLanguageRequirement = expectedLanguage === 'english'
+        ? '- Write both rewrites in natural, everyday English.'
+        : expectedLanguage === 'non-english'
+            ? '- Write both rewrites in the exact same language as the original caregiver request and selected source suggestion, using natural everyday idioms in that language.'
+            : '- Write both rewrites in natural, everyday English unless the original caregiver request is unmistakably written in another language (in which case write in the exact same language as the original caregiver request and selected source suggestion).';
     const toneInstruction = getToneInstruction(tone, interest, { isNonEnglish: isNonEnglishInput });
     const contextInstruction = buildContextInstruction(text, tone, interest, { isNonEnglish: isNonEnglishInput });
 
@@ -446,5 +468,15 @@ export function buildVariationPrompt({
         ? `\nDetected demand patterns: ${demandSignals.join(', ')}. Specifically soften and dismantle these demand triggers (e.g. replace urgency with autonomy, shift imperatives to shared wonderings or factual setup, and eliminate threats).`
         : '';
 
-    return `Refine one existing declarative suggestion into exactly 2 new declarative rewrites.\n\nOriginal caregiver request: "${text}"${contextInstruction}\nSelected source suggestion: "${sourceTranslation}"\nBaseline tone context: ${toneInstruction}\n\n${variationInstructions[variationKind] || variationInstructions.similar}\n${shiftPriorityNote}\n${lengthInstruction}${demandInstruction}\n\nRequirements:\n- Write both rewrites in the exact same language as the original caregiver request and selected source suggestion, using natural everyday idioms in that language.\n- Preserve the full practical meaning of the original request (action, sequence, safety, and destination when present).\n- Make the shift in style ("${variationKind.replace(/_/g, ' ')}") distinct and unmistakable when compared to the source suggestion.\n- Make the 2 rewrites meaningfully different from each other in opening words and sentence structure, not just tiny wording swaps.\n- Keep both rewrites authentic, grounded, and usable by a real caregiver in the moment.\n- If the tone is Interest Based and an interest was entered, both rewrites must meaningfully incorporate that interest in connection with the task.\n- Do not drop important parts of the request.\n- Do not use commands, threats, guilt, or manipulation.\n- Do not return near-duplicates of the source suggestion.\n\nReturn only the valid JSON array.`;
+    return `Refine one existing declarative suggestion into exactly 2 new declarative rewrites.\n\nOriginal caregiver request: "${text}"${contextInstruction}\nSelected source suggestion: "${sourceTranslation}"\nBaseline tone context: ${toneInstruction}\n\n${variationInstructions[variationKind] || variationInstructions.similar}\n${shiftPriorityNote}\n${lengthInstruction}${demandInstruction}\n\nRequirements:\n${variationLanguageRequirement}\n- Preserve the full practical meaning of the original request (action, sequence, safety, and destination when present).\n- Make the shift in style ("${variationKind.replace(/_/g, ' ')}") distinct and unmistakable when compared to the source suggestion.\n- Make the 2 rewrites meaningfully different from each other in opening words and sentence structure, not just tiny wording swaps.\n- Keep both rewrites authentic, grounded, and usable by a real caregiver in the moment.\n- If the tone is Interest Based and an interest was entered, both rewrites must meaningfully incorporate that interest in connection with the task.\n- Do not drop important parts of the request.\n- Do not use commands, threats, guilt, or manipulation.\n- Do not return near-duplicates of the source suggestion.\n\nReturn only the valid JSON array.`;
+}
+
+export function buildLanguageCorrectionPrompt(basePrompt, { expectedLanguage, text = '' } = {}) {
+    if (expectedLanguage === 'english') {
+        return `${basePrompt}\n\nIMPORTANT: Your previous draft was not in English. Rewrite every suggestion in the JSON array strictly in natural, everyday English. Do not use any other language.`;
+    }
+    if (expectedLanguage === 'non-english') {
+        return `${basePrompt}\n\nIMPORTANT: Your previous draft drifted out of the caregiver's input language. Rewrite every suggestion in the JSON array strictly in the exact same language as "${text}". Do not switch to English or another language.`;
+    }
+    return `${basePrompt}\n\nIMPORTANT: Your previous draft switched scripts or languages unexpectedly. Rewrite every suggestion in the JSON array in natural, everyday English unless "${text}" is unmistakably written in another language, in which case match its exact language.`;
 }

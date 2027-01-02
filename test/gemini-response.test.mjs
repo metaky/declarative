@@ -735,3 +735,62 @@ test('buildTranslationPrompt tolerates non-array existingTranslations and whites
   assert.doesNotMatch(followUpPrompt, /Write 4 genuinely new alternatives/);
 });
 
+test('validateGeminiResponse rejects language mismatches without leaking suggestions and allows foreign interests', () => {
+  const spanishForEnglish = validateGeminiResponse({
+    mode: 'translate',
+    expectedLanguage: 'english',
+    inputText: 'Get your backpack and get your shoes on so we can get ready for school',
+    interest: 'Dinosaurs',
+    responseText: JSON.stringify([
+      { translation: 'La mochila y los zapatos están listos para la escuela.' },
+      { translation: 'Los dinosaurios tienen sus mochilas esperando.' },
+      { translation: 'Pasos de dinosaurio hacia los zapatos.' },
+    ]),
+  });
+  assert.equal(spanishForEnglish.ok, false);
+  assert.equal(spanishForEnglish.code, 'language_mismatch');
+  assert.equal(spanishForEnglish.suggestions, undefined);
+
+  const englishWithForeignInterest = validateGeminiResponse({
+    mode: 'translate',
+    expectedLanguage: 'english',
+    inputText: 'Get your backpack and shoes on for school',
+    interest: 'Pokémon',
+    responseText: JSON.stringify([
+      { translation: 'Your backpack and shoes are lined up for a Pokémon morning route to school.' },
+      { translation: 'I wonder if Pokémon shoes or the backpack go first before school.' },
+      { translation: 'Shoes and backpack are waiting by the door before heading out for school.' },
+    ]),
+  });
+  assert.equal(englishWithForeignInterest.ok, true);
+  assert.equal(englishWithForeignInterest.code, 'success');
+  assert.equal(englishWithForeignInterest.suggestions.length, 3);
+
+  const englishWithLaLigaInterest = validateGeminiResponse({
+    mode: 'translate',
+    expectedLanguage: 'english',
+    inputText: 'Get ready for school',
+    interest: 'La Liga',
+    responseText: JSON.stringify([
+      { translation: 'The morning is like a La Liga kickoff—shoes and backpack are waiting by the door.' },
+      { translation: 'La Liga warm-up energy fits getting ready for school.' },
+      { translation: 'Backpack and shoes are ready whenever the La Liga countdown begins.' },
+    ]),
+  });
+  assert.equal(englishWithLaLigaInterest.ok, true);
+  assert.equal(englishWithLaLigaInterest.code, 'success');
+
+  const englishDriftForDutch = validateGeminiResponse({
+    mode: 'translate',
+    expectedLanguage: 'non-english',
+    inputText: 'Doe je schoenen aan',
+    responseText: JSON.stringify([
+      { translation: 'Your shoes are waiting right by the front door.' },
+      { translation: 'The shoes are ready whenever you want to head out.' },
+      { translation: 'I wonder if the shoes feel comfortable today.' },
+    ]),
+  });
+  assert.equal(englishDriftForDutch.ok, false);
+  assert.equal(englishDriftForDutch.code, 'language_mismatch');
+  assert.equal(englishDriftForDutch.suggestions, undefined);
+});
