@@ -51,6 +51,7 @@ export function requestHttp(port, pathnameOrOptions, headers = {}, method = 'GET
       (res) => {
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
+        res.on('error', reject);
         res.on('end', () => {
           const buffer = Buffer.concat(chunks);
           resolve({
@@ -77,16 +78,17 @@ export async function startMockServer(options = {}) {
     cwd = ROOT_DIR,
     port: requestedPort,
   } = options;
-  const port = requestedPort ?? (await findAvailablePort());
+  const port =
+    requestedPort ?? (env.PORT !== undefined ? Number(env.PORT) : await findAvailablePort());
   const child = spawn(process.execPath, ['server.js'], {
     cwd,
     env: {
       ...process.env,
-      PORT: String(port),
       NODE_ENV: 'development',
       DEV_USE_MOCK_TRANSLATIONS: 'true',
       DEV_BYPASS_CHALLENGE: 'true',
       ...env,
+      PORT: String(port),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -95,23 +97,29 @@ export async function startMockServer(options = {}) {
   child.stderr.on('data', (chunk) => { output += chunk; });
 
   await new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timeout);
+      child.stdout.off('data', onStdout);
+      child.off('exit', onExit);
+      child.off('error', onError);
+    };
     const onStdout = () => {
       if (output.includes(`Server listening on port ${port}`)) {
-        clearTimeout(timeout);
-        child.stdout.off('data', onStdout);
-        child.off('exit', onExit);
+        cleanup();
         resolve();
       }
     };
-    const onExit = (exitCode) => {
-      clearTimeout(timeout);
-      child.stdout.off('data', onStdout);
-      reject(new Error(`mock server exited before accepting traffic (${exitCode}): ${output}`));
+    const onExit = (exitCode, signal) => {
+      cleanup();
+      reject(new Error(`mock server exited before accepting traffic (${exitCode ?? signal}): ${output}`));
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(new Error(`mock server failed to spawn: ${error.message}`));
     };
     const timeout = setTimeout(() => {
-      child.stdout.off('data', onStdout);
-      child.off('exit', onExit);
-      if (child.exitCode === null) {
+      cleanup();
+      if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGTERM');
       }
       reject(new Error(`mock server did not start within ${timeoutMs}ms: ${output}`));
@@ -119,13 +127,14 @@ export async function startMockServer(options = {}) {
 
     child.stdout.on('data', onStdout);
     child.once('exit', onExit);
+    child.once('error', onError);
   });
 
   return { child, port };
 }
 
 export async function stopServer(child) {
-  if (child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const stopped = once(child, 'exit');
   child.kill('SIGTERM');
   await stopped;
