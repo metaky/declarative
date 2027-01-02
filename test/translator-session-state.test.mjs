@@ -588,16 +588,20 @@ test('useTranslatorState hydrates and persists previousSubmission alongside work
   assert.match(saveBlock[0], /\bpreviousSubmission,/);
 });
 
-test('resetWorkspace aborts active requests, clears all 12 persisted fields, Demand Radar caches, and sessionStorage without touching localStorage', async () => {
+test('resetWorkspace supports both full and preference-preserving resets without touching localStorage', async () => {
   const providerSource = await fs.readFile(
     path.join(ROOT_DIR, 'hooks/useTranslatorState.tsx'),
     'utf8'
   );
 
-  assert.match(providerSource, /resetWorkspace:\s*\(\)\s*=>\s*void;/);
+  assert.match(providerSource, /export interface ResetWorkspaceOptions \{\s*preservePreferences\?: boolean;\s*\}/);
+  assert.match(providerSource, /resetWorkspace:\s*\(options\?: ResetWorkspaceOptions\)\s*=>\s*void;/);
   const fnMatch = providerSource.match(/const resetWorkspace = useCallback\(([\s\S]*?)\n  \}, \[enableSessionStorage\]\);/);
   assert.ok(fnMatch, 'Expected resetWorkspace useCallback in hooks/useTranslatorState.tsx');
   const body = fnMatch[1];
+
+  // Reads preservePreferences option
+  assert.match(body, /const preservePreferences = Boolean\(options\?\.preservePreferences\);/);
 
   // Aborts in-flight requests and increments translate request ID
   assert.match(body, /activeMoreIdeasRequestRef\.current\.controller\?\.abort\(\)/);
@@ -605,13 +609,10 @@ test('resetWorkspace aborts active requests, clears all 12 persisted fields, Dem
   assert.match(body, /createIdleVariationRequest\(/);
   assert.match(body, /activeTranslateRequestRef\.current\.requestId \+= 1/);
 
-  // Clears all 12 persisted workspace fields
+  // Always clears statement, results, run snapshot, variations, and Demand Radar state
   assert.match(body, /setInputValue\(''\)/);
   assert.match(body, /translationsRef\.current = \[\]/);
   assert.match(body, /setTranslations\(\[\]\)/);
-  assert.match(body, /setTone\(TONE_DEFINITIONS\[0\]\.name\)/);
-  assert.match(body, /setInterest\(''\)/);
-  assert.match(body, /setUseFewerWords\(false\)/);
   assert.match(body, /activeRunIdRef\.current = null/);
   assert.match(body, /setActiveRunSnapshot\(null\)/);
   assert.match(body, /setPreviousSubmission\(null\)/);
@@ -621,6 +622,16 @@ test('resetWorkspace aborts active requests, clears all 12 persisted fields, Dem
   assert.match(body, /setIgnoredKeys\(new Set\(\)\)/);
   assert.match(body, /setAiSignalsByText\(\{\}\)/);
 
+  // Only resets preferences and clears sessionStorage outright when preservePreferences is false
+  assert.match(
+    body,
+    /if \(!preservePreferences\) \{\s*setTone\(TONE_DEFINITIONS\[0\]\.name\);\s*setInterest\(''\);\s*setUseFewerWords\(false\);\s*\}/
+  );
+  assert.match(
+    body,
+    /if \(enableSessionStorage && !preservePreferences\) \{\s*clearTranslatorSessionState\(\);\s*\}/
+  );
+
   // Clears transient state and Demand Radar caches
   assert.match(body, /setError\(null\)/);
   assert.match(body, /setIsLoading\(false\)/);
@@ -628,9 +639,56 @@ test('resetWorkspace aborts active requests, clears all 12 persisted fields, Dem
   assert.match(body, /setInFlightTexts\(new Set\(\)\)/);
   assert.match(body, /analyzerRef\.current\.sessionCache\.clear\(\)/);
 
-  // Clears sessionStorage and never touches localStorage or unrelated preferences
-  assert.match(body, /clearTranslatorSessionState\(\)/);
+  // Never touches localStorage or unrelated preferences
   assert.doesNotMatch(body, /clearHistoryEntries|translationHistory|localStorage|onboarding|donation|opt_out/);
+});
+
+test('sessionStorage persistence after a preference-preserving reset restores preferences without resurrecting cleared results', async () => {
+  await withViteSsr(async (vite) => {
+    const storageMod = await vite.ssrLoadModule('/services/translatorSessionStorage.ts');
+    const mockStorage = createMemoryStorage();
+
+    await withMockSessionStorage(mockStorage, async () => {
+      // Initial active run with custom preferences
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        inputValue: 'Brush your teeth right now',
+        translations: [{ id: 't-1', translation: 'The toothbrushes are waiting in the bathroom.' }],
+        tone: 'Interest Based',
+        interest: 'Minecraft',
+        useFewerWords: true,
+        activeRunSnapshot: {
+          runId: 'run-pref',
+          imperativeText: 'Brush your teeth right now',
+          tone: 'Interest Based',
+          interest: 'Minecraft',
+          useFewerWords: true,
+          demandSignals: ['imperative', 'urgency'],
+        },
+        submittedRadarText: 'Brush your teeth right now',
+      });
+
+      // Simulate state persisted after resetWorkspace({ preservePreferences: true })
+      storageMod.saveTranslatorSessionState({
+        ...storageMod.createDefaultTranslatorSessionState(),
+        tone: 'Interest Based',
+        interest: 'Minecraft',
+        useFewerWords: true,
+      });
+
+      const reloaded = storageMod.loadTranslatorSessionState();
+      assert.ok(reloaded, 'Expected preserved preferences to remain in sessionStorage');
+      assert.equal(reloaded.tone, 'Interest Based');
+      assert.equal(reloaded.interest, 'Minecraft');
+      assert.equal(reloaded.useFewerWords, true);
+      assert.equal(reloaded.inputValue, '');
+      assert.deepEqual(reloaded.translations, []);
+      assert.equal(reloaded.activeRunSnapshot, null);
+      assert.equal(reloaded.submittedRadarText, '');
+      assert.deepEqual(reloaded.variationCache, {});
+      assert.deepEqual(reloaded.variationStates, {});
+    });
+  });
 });
 
 test('clearTranslatorSessionState followed by default state persistence never re-writes an empty payload to sessionStorage', async () => {
@@ -681,23 +739,40 @@ test('clearTranslatorSessionState followed by default state persistence never re
   });
 });
 
-test('Translator wires Start fresh controls and aligns Clear History with resetWorkspace', async () => {
+test('Translator wires New statement, Reset settings, 44x44px clear buttons, actionable cleared-statement banner, and full Clear History reset', async () => {
   const translatorSource = await fs.readFile(
     path.join(ROOT_DIR, 'components/Translator.tsx'),
     'utf8'
   );
 
-  // Start fresh appears in both the tone header row and stale-results banner
-  const startFreshMatches = translatorSource.match(/Start fresh/g) || [];
-  assert.ok(startFreshMatches.length >= 2, `Expected at least 2 Start fresh controls, found ${startFreshMatches.length}`);
+  // Start fresh is replaced by New statement, Reset settings, and Clear results
+  assert.doesNotMatch(translatorSource, /Start fresh/);
+  assert.match(translatorSource, /<span>New statement<\/span>/);
+  assert.match(translatorSource, /Reset settings/);
 
-  // handleResetWorkspace calls resetWorkspace and focuses statement textarea
-  const resetHandlerMatch = translatorSource.match(/const handleResetWorkspace = useCallback\(([\s\S]*?)\n  \}, \[announcePolite, resetWorkspace\]\);/);
-  assert.ok(resetHandlerMatch, 'Expected handleResetWorkspace callback in components/Translator.tsx');
-  assert.match(resetHandlerMatch[1], /resetWorkspace\(\);/);
-  assert.match(resetHandlerMatch[1], /demandInputRef\.current\?\.focus\(\);/);
+  // handleNewStatement calls resetWorkspace({ preservePreferences: true }), announces, and focuses statement textarea
+  const newStatementMatch = translatorSource.match(/const handleNewStatement = useCallback\(([\s\S]*?)\n  \}, \[announcePolite, resetWorkspace\]\);/);
+  assert.ok(newStatementMatch, 'Expected handleNewStatement callback in components/Translator.tsx');
+  assert.match(newStatementMatch[1], /resetWorkspace\(\{ preservePreferences: true \}\);/);
+  assert.match(newStatementMatch[1], /announcePolite\('Statement and ideas cleared\. Preferences kept\.'\);/);
+  assert.match(newStatementMatch[1], /demandInputRef\.current\?\.focus\(\);/);
 
-  // handleConfirmClearHistory calls resetWorkspace alongside onClearHistory
+  // handleResetSettings resets tone, interest, and useFewerWords without clearing history
+  const resetSettingsMatch = translatorSource.match(/const handleResetSettings = useCallback\(([\s\S]*?)\n  \}, \[announcePolite, setInterest, setTone, setUseFewerWords\]\);/);
+  assert.ok(resetSettingsMatch, 'Expected handleResetSettings callback in components/Translator.tsx');
+  assert.match(resetSettingsMatch[1], /setTone\(TONE_OPTIONS\[0\]\.name\);/);
+  assert.match(resetSettingsMatch[1], /setInterest\(''\);/);
+  assert.match(resetSettingsMatch[1], /setUseFewerWords\(false\);/);
+
+  // Both Clear statement and Clear interest buttons use at least 44x44px touch targets (h-11 w-11)
+  assert.match(translatorSource, /aria-label="Clear statement"[\s\S]*?className="[^"]*\bh-11 w-11\b[^"]*"/);
+  assert.match(translatorSource, /aria-label="Clear interest"[\s\S]*?className="[^"]*\bh-11 w-11\b[^"]*"/);
+
+  // Stale banner hides disabled Update ideas when statement is cleared and offers Focus statement, Restore statement, and Clear results
+  assert.match(translatorSource, /const isStatementCleared = !inputValue\.trim\(\);/);
+  assert.match(translatorSource, /\{isStatementCleared \? \([\s\S]*?Focus statement[\s\S]*?Restore statement[\s\S]*?Clear results[\s\S]*?\) : \(/);
+
+  // handleConfirmClearHistory still calls full resetWorkspace() alongside onClearHistory
   const clearHistoryMatch = translatorSource.match(/const handleConfirmClearHistory = \(\) => \{([\s\S]*?)\n  \};/);
   assert.ok(clearHistoryMatch, 'Expected handleConfirmClearHistory in components/Translator.tsx');
   assert.match(clearHistoryMatch[1], /onClearHistory\(\);/);
