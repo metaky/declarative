@@ -7,8 +7,6 @@ import {
   type RouteId,
 } from '../constants/routeManifest.js';
 
-export type { RouteId } from '../constants/routeManifest.js';
-
 export interface RouterContextValue {
   currentRoute: RouteId;
   pathname: string;

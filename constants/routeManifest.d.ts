@@ -32,7 +32,6 @@ export const ROUTES: RouteConfig[];
 export const NOT_FOUND_ROUTE: RouteConfig;
 export const ROUTE_PATHS: string[];
 export const ROUTES_BY_ID: Record<IndexableRouteId, RouteConfig>;
-export const ROUTES_BY_PATH: Record<string, RouteConfig>;
 export const LEGACY_HASH_REDIRECTS: Record<string, string>;
 export const LEGACY_PATH_REDIRECTS: Record<string, string>;
 

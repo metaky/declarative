@@ -13,7 +13,7 @@ export { generateLlmsFullTxt, generateLlmsTxt };
 const HEAD_MARKER_REGEX = /<!--\s*ROUTE_HEAD_START\s*-->[\s\S]*?<!--\s*ROUTE_HEAD_END\s*-->/;
 const ROOT_OUTLET_REGEX = /<div id="root">(?:<!--\s*SSR_OUTLET\s*-->)?<\/div>/;
 
-export const LAZY_ROUTE_MANIFEST_ENTRIES = Object.freeze({
+const LAZY_ROUTE_MANIFEST_ENTRIES = Object.freeze({
   learn: 'components/LearningHub.tsx',
   'other-tools': 'components/OtherTools.tsx',
   support: 'components/CoffeePage.tsx',

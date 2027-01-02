@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
 
-export const PRECOMPRESS_EXTENSIONS = new Set(['.js', '.css', '.svg', '.json', '.txt']);
+const PRECOMPRESS_EXTENSIONS = new Set(['.js', '.css', '.svg', '.json', '.txt']);
 
 async function collectFiles(dir) {
   let entries;

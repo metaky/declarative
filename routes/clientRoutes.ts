@@ -73,7 +73,7 @@ export function createLazyComponent<P = Record<string, never>>(
   };
 }
 
-export const ROUTE_LOADERS: Record<LazyRouteId, RouteLoader> = {
+const ROUTE_LOADERS: Record<LazyRouteId, RouteLoader> = {
   learn: () => import('../components/LearningHub').then((mod) => ({ default: mod.LearningHub })),
   'other-tools': () =>
     import('../components/OtherTools').then((mod) => ({ default: mod.OtherTools })),
@@ -85,7 +85,7 @@ export const ROUTE_LOADERS: Record<LazyRouteId, RouteLoader> = {
   'not-found': () => import('../components/NotFound').then((mod) => ({ default: mod.NotFound })),
 };
 
-export const CLIENT_ROUTE_HANDLES: Record<LazyRouteId, LazyComponentHandle> = {
+const CLIENT_ROUTE_HANDLES: Record<LazyRouteId, LazyComponentHandle> = {
   learn: createLazyComponent(ROUTE_LOADERS.learn),
   'other-tools': createLazyComponent(ROUTE_LOADERS['other-tools']),
   support: createLazyComponent(ROUTE_LOADERS.support),

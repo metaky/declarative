@@ -73,14 +73,14 @@ export function lockBackgroundScroll(
   };
 }
 
-export interface DialogRectLike {
+interface DialogRectLike {
   left: number;
   right: number;
   top: number;
   bottom: number;
 }
 
-export function isPointOutsideRect(clientX: number, clientY: number, rect: DialogRectLike): boolean {
+function isPointOutsideRect(clientX: number, clientY: number, rect: DialogRectLike): boolean {
   return (
     clientX < rect.left ||
     clientX > rect.right ||
@@ -89,7 +89,7 @@ export function isPointOutsideRect(clientX: number, clientY: number, rect: Dialo
   );
 }
 
-export interface BackdropDismissCheck {
+interface BackdropDismissCheck {
   closeOnBackdropClick: boolean;
   startedOnBackdrop: boolean;
   isTargetDialog: boolean;

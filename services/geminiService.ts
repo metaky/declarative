@@ -5,13 +5,12 @@ import {
   OFFLINE_TRANSLATION_MESSAGE,
   TranslationServiceError,
   formatTranslationErrorMessage,
-  getTranslationErrorType,
   isNetworkFetchError,
   type TranslationErrorType,
 } from './networkErrors';
 import { trackEvent } from './analytics';
 
-export { TranslationServiceError, getTranslationErrorType, type TranslationErrorType };
+export type { TranslationErrorType };
 
 export const classifyHttpErrorType = (status: number): TranslationErrorType => {
   if (status === 429) return 'rate_limited';

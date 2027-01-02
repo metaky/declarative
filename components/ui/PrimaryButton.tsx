@@ -2,10 +2,10 @@ import React from 'react';
 import { AppLink, AppLinkProps } from '../AppLink';
 import { NEW_TAB_ANNOUNCEMENT, resolveNewTabProps } from './linkUtils';
 
-export const PRIMARY_BUTTON_BASE_CLASS =
+const PRIMARY_BUTTON_BASE_CLASS =
   'inline-flex items-center justify-center bg-action-primary text-white border border-transparent font-bold hover:bg-action-primary-hover transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent';
 
-export const PRIMARY_BUTTON_DISABLED_CLASS =
+const PRIMARY_BUTTON_DISABLED_CLASS =
   'disabled:bg-gray-300 disabled:hover:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed';
 
 export const PRIMARY_BUTTON_LINK_VARIANTS = {
