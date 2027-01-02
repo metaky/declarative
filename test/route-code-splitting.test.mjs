@@ -366,8 +366,8 @@ test('built dist/ splits all 6 non-home routes and DemandRadarPanel out of the h
   const entryStat = await fs.stat(entryPath);
   const entrySource = await fs.readFile(entryPath, 'utf8');
 
-  // Accounts for PR #36-#64 Translator, offline status, Demand Radar rules, homepage guide enhancements, shared link primitives, and expanded languageGuard vocabulary.
-  const MAX_ENTRY_BYTES = 375_000;
+  // Accounts for PR #36-#68 Translator, offline status, expanded languageGuard vocabulary, anchored Demand Radar rules, homepage guide enhancements, and shared link primitives.
+  const MAX_ENTRY_BYTES = 376_500;
   assert.ok(
     entryStat.size <= MAX_ENTRY_BYTES,
     `Expected homepage entry chunk <= ${MAX_ENTRY_BYTES} B, got ${entryStat.size} B`

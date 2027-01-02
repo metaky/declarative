@@ -2417,3 +2417,129 @@ test('Demand Radar system instruction requires coaching notes to be written in E
   assert.match(capturedSystemInstruction, /Write every "note" in English\./);
 });
 
+test('Demand Radar - Calm declarative statements and server.js mock outputs with time to, stop, and routine nouns score 0', () => {
+  const calmDeclarativeStatements = [
+    // Mock declarative outputs from server.js:L620, L637, L638
+    'There is plenty of time to head downstairs, stop by the sink for hands, and join the table for dinner.',
+    'Hands get a quick VIP stop at the sink downstairs before dinner takes center stage.',
+    'First stop: downstairs sink. Next stop: dinner table.',
+    // Calm statements containing mid-sentence "time to"
+    'We have plenty of time to get ready before the bus arrives.',
+    'There is time to finish your drawing before we head out.',
+    'You have plenty of time to put your shoes on whenever you are ready.',
+    // Calm statements containing non-imperative "stop" (nouns, modals, locative phrasals)
+    'The bus stop is waiting right around the corner.',
+    'We can stop by the library after school if you want.',
+    'We can stop at the park on the way home.',
+    'You can stop over at Grandma’s house whenever you feel ready.',
+    'We can stop in for a quick snack after soccer.',
+    // Calm statements containing routine nouns mid-sentence
+    'Pajamas are waiting on the bed for bedtime whenever you are ready.',
+    'Warm water is ready for bath time if you would like to bring the boats.',
+    'Your desk is open for homework time whenever you feel ready.',
+    'The table is set for dinner time when everyone feels hungry.',
+    'We can read two extra stories before bedtime tonight.',
+  ];
+
+  for (const statement of calmDeclarativeStatements) {
+    const result = scanDemand(statement);
+    assert.equal(
+      result.signals.length,
+      0,
+      `Expected 0 signals for calm declarative "${statement}", got ${JSON.stringify(result.signals)}`
+    );
+    assert.equal(result.score, 0, `Expected score 0 for "${statement}", got ${result.score}`);
+    assert.equal(result.label, 'Gentle');
+  }
+
+  // Verify positive declarative markers are preserved when false signals are no longer emitted
+  const positiveMarkerStatements = [
+    'Pajamas are waiting on the bed for bedtime whenever you are ready.',
+    'Warm water is ready for bath time if you would like.',
+    'Your desk is open for homework time whenever you feel ready.',
+    'The bus stop is waiting right around the corner.',
+  ];
+  for (const statement of positiveMarkerStatements) {
+    const result = scanDemand(statement);
+    assert.equal(result.score, 0);
+    assert.equal(
+      result.hasPositiveDeclarativeMarkers,
+      true,
+      `Expected hasPositiveDeclarativeMarkers=true for "${statement}"`
+    );
+  }
+});
+
+test('Demand Radar - Anchored bare time to, clause-initial stop, and standalone routine nouns preserve true positives and exact offsets', () => {
+  // 1. Clause-initial bare "time to" and explicit "it's time to"
+  const timeToCases = [
+    { input: 'Time to brush your teeth', expectedPhrase: 'Time to brush your teeth' },
+    { input: 'Okay, time to brush your teeth', expectedPhrase: 'time to brush your teeth' },
+    { input: 'Alright, time to get dressed', expectedPhrase: 'time to get dressed' },
+    { input: "It's time to brush your teeth", expectedPhrase: "It's time to brush your teeth" },
+    { input: 'It is time to put the toys away', expectedPhrase: 'It is time to put the toys away' },
+    {
+      input: 'I notice you\u2019re done playing, so time to put your sister\u2019s blocks away',
+      expectedPhrase: 'time to put your sister\u2019s blocks away',
+    },
+  ];
+
+  for (const { input, expectedPhrase } of timeToCases) {
+    const res = scanDemand(input);
+    const sig = res.signals.find((s) => s.category === 'imperative');
+    assert.ok(sig, `Expected imperative signal for "${input}", got ${JSON.stringify(res.signals)}`);
+    assert.equal(sig.severity, 'strong');
+    assert.equal(sig.phrase, expectedPhrase);
+    assert.equal(input.slice(sig.start, sig.end), expectedPhrase);
+  }
+
+  // "Time to go" keeps the (?!go\b) guard so it remains mild urgency rather than strong imperative
+  const timeToGoRes = scanDemand('Time to go');
+  assert.equal(timeToGoRes.signals.length, 1);
+  assert.equal(timeToGoRes.signals[0].category, 'urgency');
+  assert.equal(timeToGoRes.signals[0].severity, 'mild');
+
+  // 2. Clause-initial "stop" preserves dual negative + imperative on exact token span
+  const stopCases = [
+    { input: 'Stop yelling', expectedToken: 'Stop' },
+    { input: 'Please stop.', expectedToken: 'stop' },
+    { input: 'Just stop', expectedToken: 'stop' },
+    { input: "Could you please put your shoes on when you're ready, and stop yelling?", expectedToken: 'stop' },
+    { input: 'I\u2019m right here, please stop throwing the blocks', expectedToken: 'stop' },
+  ];
+
+  for (const { input, expectedToken } of stopCases) {
+    const res = scanDemand(input);
+    const negSig = res.signals.find((s) => s.category === 'negative' && s.phrase === expectedToken);
+    const impSig = res.signals.find((s) => s.category === 'imperative' && s.phrase === expectedToken);
+    assert.ok(negSig, `Expected strong negative "${expectedToken}" for "${input}", got ${JSON.stringify(res.signals)}`);
+    assert.ok(impSig, `Expected strong imperative "${expectedToken}" for "${input}", got ${JSON.stringify(res.signals)}`);
+    assert.equal(negSig.severity, 'strong');
+    assert.equal(impSig.severity, 'strong');
+    assert.equal(negSig.start, impSig.start);
+    assert.equal(negSig.end, impSig.end);
+    assert.equal(input.slice(negSig.start, negSig.end), expectedToken);
+  }
+
+  // 3. Standalone clipped routine announcements and explicit "it's ..." frames remain mild urgency
+  const urgencyCases = [
+    { input: 'Bedtime', expectedPhrase: 'Bedtime' },
+    { input: 'Bedtime!', expectedPhrase: 'Bedtime' },
+    { input: 'Homework time', expectedPhrase: 'Homework time' },
+    { input: 'Bath time.', expectedPhrase: 'Bath time' },
+    { input: 'Dinner time', expectedPhrase: 'Dinner time' },
+    { input: "It's bedtime", expectedPhrase: "It's bedtime" },
+    { input: 'It\u2019s bedtime', expectedPhrase: 'It\u2019s bedtime' },
+    { input: "It's homework time", expectedPhrase: "It's homework time" },
+    { input: 'It is homework time', expectedPhrase: 'It is homework time' },
+  ];
+
+  for (const { input, expectedPhrase } of urgencyCases) {
+    const res = scanDemand(input);
+    const sig = res.signals.find((s) => s.category === 'urgency');
+    assert.ok(sig, `Expected mild urgency signal for "${input}", got ${JSON.stringify(res.signals)}`);
+    assert.equal(sig.severity, 'mild');
+    assert.equal(sig.phrase, expectedPhrase);
+    assert.equal(input.slice(sig.start, sig.end), expectedPhrase);
+  }
+});

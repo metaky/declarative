@@ -172,7 +172,12 @@ const URGENCY_PATTERNS: Array<{ regex: RegExp; severity: DemandSeverity; note?: 
     note: 'Countdown deadlines and ticking clocks spike adrenaline and perceived threat, making transitions harder to navigate.',
   },
   {
-    regex: /\b(it's bed\s*time|it is bed\s*time|it's dinner\s*time|it is dinner\s*time|it's bath\s*time|it is bath\s*time|it's [0-9]+(?:\s*o'clock)?|time for bed|time for dinner|time for school|time for bath|time to leave|time to go|homework time|bath\s*time|bed\s*time|dinner\s*time)\b/gi,
+    regex: /\b(it's bed\s*time|it is bed\s*time|it's dinner\s*time|it is dinner\s*time|it's bath\s*time|it is bath\s*time|it's homework\s+time|it is homework\s+time|it's [0-9]+(?:\s*o'clock)?|time for bed|time for dinner|time for school|time for bath|time to leave|time to go)\b/gi,
+    severity: 'mild',
+    note: 'Announcing an agenda transition can feel abrupt when a child’s focus is anchored elsewhere; pairing it with low-pressure setup helps soften the shift.',
+  },
+  {
+    regex: /^(homework\s+time|bath\s*time|bed\s*time|dinner\s*time)[.!?]*$/gi,
     severity: 'mild',
     note: 'Announcing an agenda transition can feel abrupt when a child’s focus is anchored elsewhere; pairing it with low-pressure setup helps soften the shift.',
   },
@@ -415,8 +420,10 @@ function scanSentence(
   // 4. Adult-centered & Obligation Demand Frames:
   // Includes "I need you to...", "Mommy/Daddy/Mom/Dad needs/wants you to...", "I've asked you [X times] to...", "You have to...", "Let's [verb]..."
   if (!isWholeSentenceRhetorical) {
+    const timeToNote =
+      "Announcing 'It's time to...' signals an adult-imposed agenda shift, which can trigger immediate resistance if the child isn't ready to transition.";
     const obligationFrameRegex =
-      /\b((?:i|mom|mommy|dad|daddy|mama|papa)\s+(?:need|needs|want|wants|expect|expects|asked|told)\s+you\s+to|(?:i've|i have|i already)\s+(?:asked|told)\s+you(?:\s+[a-z0-9\s]{1,25})?\s+to|i'd like you to|i would like you to|i'm asking you to|you need to|you have to|you've got to|you must|you should|you're supposed to|you are supposed to|you're going to|you are going to|we need to|we have to|we've got to|we must|it's time to|it is time to|time to|let's|lets)\s+(?!go\b)([a-z]+)/gi;
+      /\b((?:i|mom|mommy|dad|daddy|mama|papa)\s+(?:need|needs|want|wants|expect|expects|asked|told)\s+you\s+to|(?:i've|i have|i already)\s+(?:asked|told)\s+you(?:\s+[a-z0-9\s]{1,25})?\s+to|i'd like you to|i would like you to|i'm asking you to|you need to|you have to|you've got to|you must|you should|you're supposed to|you are supposed to|you're going to|you are going to|we need to|we have to|we've got to|we must|it's time to|it is time to|let's|lets)\s+(?!go\b)([a-z]+)/gi;
 
     let obMatch: RegExpExecArray | null;
     while ((obMatch = obligationFrameRegex.exec(sentenceText)) !== null) {
@@ -437,23 +444,38 @@ function scanSentence(
         : isLets
         ? "While 'Let's...' sounds collaborative to adults, when it directs a child's task ('Let's put the toys away') it often registers as a disguised command."
         : isTimeStatement
-        ? "Announcing 'It's time to...' signals an adult-imposed agenda shift, which can trigger immediate resistance if the child isn't ready to transition."
+        ? timeToNote
         : "Obligation phrases like 'you have to' or 'we need to' frame the action as non-negotiable, triggering the same autonomy threat as a direct command.";
 
       addSignal('imperative', phrase, obMatch.index, isLets ? 'mild' : 'strong', customNote);
     }
+
+    const clauseInitialTimeToRegex =
+      /(^\s*|(?:[,;:]\s*(?:(?:and|so|then)\s+)?|\s+(?:[\u2014\u2013]|--)\s+|\b(?:so|then)\s+))((?:(?:okay|ok|alright|all right|well|now|hey),?\s+)?)(time to)\s+(?!go\b)([a-z]+)/gi;
+    let timeToMatch: RegExpExecArray | null;
+    while ((timeToMatch = clauseInitialTimeToRegex.exec(sentenceText)) !== null) {
+      const timeToStart = timeToMatch.index + timeToMatch[1].length + timeToMatch[2].length;
+      if (timeToStart < politeClauseEnd) {
+        continue;
+      }
+      const phrase = extractClausePhrase(sentenceText, timeToStart);
+      addSignal('imperative', phrase, timeToStart, 'strong', timeToNote);
+    }
   }
 
   // 5. Negative framing, Behavioral Criticisms, Comparisons & Praise-Pressure:
-  // "Stop" -> flags both negative framing (strong) + imperative (strong) per Test Case 2
-  const stopRegex = /\b(stop)\b/gi;
+  // Clause-initial imperative "Stop" -> flags both negative framing (strong) + imperative (strong) per Test Case 2
+  const stopRegex =
+    /(^\s*|(?:[,;:]\s*(?:(?:and|but|so|or|then)\s+)?|\s+(?:[\u2014\u2013]|--)\s+|\b(?:and|but|so|or|then)\s+))((?:(?:please|just)\s+){0,2})(stop)\b(?!\s+(?:by|at|in|over)\b)/gi;
   let stopMatch: RegExpExecArray | null;
   while ((stopMatch = stopRegex.exec(sentenceText)) !== null) {
-    if (stopMatch.index < politeClauseEnd) {
+    const stopStart = stopMatch.index + stopMatch[1].length + stopMatch[2].length;
+    if (stopStart < politeClauseEnd) {
       continue;
     }
-    addSignal('negative', stopMatch[0], stopMatch.index, 'strong', CATEGORY_METADATA.negative.defaultNote, true);
-    addSignal('imperative', stopMatch[0], stopMatch.index, 'strong', CATEGORY_METADATA.imperative.defaultNote, true);
+    const stopToken = stopMatch[3];
+    addSignal('negative', stopToken, stopStart, 'strong', CATEGORY_METADATA.negative.defaultNote, true);
+    addSignal('imperative', stopToken, stopStart, 'strong', CATEGORY_METADATA.imperative.defaultNote, true);
   }
 
   const negativePatterns: Array<{ regex: RegExp; note?: string }> = [
