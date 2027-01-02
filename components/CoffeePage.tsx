@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { GiftIcon, HeartIcon, ShieldIcon } from './icons/Icons';
 import { SUPPORT_LINKS, THIRTY_DAYS_MS, snoozeDonationBanner } from '../services/supporterCardStorage';
 import { AppLink } from './AppLink';
+import { PrimaryButtonLink } from './ui/PrimaryButton';
+import { TextLink } from './ui/TextLink';
 
 type OneTimeOption = keyof typeof SUPPORT_LINKS.oneTime;
 
@@ -16,35 +18,21 @@ export const CoffeePage: React.FC = () => {
     custom: 'Custom',
   };
 
-  const openExternalLink = (link: string) => {
-    window.open(link, '_blank', 'noopener,noreferrer');
-  };
-
   const handleOneTimeOptionClick = (option: OneTimeOption) => {
     setSelectedOption(option);
     setShowAmountPrompt(false);
   };
 
-  const handleOneTimeSupportClick = () => {
-    if (!selectedOption) {
-      setShowAmountPrompt(true);
-      return;
-    }
+  const handleOneTimePromptClick = () => {
+    setShowAmountPrompt(true);
+  };
 
-    const link = SUPPORT_LINKS.oneTime[selectedOption];
-    if (link) {
-      snoozeDonationBanner(THIRTY_DAYS_MS);
-      openExternalLink(link);
-    }
+  const handleOneTimeDonationClick = () => {
+    snoozeDonationBanner(THIRTY_DAYS_MS);
   };
 
   const handleMonthlySupportClick = () => {
     snoozeDonationBanner(THIRTY_DAYS_MS);
-    openExternalLink(SUPPORT_LINKS.monthly);
-  };
-
-  const handleManageMonthlyClick = () => {
-    openExternalLink(SUPPORT_LINKS.manageMonthly);
   };
 
   const oneTimeCtaLabel = selectedOption
@@ -166,13 +154,26 @@ export const CoffeePage: React.FC = () => {
                         </button>
                     </div>
 
-                    <button
-                        onClick={handleOneTimeSupportClick}
-                        disabled={isLoading}
-                        className="w-full py-4 bg-amber-700 text-white text-lg font-bold rounded-2xl hover:bg-amber-800 disabled:bg-amber-300 disabled:cursor-not-allowed transition-all duration-300 transform hover:scale-[1.02] focus:outline-none focus:ring-4 focus:ring-offset-2 focus:ring-amber-700/30 shadow-lg shadow-amber-200/70 flex justify-center items-center"
-                    >
-                        {oneTimeCtaLabel}
-                    </button>
+                    {selectedOption ? (
+                        <PrimaryButtonLink
+                            variant="amber"
+                            href={SUPPORT_LINKS.oneTime[selectedOption]}
+                            target="_blank"
+                            onClick={handleOneTimeDonationClick}
+                            className="w-full py-4 text-lg rounded-2xl transform hover:scale-[1.02] shadow-lg shadow-amber-200/70"
+                        >
+                            {oneTimeCtaLabel}
+                        </PrimaryButtonLink>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={handleOneTimePromptClick}
+                            disabled={isLoading}
+                            className="w-full py-4 bg-amber-700 text-white border border-transparent text-lg font-bold rounded-2xl hover:bg-amber-800 disabled:bg-amber-300 disabled:cursor-not-allowed transition-all duration-300 transform hover:scale-[1.02] focus:outline-none focus-visible:ring-4 focus-visible:ring-offset-2 focus-visible:ring-amber-700/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent shadow-lg shadow-amber-200/70 flex justify-center items-center"
+                        >
+                            {oneTimeCtaLabel}
+                        </button>
+                    )}
 
                     {showAmountPrompt && (
                         <p className="text-center text-sm font-medium text-amber-900" role="status">
@@ -187,18 +188,20 @@ export const CoffeePage: React.FC = () => {
                                 <p className="text-xs text-gray-600">Optional $5/month support helps cover recurring hosting and AI costs. Cancel anytime in Stripe.</p>
                             </div>
 
-                            <button
+                            <PrimaryButtonLink
+                                variant="secondary"
+                                href={SUPPORT_LINKS.monthly}
+                                target="_blank"
                                 onClick={handleMonthlySupportClick}
-                                disabled={isLoading}
-                                className="w-full py-3 bg-white text-sky-700 text-sm font-bold rounded-xl border border-sky-200 hover:bg-sky-50 disabled:text-sky-300 disabled:cursor-not-allowed transition-colors focus:outline-none focus:ring-4 focus:ring-offset-2 focus:ring-sky-700/15"
+                                className="w-full py-3 text-sm rounded-xl"
                             >
                                 Give $5 monthly
-                            </button>
+                            </PrimaryButtonLink>
                         </div>
                     </div>
 
                      <p className="text-center text-xs text-amber-900 font-medium px-4 leading-relaxed">
-                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <button onClick={handleManageMonthlyClick} className="underline hover:text-amber-950">manage or cancel monthly support</button> through Stripe. By donating, you agree to our <AppLink href="/terms" className="underline hover:text-amber-950">Terms of Service</AppLink> and <AppLink href="/privacy" className="underline hover:text-amber-950">Privacy Policy</AppLink>. Secure payment processing via Stripe.
+                         One-time gifts are charged once. Monthly support renews until canceled in Stripe. Monthly supporters can <TextLink href={SUPPORT_LINKS.manageMonthly} target="_blank" tone="inherit" className="hover:text-amber-950 focus-visible:ring-amber-700">manage or cancel monthly support</TextLink> through Stripe. By donating, you agree to our <AppLink href="/terms" className="underline hover:text-amber-950">Terms of Service</AppLink> and <AppLink href="/privacy" className="underline hover:text-amber-950">Privacy Policy</AppLink>. Secure payment processing via Stripe.
                      </p>
                 </div>
              </div>

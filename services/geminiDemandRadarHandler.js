@@ -43,7 +43,7 @@ Categories (must be one of these exact strings):
 Rules:
 1. Every "phrase" MUST be an exact, verbatim substring from the input text.
 2. If the statement is genuinely low-pressure and declarative (e.g. "Toothbrushes are waiting on the sink" or "Could you please put your shoes on when you're ready?"), return an empty array [].
-3. Keep "note" to 1-2 warm, non-judgmental sentences explaining why this phrase triggers a PDA nervous system's threat response. Never shame the parent.`;
+3. Keep "note" to 1-2 warm, non-judgmental sentences explaining why this phrase triggers a PDA nervous system's threat response. Never shame the parent. Write every "note" in English.`;
 
 const DEMAND_RADAR_PROMPT_HASH = createHash('sha256')
   .update(DEMAND_RADAR_SYSTEM_INSTRUCTION)

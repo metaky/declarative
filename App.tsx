@@ -21,7 +21,7 @@ import {
 import { shouldShowDonationBanner } from './services/supporterCardStorage';
 import type { HistoryEntryInput, HistoryItem } from './types';
 
-export interface AppProps {
+interface AppProps {
   initialPath?: string;
   routeComponents?: Partial<RouteComponentMap>;
 }

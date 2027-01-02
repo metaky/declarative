@@ -5,7 +5,7 @@ import {
   type HiddenDemandToken,
 } from '../constants/learnContent';
 
-export interface QuizFeedback {
+interface QuizFeedback {
   readonly tokenId: string;
   readonly isDemand: boolean;
   readonly message: string;

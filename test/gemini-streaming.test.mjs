@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import { createGeminiTranslationHandler } from '../services/geminiTranslationHan
 import { buildGeminiCompletionEvent } from '../services/geminiObservability.js';
 import { createDynamicCompressionMiddleware } from '../services/httpCompression.js';
 import { getTranslationErrorType } from '../services/networkErrors.ts';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,15 +25,6 @@ const MODEL_CONFIG = {
   model: 'gemini-3.5-flash-lite',
   thinkingLevel: 'minimal',
 };
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => (error ? reject(error) : resolve())));
-  return port;
-}
 
 async function withStreamingServer(options, run) {
   const events = [];
@@ -870,3 +861,332 @@ test('Translator tags streamed suggestions immediately, attributes mid-stream va
   assert.match(source, /disableVariationControls=\{isLoading \|\| isActiveRunInterestMissing\}/);
 });
 
+test('createStreamingTranslationValidator rejects mismatched language on item 0 before emitting and on later items', () => {
+  const inputText = 'Get your backpack and get your shoes on so we can get ready for school';
+
+  const firstItemBad = createStreamingTranslationValidator({
+    mode: 'translate',
+    expectedLanguage: 'english',
+    inputText,
+    interest: 'Dinosaurs',
+  });
+  const badRes = firstItemBad.feed('[{"translation":"La mochila y los zapatos están listos para la escuela."},');
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.code, 'language_mismatch');
+  assert.equal(firstItemBad.getAcceptedSuggestions().length, 0);
+
+  const secondItemBad = createStreamingTranslationValidator({
+    mode: 'translate',
+    expectedLanguage: 'english',
+    inputText,
+    interest: 'Dinosaurs',
+  });
+  const goodFirst = secondItemBad.feed('[{"translation":"The backpack and shoes are waiting by the door like dinosaurs on standby."},');
+  assert.equal(goodFirst.ok, true);
+  assert.equal(goodFirst.suggestions.length, 1);
+  const badSecond = secondItemBad.feed('{"translation":"Los zapatos están esperando cerca de la puerta."},');
+  assert.equal(badSecond.ok, false);
+  assert.equal(badSecond.code, 'language_mismatch');
+});
+
+test('streaming POST /api/translate retries once with corrective English prompt without leaking Spanish frames', async () => {
+  const unhandled = [];
+  const captureUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', captureUnhandled);
+
+  const capturedPrompts = [];
+  const capturedSignals = [];
+  const retryLogs = [];
+  let attempt0Returned = false;
+
+  try {
+    await withStreamingServer({
+      logLanguageMismatchRetry: (details) => retryLogs.push(details),
+      createGeminiClient: () => ({
+        models: {
+          generateContentStream: async (params) => {
+            const callIndex = capturedPrompts.length;
+            capturedPrompts.push(params.contents);
+            capturedSignals.push(params.config.abortSignal);
+            if (callIndex === 0) {
+              return {
+                [Symbol.asyncIterator]() {
+                  let step = 0;
+                  return {
+                    async next() {
+                      step += 1;
+                      if (step === 1) {
+                        return {
+                          value: makeChunk(
+                            '[{"translation":"La mochila y los zapatos están listos para la escuela."},',
+                            {
+                              usageMetadata: {
+                                promptTokenCount: 100,
+                                candidatesTokenCount: 25,
+                                thoughtsTokenCount: 0,
+                                totalTokenCount: 125,
+                              },
+                            }
+                          ),
+                          done: false,
+                        };
+                      }
+                      return { value: undefined, done: true };
+                    },
+                    async return() {
+                      attempt0Returned = true;
+                      return { value: undefined, done: true };
+                    },
+                  };
+                },
+              };
+            }
+            return chunksFromArray([
+              makeChunk('[{"translation":"The backpack and shoes are waiting by the door like a dinosaur expedition prep."},'),
+              makeChunk('{"translation":"I wonder if shoes or backpack come first before heading out like dinosaurs."},'),
+              makeFinalChunk('{"translation":"Both backpack and shoes are ready for school when the dinosaur crew heads out."}]'),
+            ]);
+          },
+        },
+      }),
+    }, async ({ events, port }) => {
+      const response = await postNdjson(
+        port,
+        {
+          mode: 'translate',
+          text: 'Get your backpack and get your shoes on so we can get ready for school',
+          tone: 'Interest Based',
+          interest: 'Dinosaurs',
+          demandSignals: ['imperative'],
+        },
+        '198.51.100.70'
+      );
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(capturedPrompts.length, 2);
+      assert.match(capturedPrompts[0], /Write every suggestion in natural, everyday English\./);
+      assert.match(capturedPrompts[1], /previous draft was not in English/i);
+      assert.equal(capturedSignals[0].aborted, true, 'attempt 0 signal must be aborted on language mismatch retry');
+      assert.equal(attempt0Returned, true, 'attempt 0 iterator.return() must be called on retry');
+      assert.equal(capturedSignals[1].aborted, false, 'attempt 1 signal must remain active');
+
+      // Zero Spanish frames leaked
+      assert.doesNotMatch(JSON.stringify(response.frames), /mochila|zapatos|escuela/i);
+      assert.equal(response.frames.length, 4);
+      assert.equal(response.frames[3].type, 'done');
+      assert.equal(response.frames[3].count, 3);
+
+      // Exactly 1 completion event with merged usage metadata
+      assert.equal(events.length, 1);
+      assert.equal(events[0].outcome, 'success');
+      assert.equal(events[0].suggestionCount, 3);
+      assert.equal(events[0].usageMetadata.promptTokenCount, 142);
+      assert.equal(events[0].usageMetadata.candidatesTokenCount, 63);
+      assert.equal(events[0].usageMetadata.totalTokenCount, 205);
+
+      // Privacy-safe retry warning logged once
+      assert.equal(retryLogs.length, 1);
+      assert.equal(retryLogs[0].expected_language, 'english');
+      assert.doesNotMatch(JSON.stringify(retryLogs[0]), /backpack|mochila|Dinosaurs/i);
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', captureUnhandled);
+  }
+});
+
+test('streaming POST /api/translate fails cleanly after two mismatched attempts and does not retry after streaming starts', async () => {
+  const retryLogs = [];
+  await withStreamingServer({
+    logLanguageMismatchRetry: (details) => retryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: () => chunksFromArray([
+          makeFinalChunk('[{"translation":"La mochila y los zapatos están listos para la escuela."},{"translation":"Los dinosaurios esperan la mochila."},{"translation":"Vamos con los zapatos."}]'),
+        ]),
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      {
+        mode: 'translate',
+        text: 'Get your backpack and get your shoes on so we can get ready for school',
+        tone: 'Interest Based',
+        interest: 'Dinosaurs',
+      },
+      '198.51.100.71'
+    );
+
+    assert.deepEqual(response.frames, [{ type: 'error', error: 'AI translation unavailable.' }]);
+    assert.equal(retryLogs.length, 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'language_mismatch');
+    assert.equal(events[0].suggestionCount, 0);
+  });
+
+  // Mid-stream drift after item 0 was already flushed must NOT retry
+  const midStreamRetryLogs = [];
+  let streamCalls = 0;
+  await withStreamingServer({
+    logLanguageMismatchRetry: (details) => midStreamRetryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: () => {
+          streamCalls += 1;
+          return chunksFromArray([
+            makeChunk('[{"translation":"The backpack and shoes are waiting by the door like dinosaurs."},'),
+            makeFinalChunk('{"translation":"La mochila y los zapatos están listos para la escuela."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      {
+        mode: 'translate',
+        text: 'Get your backpack and get your shoes on so we can get ready for school',
+        tone: 'Interest Based',
+        interest: 'Dinosaurs',
+      },
+      '198.51.100.72'
+    );
+
+    assert.equal(streamCalls, 1);
+    assert.equal(midStreamRetryLogs.length, 0);
+    assert.equal(response.frames[0].type, 'suggestion');
+    assert.deepEqual(response.frames[response.frames.length - 1], {
+      type: 'error',
+      error: 'AI translation unavailable.',
+    });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'language_mismatch');
+    assert.equal(events[0].suggestionCount, 0);
+  });
+});
+
+test('streaming POST /api/translate preserves valid Dutch without retry and retries Dutch requests that drift to English', async () => {
+  let dutchCalls = 0;
+  const dutchRetryLogs = [];
+  await withStreamingServer({
+    logLanguageMismatchRetry: (details) => dutchRetryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: () => {
+          dutchCalls += 1;
+          return chunksFromArray([
+            makeChunk('[{"translation":"Je schoenen staan al bij de deur klaar."},'),
+            makeChunk('{"translation":"Ik vraag me af welke schoenen fijn voelen vandaag."},'),
+            makeFinalChunk('{"translation":"De schoenen wachten bij de voordeur."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Doe je schoenen aan' },
+      '198.51.100.73'
+    );
+    assert.equal(dutchCalls, 1);
+    assert.equal(dutchRetryLogs.length, 0);
+    assert.equal(response.frames[response.frames.length - 1].type, 'done');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'success');
+  });
+
+  const driftPrompts = [];
+  const driftRetryLogs = [];
+  await withStreamingServer({
+    logLanguageMismatchRetry: (details) => driftRetryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContentStream: (params) => {
+          const callIndex = driftPrompts.length;
+          driftPrompts.push(params.contents);
+          if (callIndex === 0) {
+            return chunksFromArray([
+              makeFinalChunk('[{"translation":"Your shoes are waiting right by the front door."},{"translation":"The shoes are ready when you are."},{"translation":"Shoes sit near the door."}]'),
+            ]);
+          }
+          return chunksFromArray([
+            makeChunk('[{"translation":"Je schoenen staan al bij de deur klaar."},'),
+            makeChunk('{"translation":"De schoenen wachten bij de voordeur."},'),
+            makeFinalChunk('{"translation":"Ik zet de schoenen klaar bij de deur."}]'),
+          ]);
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postNdjson(
+      port,
+      { mode: 'translate', text: 'Doe je schoenen aan' },
+      '198.51.100.74'
+    );
+    assert.equal(driftPrompts.length, 2);
+    assert.equal(driftRetryLogs.length, 1);
+    assert.equal(driftRetryLogs[0].expected_language, 'non-english');
+    assert.match(driftPrompts[1], /drifted out of the caregiver's input language/i);
+    assert.equal(response.frames[response.frames.length - 1].type, 'done');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'success');
+  });
+});
+
+test('streaming POST /api/translate enforces overall timeoutMs across language mismatch retry without unhandledRejection', async () => {
+  const unhandled = [];
+  const captureUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', captureUnhandled);
+  let calls = 0;
+
+  try {
+    await withStreamingServer({
+      timeoutMs: 40,
+      logLanguageMismatchRetry: () => {},
+      createGeminiClient: () => ({
+        models: {
+          generateContentStream: (params) => {
+            calls += 1;
+            if (calls === 1) {
+              return chunksFromArray([
+                makeChunk('[{"translation":"La mochila y los zapatos están listos para la escuela."},'),
+              ]);
+            }
+            const signal = params?.config?.abortSignal;
+            return new Promise((_, reject) => {
+              signal?.addEventListener('abort', () => {
+                const err = new Error('Retry timed out');
+                err.name = 'AbortError';
+                reject(err);
+              }, { once: true });
+            });
+          },
+        },
+      }),
+    }, async ({ events, port }) => {
+      const response = await postNdjson(
+        port,
+        {
+          mode: 'translate',
+          text: 'Get your backpack and get your shoes on so we can get ready for school',
+          tone: 'Interest Based',
+          interest: 'Dinosaurs',
+        },
+        '198.51.100.75'
+      );
+
+      assert.equal(calls, 2);
+      assert.deepEqual(response.frames, [{ type: 'error', error: 'AI translation unavailable.' }]);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].outcome, 'timeout');
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled.map(String).join(', ')}`);
+  } finally {
+    process.off('unhandledRejection', captureUnhandled);
+  }
+});

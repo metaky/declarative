@@ -21,7 +21,7 @@ export interface DemandRadarContextValue {
 export const DemandRadarContext = createContext<DemandRadarContextValue | null>(null);
 
 const DEFAULT_MAX_SESSION_CACHE_ENTRIES = 200;
-export const SUBMIT_AI_RADAR_TIMEOUT_MS = 1200;
+const SUBMIT_AI_RADAR_TIMEOUT_MS = 1200;
 
 export function isEligibleForAiDemandRadar(baseline: DemandRadarResult): boolean {
   return (

@@ -4,7 +4,9 @@ import { HOMEPAGE_FAQ_ITEMS } from '../constants/homepageFaq.js';
 import { TONE_DEFINITIONS } from '../constants/tones.ts';
 import {
   CAPACITY_LADDER_TIERS,
+  FOUR_TONES_SCENARIOS,
   HIDDEN_DEMAND_PATTERNS,
+  HIDDEN_DEMAND_PROMPTS,
 } from '../constants/learnContent.ts';
 
 const DEFAULT_FLIP_CARDS = JSON.parse(
@@ -22,7 +24,7 @@ const ROUTE_DISPLAY_NAMES = Object.freeze({
   terms: 'Terms of Service',
 });
 
-export const RELATED_COMMUNITY_TOOLS = Object.freeze([
+const RELATED_COMMUNITY_TOOLS = Object.freeze([
   {
     name: 'PDA Your IEP Assistant',
     url: 'https://pdayouriep.org/',
@@ -40,7 +42,7 @@ export const RELATED_COMMUNITY_TOOLS = Object.freeze([
 const DEFAULT_TONE_FALLBACK_DESCRIPTION =
   'Balanced, warm, everyday declarative phrasing that shares information without placing a direct demand.';
 
-export const TRANSLATOR_TONES = Object.freeze(
+const TRANSLATOR_TONES = Object.freeze(
   TONE_DEFINITIONS.map((tone) =>
     Object.freeze({
       name: tone.name,
@@ -132,6 +134,8 @@ export function generateLlmsFullTxt({
   tones = TRANSLATOR_TONES,
   capacityLadder = CAPACITY_LADDER_TIERS,
   demandPatterns = HIDDEN_DEMAND_PATTERNS,
+  hiddenDemandPrompts = HIDDEN_DEMAND_PROMPTS,
+  fourTonesScenarios = FOUR_TONES_SCENARIOS,
   relatedTools = RELATED_COMMUNITY_TOOLS,
 } = {}) {
   const indexableRoutes = getIndexableRoutes(routes);
@@ -181,6 +185,32 @@ export function generateLlmsFullTxt({
     '',
     '- **Spot the Hidden Demand**: Interactive phrase-spotting quiz where users tap hidden demand signals (disguised questions, urgency, ultimatums, absolutes, adult-centered frames, and evaluative pressure) and compare a calm declarative swap.',
     '- **Same Moment, Four Tones**: Interactive explorer comparing how the same everyday transition sounds across Straightforward, Humorous, Equalizing, and Interest Based tones, with a Fewer Words toggle and one-tap handoff to the Translator.',
+    '',
+    '#### Spot the Hidden Demand (All 6 Prompts & Swaps)',
+    '',
+    ...hiddenDemandPrompts.flatMap((prompt, index) => {
+      const demandTokens = prompt.tokens.filter((token) => token.isDemand);
+      return [
+        `- **Prompt ${index + 1}: ${prompt.contextLabel}**`,
+        `  - Original: "${prompt.fullSentence}"`,
+        ...demandTokens.map(
+          (token) => `  - Signal (${token.tagLabel}): "${token.text}" — ${token.coachingNote}`
+        ),
+        `  - Lower-pressure swap: "${prompt.swapText}"`,
+        `  - Why it works: ${prompt.whyItWorks}`,
+      ];
+    }),
+    '',
+    '#### Same Moment, Four Tones (All 32 Phrases)',
+    '',
+    ...fourTonesScenarios.flatMap((scenario) => [
+      `- **${scenario.label}** (Instead of: "${scenario.imperativePrompt}"; sample interest: ${scenario.sampleInterest})`,
+      ...Object.entries(scenario.phrases).flatMap(([toneName, phrase]) => [
+        `  - **${toneName}**: "${phrase.standard}"`,
+        `    - Fewer words: "${phrase.fewerWords}"`,
+        `    - Why it helps: ${phrase.whyItHelps}`,
+      ]),
+    ]),
     '',
     '### The Capacity Ladder',
     '',

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { createGeminiDemandRadarHandler } from '../services/geminiDemandRadarHandler.js';
 import { CHALLENGE_KEY_PREFIX } from '../services/challengeVerification.js';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const MODEL_CONFIG = {
   id: 'gemini-3.5-flash-lite-minimal',
@@ -21,15 +21,6 @@ const VALID_SIGNALS_RESPONSE = JSON.stringify([
     note: 'Direct obligation phrasing can trigger a threat response.',
   },
 ]);
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => (error ? reject(error) : resolve())));
-  return port;
-}
 
 function postDemandRadar(port, body, headers = {}) {
   return new Promise((resolve, reject) => {

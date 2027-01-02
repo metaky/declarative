@@ -1,3 +1,5 @@
+import { isOutputLanguageMismatch } from './languageGuard.js';
+
 const JSON_FENCE_PATTERN = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i;
 export const MAX_EXISTING_TRANSLATIONS = 60;
 const CONTENT_BLOCKING_FINISH_REASONS = new Set([
@@ -164,6 +166,9 @@ export function validateGeminiResponse({
     existingTranslations = [],
     sourceTranslation,
     blocked = false,
+    expectedLanguage = null,
+    inputText = '',
+    interest = '',
 } = {}) {
     if (blocked) {
         return failure('blocked_response');
@@ -215,6 +220,12 @@ export function validateGeminiResponse({
         const key = normalizeForComparison(item.translation);
         if (excluded.has(key)) {
             continue;
+        }
+        if (
+            expectedLanguage &&
+            isOutputLanguageMismatch(item.translation, { expectedLanguage, inputText, interest })
+        ) {
+            return failure('language_mismatch');
         }
         excluded.add(key);
         suggestions.push(item);
@@ -487,6 +498,9 @@ export function createStreamingTranslationValidator({
     mode,
     existingTranslations = [],
     sourceTranslation,
+    expectedLanguage = null,
+    inputText = '',
+    interest = '',
 } = {}) {
     if (!isValidMode(mode)) {
         return {
@@ -533,6 +547,13 @@ export function createStreamingTranslationValidator({
                 const key = normalizeForComparison(trimmed);
                 if (excluded.has(key)) {
                     continue;
+                }
+                if (
+                    expectedLanguage &&
+                    isOutputLanguageMismatch(trimmed, { expectedLanguage, inputText, interest })
+                ) {
+                    failedResult = failure('language_mismatch');
+                    return failedResult;
                 }
                 excluded.add(key);
 

@@ -2,12 +2,14 @@ import React, { useId, useState } from 'react';
 import { FOUR_TONES_SCENARIOS, type NamedTone } from '../constants/learnContent';
 import { NAMED_TONE_GUIDES } from '../constants/tones';
 import { useLiveAnnouncement } from '../hooks/useLiveAnnouncement';
-import { useRouterContext } from '../hooks/useRouter';
 import { useTranslatorState } from '../hooks/useTranslatorState';
 import { trackEvent } from '../services/analytics';
+import { isPlainPrimaryClick } from './ui/linkUtils';
+import { TextLink } from './ui/TextLink';
 import {
   AlignLeftIcon,
   BalanceScaleIcon,
+  ChevronDownIcon,
   LaughingFaceIcon,
   StarIcon,
 } from './icons/Icons';
@@ -17,6 +19,13 @@ const TONE_ICONS: Record<NamedTone, React.FC<{ className?: string }>> = {
   Humorous: LaughingFaceIcon,
   Equalizing: BalanceScaleIcon,
   'Interest Based': StarIcon,
+};
+
+const TONE_LABEL_CLASSES: Record<NamedTone, string> = {
+  Straightforward: 'text-slate-700',
+  Humorous: 'text-amber-800',
+  Equalizing: 'text-teal-700',
+  'Interest Based': 'text-indigo-700',
 };
 
 export const FourTonesExplorer: React.FC = () => {
@@ -29,7 +38,6 @@ export const FourTonesExplorer: React.FC = () => {
   const fewerWordsLabelId = useId();
   const { announcePolite } = useLiveAnnouncement();
   const { prefillTranslator } = useTranslatorState();
-  const { navigate } = useRouterContext();
 
   const scenario =
     FOUR_TONES_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ??
@@ -83,7 +91,8 @@ export const FourTonesExplorer: React.FC = () => {
     announceSelection(scenario.id, selectedTone, nextFewerWords);
   };
 
-  const handleTryInTranslator = () => {
+  const handleTryInTranslator = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
     prefillTranslator({
       inputValue: scenario.imperativePrompt,
       tone: selectedTone,
@@ -96,7 +105,6 @@ export const FourTonesExplorer: React.FC = () => {
       tone: selectedTone,
       use_fewer_words: useFewerWords,
     });
-    navigate('/');
   };
 
   return (
@@ -236,14 +244,76 @@ export const FourTonesExplorer: React.FC = () => {
         </p>
 
         <div className="pt-1">
-          <button
-            type="button"
+          <TextLink
+            href="/"
             onClick={handleTryInTranslator}
-            className="inline-flex items-center min-h-[32px] text-sm font-semibold text-link hover:text-action-primary-hover underline underline-offset-4 rounded-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent"
+            className="inline-flex items-center min-h-[32px] text-sm font-semibold underline-offset-4"
           >
             Try this tone in Translator →
-          </button>
+          </TextLink>
         </div>
+      </div>
+
+      {/* Progressive-Disclosure Reference Drawer */}
+      <div className="border-t border-gray-200 pt-5">
+        <details className="group">
+          <summary className="flex items-center justify-between gap-3 cursor-pointer list-none py-1.5 px-1 rounded-lg hover:bg-gray-50 transition-colors motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent [&::-webkit-details-marker]:hidden">
+            <span className="text-sm font-semibold text-gray-800">
+              Browse all 32 tone phrases across 4 everyday moments
+            </span>
+            <ChevronDownIcon
+              className="w-4 h-4 text-text-muted shrink-0 transition-transform duration-200 motion-reduce:transition-none group-open:rotate-180"
+              aria-hidden="true"
+            />
+          </summary>
+
+          <div className="mt-4 pt-2 space-y-6">
+            {FOUR_TONES_SCENARIOS.map((entry) => (
+              <div
+                key={entry.id}
+                className="space-y-3 pt-4 first:pt-0 border-t first:border-t-0 border-gray-200/80"
+              >
+                <div className="space-y-1">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                    {entry.label}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-text-muted">
+                    <span className="font-semibold text-gray-700">Instead of:</span>{' '}
+                    <span className="italic">&ldquo;{entry.imperativePrompt}&rdquo;</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {NAMED_TONE_GUIDES.map((tone) => {
+                    const toneName = tone.name as NamedTone;
+                    const tonePhrase = entry.phrases[toneName];
+                    return (
+                      <div
+                        key={toneName}
+                        className="bg-white border border-gray-200 rounded-xl p-3.5 space-y-1.5"
+                      >
+                        <p className={`text-xs font-semibold ${TONE_LABEL_CLASSES[toneName]}`}>
+                          {toneName}
+                        </p>
+                        <p className="text-sm font-medium text-gray-900 leading-snug">
+                          &ldquo;{tonePhrase.standard}&rdquo;
+                        </p>
+                        <p className="text-xs text-text-muted leading-relaxed">
+                          <span className="font-semibold text-gray-700">Fewer words:</span>{' '}
+                          &ldquo;{tonePhrase.fewerWords}&rdquo;
+                        </p>
+                        <p className="text-xs text-gray-600 leading-relaxed">
+                          <span className="font-semibold text-gray-700">Why it helps:</span>{' '}
+                          {tonePhrase.whyItHelps}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
       </div>
     </section>
   );

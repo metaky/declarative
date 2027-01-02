@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +10,7 @@ import { createServer } from 'vite';
 
 import { createGeminiTranslationHandler } from '../services/geminiTranslationHandler.js';
 import { buildTranslationPrompt, buildVariationPrompt, getToneInstruction } from '../services/translationPrompt.js';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,15 +50,6 @@ async function loadRecentInterestsModule() {
   } finally {
     await vite.close();
   }
-}
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => (error ? reject(error) : resolve())));
-  return port;
 }
 
 function postJson(port, body, forwardedFor) {
@@ -298,4 +289,146 @@ test('Translator keeps zero-token guard, gates autofocus to fine pointers, condi
   assert.ok(recentChipsBlock, 'Expected recent interests chip container');
   assert.match(recentChipsBlock[0], /data-ph-mask="true"/);
   assert.match(recentChipsBlock[0], /ph-no-capture/);
+});
+
+test('resolveRestoredInterestOnToneSelect auto-restores recentInterests[0] only when switching to Interest Based with empty interest', async () => {
+  const { resolveRestoredInterestOnToneSelect } = await loadRecentInterestsModule();
+
+  // Switching to Interest Based with empty interest and saved recents restores recentInterests[0]
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['Minecraft', 'Dinosaurs'],
+    }),
+    { interest: 'Minecraft', wasAutoRestored: true }
+  );
+
+  // Whitespace-only interest also auto-restores
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Humorous',
+      currentInterest: '   ',
+      recentInterests: ['Lego'],
+    }),
+    { interest: 'Lego', wasAutoRestored: true }
+  );
+
+  // Preserves existing non-empty interest without marking auto-restored
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: 'Trains',
+      recentInterests: ['Minecraft'],
+    }),
+    { interest: 'Trains', wasAutoRestored: false }
+  );
+
+  // Does not auto-restore when already on Interest Based (e.g. after explicit clear)
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Interest Based',
+      currentInterest: '',
+      recentInterests: ['Minecraft'],
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+
+  // Does not auto-restore when switching to another tone or when recents are empty
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Equalizing',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['Minecraft'],
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: [],
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+
+  // Respects explicit clear across tone toggles until user sets a new interest
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['Minecraft'],
+      hasExplicitlyClearedInterest: true,
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+
+  // Skips whitespace-only entries in recentInterests
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['   ', 'Lego'],
+    }),
+    { interest: 'Lego', wasAutoRestored: true }
+  );
+
+  assert.deepEqual(
+    resolveRestoredInterestOnToneSelect({
+      nextTone: 'Interest Based',
+      currentTone: 'Default',
+      currentInterest: '',
+      recentInterests: ['   '],
+    }),
+    { interest: '', wasAutoRestored: false }
+  );
+});
+
+test('Translator auto-restores recent interest, smooth-scrolls on touch devices, guides submit CTA, and places inline hint above chips', async () => {
+  const source = await fs.readFile(path.join(ROOT_DIR, 'components/Translator.tsx'), 'utf8');
+
+  // Auto-restore, explicit clear tracking, and telemetry with effective interest
+  assert.match(source, /resolveRestoredInterestOnToneSelect/);
+  assert.match(source, /Using your last interest\. Tap another or clear to change\./);
+  assert.match(source, /getCommonTelemetry\(toneName,\s*useFewerWords,\s*effectiveInterest\)/);
+  assert.match(source, /hasExplicitlyClearedInterest:\s*hasExplicitlyClearedInterestRef\.current/);
+  assert.match(source, /const handleClearInterest = useCallback\(\(\) => \{[\s\S]*?hasExplicitlyClearedInterestRef\.current = true;/);
+
+  // Touch smooth scroll respecting prefers-reduced-motion with sticky-header/CTA clearance
+  assert.match(source, /prefers-reduced-motion:\s*reduce/);
+  assert.match(source, /interestPickerRef\.current\?\.scrollIntoView\(\{\s*behavior:\s*prefersReducedMotion\(\)\s*\?\s*'auto'\s*:\s*'smooth',\s*block:\s*'nearest'/);
+  assert.match(source, /shouldScrollToInterestPickerRef\.current\s*=\s*!isFinePointer;/);
+  assert.match(source, /scroll-mt-28 scroll-mb-24/);
+
+  // Guided CTA enabled for inline, stale-results banner, and sticky PrimaryButtons when Interest Based is missing an interest
+  assert.match(source, /const isGuidedInterestCta = isOnline && Boolean\(inputValue\.trim\(\)\) && !isLoading && isInterestBasedMissingInterest;/);
+  assert.match(source, /const canActivatePrimarySubmit = canSubmitInitialTranslation \|\| isGuidedInterestCta;/);
+  const guidedCtaLabelMatches = source.match(/Pick an interest to get ideas/g) || [];
+  assert.equal(guidedCtaLabelMatches.length, 3, 'Expected inline, stale-results banner, and sticky buttons to use guided CTA label');
+  const gatedCaptureMatches = source.match(/\{\.\.\.\(isGuidedInterestCta \? \{\} : getTranslatorCaptureAttributes\('get_ideas', \{ trigger: '(?:button|sticky_button)' \}\)\)\}/g) || [];
+  assert.equal(gatedCaptureMatches.length, 3, 'Expected PostHog get_ideas capture attributes to be omitted when guided CTA is active');
+  assert.match(source, /handleGuideToInterestPicker/);
+  assert.match(source, /if \(supportsFinePointer\(\)\) \{\s*interestInputRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/);
+  assert.match(source, /announcePolite\('Pick or type an interest to get Interest Based ideas\.'\)/);
+  const enterGuidedMatches = source.match(/if \(isGuidedInterestCta\) \{\s*handleGuideToInterestPicker\(\);\s*\} else \{\s*handleTranslate\('enter_key'\);\s*\}/g) || [];
+  assert.equal(enterGuidedMatches.length, 2, 'Expected both Enter handlers to guide when interest is missing');
+
+  // Higher-contrast inline hint placed directly beneath input and before Recent / Try chips
+  const inputIdx = source.indexOf('id="interest-based-input"');
+  const guidanceIdx = source.indexOf('id={interestGuidanceId}');
+  const recentChipsIdx = source.indexOf('aria-label="Recent interests"');
+  const starterChipsIdx = source.indexOf('aria-label="Starter interests"');
+  assert.ok(
+    inputIdx !== -1 && guidanceIdx > inputIdx && recentChipsIdx > guidanceIdx && starterChipsIdx > recentChipsIdx,
+    'Expected interest guidance copy to be placed directly beneath the interest input and before Recent/Try chips'
+  );
 });

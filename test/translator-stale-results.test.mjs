@@ -196,7 +196,7 @@ test('Translator wires stale banner, accessible live region, sticky Update Ideas
   assert.match(source, /role="status"\s+aria-live="polite"\s+aria-atomic="true"/);
   assert.match(source, /data-testid="stale-results-banner"/);
   assert.match(source, /Refinements and Get more ideas apply to the displayed run\./);
-  assert.match(source, /disabled=\{!canSubmitInitialTranslation\}[\s\S]*?>\s*\{!isOnline \? 'Offline \(needs connection\)' : 'Update ideas'\}\s*<\/PrimaryButton>/);
+  assert.match(source, /disabled=\{!canActivatePrimarySubmit\}[\s\S]*?>\s*\{!isOnline \? 'Offline \(needs connection\)' : isGuidedInterestCta \? 'Pick an interest to get ideas' : 'Update ideas'\}\s*<\/PrimaryButton>/);
   assert.match(source, /onClick=\{handleRevertToActiveRun\}[\s\S]*?>\s*Revert\s*<\/button>/);
 
   // Sticky submit mounts when results are stale and both buttons switch to Update Ideas
@@ -204,7 +204,7 @@ test('Translator wires stale banner, accessible live region, sticky Update Ideas
     source,
     /const shouldMountStickySubmit = Boolean\(inputValue\.trim\(\)\) && \(translations\.length === 0 \|\| isResultsStale\);/
   );
-  const updateIdeasMatches = source.match(/\{!isOnline \? 'Offline \(needs connection\)' : isLoading \? 'Translating\.\.\.' : isResultsStale \? 'Update Ideas' : 'Get Ideas'\}/g) || [];
+  const updateIdeasMatches = source.match(/\{!isOnline \? 'Offline \(needs connection\)' : isLoading \? 'Translating\.\.\.' : isGuidedInterestCta \? 'Pick an interest to get ideas' : isResultsStale \? 'Update Ideas' : 'Get Ideas'\}/g) || [];
   assert.equal(updateIdeasMatches.length, 2, 'Expected both inline and sticky submit buttons to switch label to Update Ideas');
 
   // Demand textarea clear button matches accessibility and visibility requirements

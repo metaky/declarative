@@ -31,7 +31,7 @@ export const ROUTES = [
     ogImageAlt: DEFAULT_OG_IMAGE_ALT,
     title: 'Practice Declarative Language | PDA Support & Education',
     description:
-      'Practice spotting hidden demands, compare declarative tones, and use the Capacity Ladder and 6 Demand Patterns to support PDA and neurodivergent communication.',
+      'Practice spotting hidden demands and compare declarative language examples across four tones for Pathological Demand Avoidance (PDA) communication.',
     includeInSitemap: true,
     lastModified: '2026-12-26',
   },
@@ -114,7 +114,7 @@ export const ROUTE_PATHS = ROUTES.map((route) => route.path);
 
 export const ROUTES_BY_ID = Object.fromEntries(ROUTES.map((route) => [route.id, route]));
 
-export const ROUTES_BY_PATH = Object.fromEntries(ROUTES.map((route) => [route.path, route]));
+const ROUTES_BY_PATH = Object.fromEntries(ROUTES.map((route) => [route.path, route]));
 
 export const LEGACY_HASH_REDIRECTS = {
   '#/': '/',

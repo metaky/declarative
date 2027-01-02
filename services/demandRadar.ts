@@ -39,7 +39,7 @@ export interface DemandSignal {
   note: string;
 }
 
-export type DemandTier = 'gentle' | 'firm' | 'demanding' | 'high_demand';
+type DemandTier = 'gentle' | 'firm' | 'demanding' | 'high_demand';
 
 export interface DemandScoreResult {
   score: number;
@@ -246,7 +246,7 @@ interface SentenceSpan {
   end: number;
 }
 
-export function splitIntoSentenceSpans(fullText: string): SentenceSpan[] {
+function splitIntoSentenceSpans(fullText: string): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
   const sentenceRegex = /[^.!?\n]+(?:[.!?]+|\n|$)/g;
   let match: RegExpExecArray | null;

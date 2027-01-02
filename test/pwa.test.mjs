@@ -1,9 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs/promises';
-import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -31,6 +27,12 @@ import {
   DEFAULT_UPDATE_CHECK_INTERVAL_MS,
   initServiceWorker,
 } from '../services/swRegistration.ts';
+import {
+  fileExists,
+  requestHttp,
+  startMockServer,
+  stopServer,
+} from '../test-helpers/serverHarness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,87 +63,6 @@ function parsePngChunksAndInfo(buffer) {
     chunks,
     hasTrnsChunk: chunks.includes('tRNS'),
   };
-}
-
-async function fileExists(targetPath) {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())));
-  return port;
-}
-
-function requestHttp(port, pathname, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, path: pathname, headers }, (res) => {
-      const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => {
-        const buffer = Buffer.concat(chunks);
-        resolve({
-          statusCode: res.statusCode,
-          headers: res.headers,
-          buffer,
-          body: buffer.toString('utf8'),
-        });
-      });
-    });
-    req.on('error', reject);
-  });
-}
-
-async function startMockServer() {
-  const port = await findAvailablePort();
-  const child = spawn(process.execPath, ['server.js'], {
-    cwd: ROOT_DIR,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      NODE_ENV: 'development',
-      DEV_USE_MOCK_TRANSLATIONS: 'true',
-      DEV_BYPASS_CHALLENGE: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk; });
-  child.stderr.on('data', (chunk) => { output += chunk; });
-
-  await new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error(`mock server did not start within 10s: ${output}`)),
-      10_000
-    );
-    child.stdout.on('data', (chunk) => {
-      if (chunk.toString().includes(`Server listening on port ${port}`)) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-    child.once('exit', (exitCode) => {
-      clearTimeout(timeout);
-      reject(new Error(`mock server exited before accepting traffic (${exitCode}): ${output}`));
-    });
-  });
-
-  return { child, port };
-}
-
-async function stopServer(child) {
-  if (child.exitCode !== null) return;
-  const stopped = once(child, 'exit');
-  child.kill('SIGTERM');
-  await stopped;
 }
 
 function createServiceWorkerTestHarness(swSource, initialCaches = {}) {

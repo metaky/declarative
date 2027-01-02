@@ -1,17 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildLanguageCorrectionPrompt,
   buildTranslationPrompt,
   buildVariationPrompt,
   summarizeExistingTranslations,
   systemInstruction,
 } from '../services/translationPrompt.js';
 
-test('systemInstruction, buildTranslationPrompt, and buildVariationPrompt include input-language preservation rule', () => {
+test('systemInstruction, buildTranslationPrompt, and buildVariationPrompt include English-default and input-language preservation rules', () => {
+  assert.match(
+    systemInstruction,
+    /Always respond in natural, everyday English by default/i,
+    'systemInstruction must default to English'
+  );
   assert.match(
     systemInstruction,
     /exact same language as the caregiver's input statement/i,
-    'systemInstruction must instruct Gemini to preserve the caregiver input language'
+    'systemInstruction must instruct Gemini to preserve an unmistakably non-English caregiver input language'
+  );
+  assert.doesNotMatch(
+    systemInstruction,
+    /Never translate into English/i,
+    'systemInstruction must not use the negatively framed "Never translate into English" instruction'
   );
 
   const translationPrompt = buildTranslationPrompt({
@@ -22,7 +33,7 @@ test('systemInstruction, buildTranslationPrompt, and buildVariationPrompt includ
   assert.match(
     translationPrompt,
     /exact same language as the caregiver's input statement/i,
-    'buildTranslationPrompt must include input-language preservation rule'
+    'buildTranslationPrompt must include input-language preservation rule for non-English inputs'
   );
 
   const variationPrompt = buildVariationPrompt({
@@ -35,8 +46,74 @@ test('systemInstruction, buildTranslationPrompt, and buildVariationPrompt includ
   assert.match(
     variationPrompt,
     /exact same language as the original caregiver request and selected source suggestion/i,
-    'buildVariationPrompt must include input-language preservation rule'
+    'buildVariationPrompt must include input-language preservation rule for non-English inputs'
   );
+});
+
+test('English and ambiguous prompts default explicitly to English even with poisoned Spanish history or sourceTranslation', () => {
+  const screenshotText = 'Get your backpack and get your shoes on so we can get ready for school';
+
+  const englishPrompt = buildTranslationPrompt({
+    text: screenshotText,
+    tone: 'Interest Based',
+    interest: 'Dinosaurs',
+    useFewerWords: false,
+    demandSignals: ['imperative'],
+  });
+  assert.match(englishPrompt, /Write every suggestion in natural, everyday English\./);
+  assert.doesNotMatch(englishPrompt, /exact same language as the caregiver's input statement/i);
+
+  const poisonedFollowUp = buildTranslationPrompt({
+    text: screenshotText,
+    tone: 'Interest Based',
+    interest: 'Dinosaurs',
+    useFewerWords: false,
+    existingTranslations: [
+      { translation: 'La mochila y los zapatos están listos para la escuela.' },
+    ],
+  });
+  assert.match(poisonedFollowUp, /Write every suggestion in natural, everyday English\./);
+  assert.match(poisonedFollowUp, /Write 4 genuinely new alternatives in natural, everyday English\./);
+  assert.doesNotMatch(poisonedFollowUp, /in the exact same language as the caregiver's input statement/i);
+
+  const ambiguousPrompt = buildTranslationPrompt({
+    text: 'Blorg',
+    tone: 'Default',
+    useFewerWords: false,
+  });
+  assert.match(
+    ambiguousPrompt,
+    /Write every suggestion in natural, everyday English unless the caregiver's input statement is unmistakably written in another language/
+  );
+
+  const poisonedVariation = buildVariationPrompt({
+    text: screenshotText,
+    sourceTranslation: 'La mochila y los zapatos están listos para la escuela.',
+    variationKind: 'warmer',
+    tone: 'Interest Based',
+    interest: 'Dinosaurs',
+    useFewerWords: false,
+  });
+  assert.match(poisonedVariation, /- Write both rewrites in natural, everyday English\./);
+  assert.doesNotMatch(poisonedVariation, /in the exact same language as the original caregiver request/i);
+  assert.match(poisonedVariation, /Take your time coming down/);
+
+  const englishCorrection = buildLanguageCorrectionPrompt('BASE', { expectedLanguage: 'english', text: screenshotText });
+  assert.match(englishCorrection, /previous draft was not in English/i);
+  assert.match(englishCorrection, /strictly in natural, everyday English/i);
+
+  const nonEnglishCorrection = buildLanguageCorrectionPrompt('BASE', {
+    expectedLanguage: 'non-english',
+    text: 'Doe je schoenen aan',
+  });
+  assert.match(nonEnglishCorrection, /drifted out of the caregiver's input language/i);
+  assert.match(nonEnglishCorrection, /Doe je schoenen aan/);
+
+  const ambiguousCorrection = buildLanguageCorrectionPrompt('BASE', {
+    expectedLanguage: 'ambiguous',
+    text: 'Blorg',
+  });
+  assert.match(ambiguousCorrection, /switched scripts or languages unexpectedly/i);
 });
 
 test('non-English inputs guard English-only context, fewer-words, follow-up, and variation templates', () => {

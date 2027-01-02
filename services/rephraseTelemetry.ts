@@ -1,6 +1,6 @@
 export type WordCountBucket = '0' | '1_5' | '6_15' | '16_30' | '31_plus';
-export type RephraseSimilarityBucket = 'none' | 'low' | 'medium' | 'high' | 'exact';
-export type SecondsSincePrevBucket = 'none' | 'under_10s' | '10s_30s' | '30s_2m' | '2m_10m' | 'over_10m';
+type RephraseSimilarityBucket = 'none' | 'low' | 'medium' | 'high' | 'exact';
+type SecondsSincePrevBucket = 'none' | 'under_10s' | '10s_30s' | '30s_2m' | '2m_10m' | 'over_10m';
 
 export interface PreviousSubmission {
   text: string;

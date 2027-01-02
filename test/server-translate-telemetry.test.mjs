@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { createGeminiTranslationHandler } from '../services/geminiTranslationHandler.js';
 import { buildGeminiCompletionEvent } from '../services/geminiObservability.js';
+import { findAvailablePort } from '../test-helpers/serverHarness.mjs';
 
 const MODEL_CONFIG = {
   id: 'gemini-3.5-flash-lite-minimal',
@@ -13,15 +13,6 @@ const MODEL_CONFIG = {
   thinkingLevel: 'minimal',
 };
 const VALID_TEXT = '[{"translation":"The blocks have a spot on the shelf."},{"translation":"The shelf is ready for the blocks."},{"translation":"The blocks can head to their shelf."}]';
-
-async function findAvailablePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
 
 function postJson(port, body, forwardedFor) {
   return new Promise((resolve, reject) => {
@@ -794,3 +785,151 @@ test('JSON fallback skips generateContent and response writes when client alread
   });
 });
 
+test('JSON fallback retries once on Spanish drift for English input and emits single success event with merged usage', async () => {
+  const capturedPrompts = [];
+  const retryLogs = [];
+  await withTranslationServer({
+    logLanguageMismatchRetry: (details) => retryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async (params) => {
+          const idx = capturedPrompts.length;
+          capturedPrompts.push(params.contents);
+          if (idx === 0) {
+            return successfulSdkResponse({
+              text: JSON.stringify([
+                { translation: 'La mochila y los zapatos están listos para la escuela.' },
+                { translation: 'Los dinosaurios tienen sus mochilas esperando.' },
+                { translation: 'Pasos de dinosaurio hacia los zapatos.' },
+              ]),
+              usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 20, thoughtsTokenCount: 0, totalTokenCount: 70 },
+            });
+          }
+          return successfulSdkResponse({
+            text: JSON.stringify([
+              { translation: 'The backpack and shoes are waiting by the door like a dinosaur crew.' },
+              { translation: 'Shoes and backpack are set for school when the dinosaur walk begins.' },
+              { translation: 'I wonder if backpack or shoes come first for the dinosaur morning.' },
+            ]),
+            usageMetadata: { promptTokenCount: 60, candidatesTokenCount: 30, thoughtsTokenCount: 0, totalTokenCount: 90 },
+          });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Get your backpack and get your shoes on so we can get ready for school',
+      tone: 'Interest Based',
+      interest: 'Dinosaurs',
+    }, '203.0.113.60');
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(capturedPrompts.length, 2);
+    assert.match(capturedPrompts[1], /previous draft was not in English/i);
+    assert.equal(JSON.parse(response.body).length, 3);
+    assert.equal(retryLogs.length, 1);
+    assert.equal(retryLogs[0].expected_language, 'english');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'success');
+    assert.equal(events[0].usageMetadata.promptTokenCount, 110);
+    assert.equal(events[0].usageMetadata.candidatesTokenCount, 50);
+    assert.equal(events[0].usageMetadata.totalTokenCount, 160);
+  });
+});
+
+test('JSON fallback returns 500 language_mismatch after two mismatched attempts', async () => {
+  const retryLogs = [];
+  await withTranslationServer({
+    logLanguageMismatchRetry: (details) => retryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => successfulSdkResponse({
+          text: JSON.stringify([
+            { translation: 'La mochila y los zapatos están listos para la escuela.' },
+            { translation: 'Los dinosaurios tienen sus mochilas esperando.' },
+            { translation: 'Pasos de dinosaurio hacia los zapatos.' },
+          ]),
+        }),
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, {
+      mode: 'translate',
+      text: 'Get your backpack and get your shoes on so we can get ready for school',
+      tone: 'Interest Based',
+      interest: 'Dinosaurs',
+    }, '203.0.113.61');
+
+    assert.equal(response.statusCode, 500);
+    assert.deepEqual(JSON.parse(response.body), { error: 'AI translation unavailable.' });
+    assert.equal(retryLogs.length, 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'language_mismatch');
+    assert.equal(events[0].suggestionCount, 0);
+  });
+});
+
+test('JSON fallback accepts valid Dutch without retry and retries Dutch requests that drift to English', async () => {
+  let validCalls = 0;
+  await withTranslationServer({
+    logLanguageMismatchRetry: () => { throw new Error('must not retry valid Dutch'); },
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          validCalls += 1;
+          return successfulSdkResponse({
+            text: JSON.stringify([
+              { translation: 'Je schoenen staan al bij de deur klaar.' },
+              { translation: 'De schoenen wachten bij de voordeur.' },
+              { translation: 'Ik zet de schoenen alvast klaar.' },
+            ]),
+          });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, { mode: 'translate', text: 'Doe je schoenen aan' }, '203.0.113.62');
+    assert.equal(response.statusCode, 200);
+    assert.equal(validCalls, 1);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'success');
+  });
+
+  let driftCalls = 0;
+  const retryLogs = [];
+  await withTranslationServer({
+    logLanguageMismatchRetry: (details) => retryLogs.push(details),
+    createGeminiClient: () => ({
+      models: {
+        generateContent: async () => {
+          driftCalls += 1;
+          if (driftCalls === 1) {
+            return successfulSdkResponse({
+              text: JSON.stringify([
+                { translation: 'Your shoes are waiting right by the front door.' },
+                { translation: 'The shoes are ready whenever you want.' },
+                { translation: 'Shoes sit near the front door.' },
+              ]),
+            });
+          }
+          return successfulSdkResponse({
+            text: JSON.stringify([
+              { translation: 'Je schoenen staan al bij de deur klaar.' },
+              { translation: 'De schoenen wachten bij de voordeur.' },
+              { translation: 'Ik zet de schoenen alvast klaar.' },
+            ]),
+          });
+        },
+      },
+    }),
+  }, async ({ events, port }) => {
+    const response = await postJson(port, { mode: 'translate', text: 'Doe je schoenen aan' }, '203.0.113.63');
+    assert.equal(response.statusCode, 200);
+    assert.equal(driftCalls, 2);
+    assert.equal(retryLogs.length, 1);
+    assert.equal(retryLogs[0].expected_language, 'non-english');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'success');
+  });
+});

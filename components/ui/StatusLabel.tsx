@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type StatusLabelTone = 'negative' | 'positive' | 'muted';
+type StatusLabelTone = 'negative' | 'positive' | 'muted';
 
 const TONE_CLASS_MAP: Record<StatusLabelTone, string> = {
   negative: 'text-status-negative',
